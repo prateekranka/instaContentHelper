@@ -1,5 +1,7 @@
 import { expect, type Screen, type Locator } from 'e2e';
 
+type ScrollOptions = Pick<NonNullable<Parameters<Screen['scrollUntilVisible']>[1]>, 'momentum' | 'timeout'>;
+
 export async function appIsRunning(screen: Screen) {
   try {
     await screen.getByTestId('BackButton').count();
@@ -28,8 +30,8 @@ export async function backOut(screen: Screen) {
   }
 }
 
-export async function tapVisibleControl(screen: Screen, locator: Locator) {
-  await scrollToControl(screen, locator);
+export async function tapVisibleControl(screen: Screen, locator: Locator, scrollOptions?: ScrollOptions) {
+  await scrollToControl(screen, locator, 'down', undefined, scrollOptions);
   await expect(locator).toBeVisible();
   await expect(locator).toBeEnabled();
   await locator.tap();
@@ -114,7 +116,7 @@ export async function scrollToControl(
   locator: Locator,
   direction: 'up' | 'down' | 'either' = 'down',
   bottom?: number,
-  scrollOptions?: Pick<NonNullable<Parameters<Screen['scrollUntilVisible']>[1]>, 'momentum' | 'timeout'>,
+  scrollOptions?: ScrollOptions,
 ) {
   const containingScrollView = screen.getByRole('scroll-view', { visible: true }).filter({ has: locator }).first();
   const scrollView = await containingScrollView.count() === 1
@@ -160,9 +162,9 @@ export async function scrollToControl(
   }
   swipeTop += Math.min(24, (visibleBottom - swipeTop) / 4);
   const swipeBottom = visibleBottom - 8;
-  const deadline = Date.now() + (scrollOptions?.timeout ?? 25_000);
+  const deadline = Date.now() + (scrollOptions?.timeout ?? Number.POSITIVE_INFINITY);
   const swipeHeight = swipeBottom - swipeTop;
-  const searchShare = scrollOptions?.momentum === 'slow' ? 0.25 : 0.8;
+  const searchShare = scrollOptions?.momentum === 'fast' ? 0.8 : 0.25;
   for (let attempt = 0; attempt < 24 && Date.now() < deadline; attempt += 1) {
     const candidate = attempt === 0 ? initialBox : await controlBox(locator);
     let distance = swipeHeight * searchShare;
