@@ -34,14 +34,13 @@ mkdir -p "$phone_dir"
 
 claims() {
   "$agent" device status --json 2>/dev/null \
-    | jq -ec 'select(.success and (.data.claims | type == "array")) | .data.claims
-      | select(all(.[]; (.deviceKey | type) == "string"))'
+    | jq -ec 'select(.success and (.data.claims | type == "array")) | .data.claims'
 }
 
 check_phone_claims() {
   device_claims="$(claims)" || fail 'Could not read the iPhone test claims.'
   phone_claims="$(jq -er --arg key "local:apple:ios:$udid" \
-    '[.[] | select((.deviceKey | ascii_upcase) == ($key | ascii_upcase))] | length' <<<"$device_claims")" \
+    '[.[] | .deviceKey | strings | select(ascii_upcase == ($key | ascii_upcase))] | length' <<<"$device_claims")" \
     || fail 'Could not read the iPhone test claims.'
   [[ "$phone_claims" == 0 ]] || fail 'Another test is using the iPhone.'
 }
@@ -53,10 +52,8 @@ stop_daemon() {
   if [[ "$1" == "$HOME/.agent-device" || "$1" == "$HOME/.agent-device/"* ]]; then
     [[ "$device_claims" == '[]' ]] || return 0
   fi
-  if jq -e --arg dir "$1" 'any(.[]; .owner.stateDir == null or .owner.stateDir == $dir)' \
-      <<<"$device_claims" >/dev/null; then
-    return 0
-  fi
+  jq -e --arg dir "$1" 'all(.[]; (.owner.stateDir | type) == "string" and .owner.stateDir != $dir)' \
+    <<<"$device_claims" >/dev/null || return 0
   "$agent" daemon stop --clean --state-dir "$1" >>"$phone_dir/setup.log" 2>&1 \
     || fail 'Could not stop an old agent-device daemon.'
 }
