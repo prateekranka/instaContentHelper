@@ -58,34 +58,19 @@ npx e2e list --config e2e.mira-live-journey.config.ts --tag @phone-smoke
 
 ## Phone smoke
 
-Use the signed Debug iPhone build from this branch. Put the private signing environment in `work/keep/pr37-phone-3.env`.
+Use the installed Mira app for the first Keep check. Put the private signing environment in `work/keep/pr37-phone-3.env`.
 
 ```sh
 scripts/mira-phone-setup.sh --dry-run
-scripts/mira-phone-smoke.sh --dry-run --app work/DerivedData-device/Build/Products/Debug-iphoneos/ContentHelper.app
+scripts/mira-phone-smoke.sh --keep-before-only --dry-run
+scripts/mira-phone-smoke.sh --keep-before-only
 ```
 
-Export the existing isolated live QA credentials from a private environment file. The script needs `MCO_LIVE_CREATOR_ID`, `MCO_LIVE_DEVICE_TOKEN` and `MCO_SUPABASE_PUBLISHABLE_KEY` before phone setup. The smoke round uses the QA API for generation so it can leave the phone's Reel library intact.
+Keep checks that AI permission is Allowed and the connected Instagram account has a follower count. Setup and the Keep check share one signed XCTest runner. The script releases the runner and records its times and live AI ledger in the printed evidence directory.
 
-```sh
-scripts/mira-phone-smoke.sh --app work/DerivedData-device/Build/Products/Debug-iphoneos/ContentHelper.app
-```
+The full smoke stops at preflight. Make today’s Reel saves a new Today Reel before card selection. Three card jobs can make up to nine text requests with server retries. The round permits six text requests, fifteen pictures and zero new Reels.
 
-The phone steps run in this order:
-
-1. Stop old daemons. Check zero claims, USB pairing, unlock state and runner team `4JRB53LG5C`.
-2. Run Keep. Confirm AI permission shows Allowed and Instagram shows the connected account and a live follower count.
-3. Install over the verified Mira bundle. Keep its app data.
-4. Run Keep again.
-5. Find How you're doing by name on the phone. Start one ideas-only job in the live QA workspace and check that it returns three distinct ideas.
-6. Open and close the real Profile keyboard. Compare the field value before and after.
-7. Open the share sheet for a saved Reel and cancel it.
-8. If E4 exists, open and cancel Photos. Join sample clips in a separate fixture library.
-9. Run Keep after the tests.
-
-Before dispatch, the live test reserves three text attempts for one ideas job, including server retries. The request disables pictures. The test checks for zero pictures and never creates or edits a Reel. The ledger records the reservation before dispatch and the result afterward. Only the provider ledger can confirm the exact number of calls charged.
-
-Use `times.tsv`, `live-counts.json` and the TesterArmy reports under the printed evidence path to review results. A failed step stops the round. Resolve the specific blocker before a new run. Review the last live ledger before authorizing a new dispatch.
+When the live path meets those limits, the full sequence is Keep, install over Mira, Keep again, live Today cards, Home keyboard, share sheet cancellation, and final Keep. Prove the worst-case live budget before dispatch and record it in the live ledger. Stop after the three cards become ready and capture the screen before selecting an idea. Take separate Home screenshots with the keyboard open and after Done closes it.
 
 ## Source checks
 
