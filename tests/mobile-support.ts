@@ -178,7 +178,7 @@ export async function scrollToControl(
       if (box.width > 0 && box.height > 0 && box.y >= targetTop && box.y + box.height <= targetBottom) return box;
       lastDirection = box.y < targetTop ? 'up' : 'down';
       const offset = lastDirection === 'up' ? targetTop - box.y : box.y + box.height - targetBottom;
-      distance = Math.min(distance, Math.max(16, offset + 8));
+      distance = Math.min(distance, Math.max(48, offset + 8));
     } else if (direction === 'either' && attempt === 12) {
       lastDirection = 'up';
     }
