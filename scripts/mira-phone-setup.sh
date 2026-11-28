@@ -10,7 +10,7 @@ agent="$root/node_modules/.bin/agent-device"
 bin="$HOME/.codex/bin"
 if [[ "${1:-}" == --dry-run && $# == 1 ]]; then
   echo 'Load the phone environment from work/keep/pr37-phone-3.env (<hidden>).'
-  echo 'Check for active claims, stop old agent-device daemons, and confirm zero phone claims.'
+  echo 'Check phone claims and stop old agent-device daemons that are safe to clean.'
   echo 'Check the paired USB phone, lock state, and the XCTest runner signature for team 4JRB53LG5C.'
   exit 0
 fi
@@ -33,18 +33,30 @@ export AGENT_DEVICE_IOS_RUNNER_LEASE_DIR="$phone_dir/runner-leases"
 mkdir -p "$phone_dir"
 
 claims() {
-  "$agent" device status --platform ios --udid "$1" --json 2>/dev/null \
-    | jq -er 'select(.success and (.data.claims | type == "array")) | .data.claims | length'
+  "$agent" device status --json 2>/dev/null \
+    | jq -ec 'select(.success and (.data.claims | type == "array")) | .data.claims
+      | select(all(.[]; (.deviceKey | type) == "string"))'
 }
-phone_claims="$(claims "$udid")" || fail 'Could not read the iPhone test claims.'
-[[ "$phone_claims" == 0 ]] || fail 'Another test is using the iPhone.'
-for simulator in 55806CE9-F67E-4C13-9A5E-CC33F6661EFE 9B8EA2C0-C0EC-413F-BA28-81E584D6E09C; do
-  sim_claims="$(claims "$simulator")" || fail 'Could not read the simulator test claims.'
-  [[ "$sim_claims" == 0 && ! -d "$HOME/.config/sim-guard/leases/$simulator" ]] \
-    || fail 'Wait for the simulator tests to finish.'
-done
+
+check_phone_claims() {
+  device_claims="$(claims)" || fail 'Could not read the iPhone test claims.'
+  phone_claims="$(jq -er --arg key "local:apple:ios:$udid" \
+    '[.[] | select((.deviceKey | ascii_upcase) == ($key | ascii_upcase))] | length' <<<"$device_claims")" \
+    || fail 'Could not read the iPhone test claims.'
+  [[ "$phone_claims" == 0 ]] || fail 'Another test is using the iPhone.'
+}
+check_phone_claims
 
 stop_daemon() {
+  [[ -f "$1/daemon.json" ]] || return 0
+  check_phone_claims
+  if [[ "$1" == "$HOME/.agent-device" || "$1" == "$HOME/.agent-device/"* ]]; then
+    [[ "$device_claims" == '[]' ]] || return 0
+  fi
+  if jq -e --arg dir "$1" 'any(.[]; .owner.stateDir == null or .owner.stateDir == $dir)' \
+      <<<"$device_claims" >/dev/null; then
+    return 0
+  fi
   "$agent" daemon stop --clean --state-dir "$1" >>"$phone_dir/setup.log" 2>&1 \
     || fail 'Could not stop an old agent-device daemon.'
 }
@@ -61,8 +73,7 @@ for search_root in "$HOME/.agent-device/dev" "$HOME"/scratch/mira-*/; do
   done < <(find "$search_root" \( -name .git -o -name node_modules -o -name 'DerivedData*' -o -name runner-derived \) \
     -prune -o -type f -name daemon.json -print0)
 done
-phone_claims="$(claims "$udid")" || fail 'Could not read the iPhone test claims.'
-[[ "$phone_claims" == 0 ]] || fail 'Another test is using the iPhone.'
+check_phone_claims
 
 device="$(xcrun devicectl device info details --device "$udid" --json-output - --timeout 10 2>/dev/null)" \
   || fail 'Connect the iPhone with the USB cable.'
@@ -103,6 +114,5 @@ codesign -dv --verbose=4 "$runner" 2>&1 | rg -qx "TeamIdentifier=$team" \
   || fail 'The XCTest runner must sign with team 4JRB53LG5C.'
 stop_runner || fail 'Could not release the prepared XCTest runner.'
 trap - EXIT
-phone_claims="$(claims "$udid")" || fail 'Could not read the iPhone test claims.'
-[[ "$phone_claims" == 0 ]] || fail 'Another test is using the iPhone.'
+check_phone_claims
 echo 'The iPhone is ready.'
