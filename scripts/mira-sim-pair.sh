@@ -196,7 +196,7 @@ for index in "${!devices[@]}"; do
   MIRA_E2E_D2_ENDPOINT="$endpoint" MIRA_D2_FIXTURE_CONTROL="$endpoint" NODE_EXTRA_CA_CERTS="$dir/tls/ca.pem" \
   "$bin/command-watchdog.sh" --timeout-seconds 2400 --stdout "$dir/e2e.stdout.log" --stderr "$dir/e2e.stderr.log" -- \
     "${e2e[@]}" run "${selection[@]}" ${shard[@]+"${shard[@]}"} \
-    --output "$dir" --trace=retain-on-failure --video=off --reporter list,markdown --max-failures 1 &
+    --output "$dir" --trace=retain-on-failure --video=off --reporter list,markdown &
   workers+=("$!")
 done
 
