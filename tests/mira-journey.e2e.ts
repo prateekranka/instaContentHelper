@@ -160,11 +160,11 @@ test('E1 tabs share the Ask Mira bar and My Brand keeps archived Reels reachable
   await launchMira(app, screen, device);
   await openToday(screen);
   for (const name of ['Home', 'Deals', 'My Brand']) await expect(await tabControl(screen, name)).toBeVisible();
-  await bottomAboveTabs(app, screen, makeToday(screen), 'e1-home-ask-clearance');
+  await bottomAboveTabs(app, screen, makeToday(screen), 'mira.ask.home', 'e1-home-ask-clearance');
   await openTab(screen, 'Deals');
   const help = screen.getByText('Share a brand brief to Mira', { exact: true });
-  await bottomAboveTabs(app, screen, help, 'e1-deals-ask-clearance');
-  await sendAsk(screen, 'Caption: Sample breakfast at home');
+  await bottomAboveTabs(app, screen, help, 'mira.ask.deals', 'e1-deals-ask-clearance');
+  await sendAsk(screen, 'mira.ask.deals', 'Caption: Sample breakfast at home');
   const draft = screen.getByRole('textbox', 'Original brand requirements', { exact: true });
   await expectFieldValue(draft, 'Caption: Sample breakfast at home');
   await app.screenshot('e1-deals-brief-draft');
@@ -172,7 +172,7 @@ test('E1 tabs share the Ask Mira bar and My Brand keeps archived Reels reachable
   await expect(screen.getByText('1 / 6', { exact: true })).toBeVisible();
   await backOut(screen);
   await expandAllReels(screen);
-  await bottomAboveTabs(app, screen, screen.getByRole('button', 'Archive', { exact: true }), 'e1-my-brand-all-reels');
+  await bottomAboveTabs(app, screen, screen.getByRole('button', 'Archive', { exact: true }), 'mira.ask.brand', 'e1-my-brand-all-reels');
   await tap(screen, screen.getByRole('button', 'Archive', { exact: true }));
   const archived = screen.getByRole('switch', 'Show archived projects', { exact: true });
   const nativeSwitch = screen.getByRole('switch', /^[01]$/);
@@ -182,7 +182,7 @@ test('E1 tabs share the Ask Mira bar and My Brand keeps archived Reels reachable
   await tap(screen, screen.getByText('Untitled Reel', { exact: true }));
   await expect(screen.getByTestId('Your Reel')).toBeVisible();
   await expect(screen.getByPlaceholder('Ask Mira about this Reel', { exact: true, visible: true })).toBeVisible();
-  await expect(screen.getByTestId('mira.ask.bar', { visible: true })).toHaveCount(1);
+  await expect(screen.getByTestId('mira.ask.reel', { visible: true })).toHaveCount(1);
   await app.screenshot('e1-archived-reel-ask');
 });
 
@@ -191,7 +191,7 @@ test('E1 resumes Words, reads the one-page shot list, and goes to the saved shot
   await chooseTodayCard(screen, 1, 'A quick movement break');
   const step = screen.getByTestId('mira.task.step');
   await expect(step).toHaveText('2 / 6');
-  await sendAsk(screen, 'Use simpler words for the opening', 'Ask Mira to change the words');
+  await sendAsk(screen, 'mira.ask.words', 'Use simpler words for the opening');
   const note = screen.getByTestId('mira.words.note');
   await scrollToControl(screen, note);
   await expectFieldValue(note, 'Use simpler words for the opening');
@@ -210,7 +210,7 @@ test('E1 resumes Words, reads the one-page shot list, and goes to the saved shot
   }
   await app.screenshot('e1-shot-list-summary');
   const shoot = screen.getByTestId('mira.shots.film');
-  await bottomAboveTabs(app, screen, shoot, 'e1-shot-list-action');
+  await bottomAboveTabs(app, screen, shoot, 'mira.ask.shots', 'e1-shot-list-action');
   await expect(shoot).toHaveAccessibleName("Got it, I'll go shoot");
   await shoot.tap();
   await expect(step).toHaveText('4 / 6');
@@ -512,7 +512,7 @@ test('Your words gate leads to approved filming and the Done screen', { tags: ['
   const instagram = screen.getByTestId('mira.done.instagram');
   await scrollToControl(screen, instagram);
   await expect(instagram).toBeVisible();
-  await bottomAboveTabs(app, screen, title('Mira does not post. You post in Instagram.'), 'done-screen');
+  await bottomAboveTabs(app, screen, title('Mira does not post. You post in Instagram.'), 'mira.ask.done', 'done-screen');
 });
 
 const look = process.env.MIRA_E2E_LOOK ?? 'light';
@@ -536,6 +536,7 @@ test('Today has one question, chips, Continue rules and start options in Profile
   await request.tap();
   const keyboard = await mobileKeyboard(screen);
   await expect(keyboard).toBeVisible();
+  await dismissKeyboard();
   await chip('Gym').tap();
   await expect(keyboard).not.toBeVisible();
   await expectFieldValue(request, 'At the gym');
@@ -610,7 +611,7 @@ async function startTodayCard(screen: Screen, request: string, card: number) {
     }
     await tap(screen, make);
   } else {
-    await sendAsk(screen, request || 'Something I can film at home');
+    await sendAsk(screen, 'mira.ask.home', request || 'Something I can film at home');
   }
   await expect(screen.getByTestId('mira.today.page.3')).toBeVisible();
   await screen.getByTestId(`mira.today.page.${card}`).tap();
@@ -629,12 +630,10 @@ async function expandAllReels(screen: Screen) {
   await expect(archived).toBeAttached();
 }
 
-async function sendAsk(screen: Screen, request: string, placeholder?: string) {
-  const bar = placeholder
-    ? screen.getByPlaceholder(placeholder, { exact: true, visible: true })
-    : screen.getByTestId('mira.ask.bar');
+async function sendAsk(screen: Screen, askId: string, request: string) {
+  const bar = screen.getByTestId(askId);
   await fillText(bar, request);
-  const send = screen.getByRole('button', 'Send to Mira', { exact: true });
+  const send = screen.getByRole('button', 'Send to Mira', { exact: true, visible: true });
   await expect(send).toBeVisible();
   await send.tap();
 }
@@ -771,7 +770,7 @@ test('S1 B4 a full server shows Waiting to start and sends the idea again by its
   await expect(waiting).not.toBeVisible();
   await app.screenshot(`s1-b4-all-ready-${look}`);
   await screen.getByTestId('BackButton').tap();
-  await expect(screen.getByTestId('mira.ask.bar')).toBeVisible();
+  await expect(screen.getByTestId('mira.ask.home')).toBeVisible();
 });
 
 test('S1 B5 Stop on an idea that the server never took ends as stopped', { tags: ['@home', '@d2'] }, async ({ app, screen, device }) => {
@@ -787,7 +786,7 @@ test('S1 B5 Stop on an idea that the server never took ends as stopped', { tags:
   await screen.getByTestId('mira.today.page.1').tap();
   await expect(screen.getByText('A quick movement break', { exact: true, visible: true })).toBeVisible();
   await screen.getByTestId('BackButton').tap();
-  await expect(screen.getByTestId('mira.ask.bar')).toBeVisible();
+  await expect(screen.getByTestId('mira.ask.home')).toBeVisible();
 });
 
 test('Profile Look setting', { tags: ['@consent'] }, async ({ app, screen, device }) => {
@@ -831,11 +830,11 @@ test('crash log', { tags: ['@consent'] }, async ({ app, screen, device }) => {
   }
 });
 
-async function bottomAboveTabs(app: App, screen: Screen, end: Locator, label: string) {
+async function bottomAboveTabs(app: App, screen: Screen, end: Locator, askId: string, label: string) {
   await scrollToControl(screen, end);
   const tabs = screen.getByRole('tablist', 'Tab Bar', { exact: true, visible: true });
   const tabBox = await tabs.boundingBox();
-  const askBox = await screen.getByTestId('mira.ask.bar').boundingBox();
+  const askBox = await screen.getByTestId(askId).boundingBox();
   const box = await end.boundingBox();
   expect(askBox.y + askBox.height).toBeLessThanOrEqual(tabBox.y);
   expect(box.y).toBeGreaterThan(0);
@@ -848,16 +847,16 @@ test('S2 Plan step by step uses plain microphone words and scrolls above the tab
   await openToday(screen);
   const continueCard = screen.getByTestId('mira.today.continue').first();
   const todayEnd = await continueCard.count() ? continueCard : makeToday(screen);
-  await bottomAboveTabs(app, screen, todayEnd, 's2-today-bottom');
+  await bottomAboveTabs(app, screen, todayEnd, 'mira.ask.home', 's2-today-bottom');
   await screen.getByRole('button', 'Profile', { exact: true }).tap();
   await tap(screen, screen.getByTestId('mira.profile.stepByStep'));
   const note = screen.getByText('Your voice stays on this phone. Check the words before you send them.', { exact: true });
-  await bottomAboveTabs(app, screen, note, 's2-microphone-note');
+  await bottomAboveTabs(app, screen, note, 'mira.ask.reel', 's2-microphone-note');
   const timeNote = screen.getByText(
     'You can change these. This is time to get ready and film. Set the Reel length below.', { exact: true },
   );
-  await bottomAboveTabs(app, screen, timeNote, 's3-filming-time-note');
-  await bottomAboveTabs(app, screen, screen.getByRole('button', 'Share current plan', { exact: true }), 's2-step-by-step-bottom');
+  await bottomAboveTabs(app, screen, timeNote, 'mira.ask.reel', 's3-filming-time-note');
+  await bottomAboveTabs(app, screen, screen.getByRole('button', 'Share current plan', { exact: true }), 'mira.ask.reel', 's2-step-by-step-bottom');
 });
 
 test('S2 resumes cards, words, filming plan and filming with content clear of the tab bar', { tags: ['@home', '@words', '@shots', '@reel'] }, async ({ app, screen, device }) => {
@@ -870,22 +869,22 @@ test('S2 resumes cards, words, filming plan and filming with content clear of th
   await screen.getByTestId('mira.today.page.1').tap();
   const selectedCard = screen.getByRole('scroll-view', { visible: true }).filter({ has: card }).last();
   const change = selectedCard.getByRole('button', 'Change something', { exact: true });
-  await bottomAboveTabs(app, screen, change, 's2-resume-today-cards');
+  await bottomAboveTabs(app, screen, change, 'mira.ask.todayCards', 's2-resume-today-cards');
   await tap(screen, card);
   const approve = screen.getByTestId('mira.words.approve');
   await launchMira(app, screen, device);
   await expect(approve).toBeVisible();
-  await bottomAboveTabs(app, screen, screen.getByTestId('mira.words.change'), 's2-resume-words');
+  await bottomAboveTabs(app, screen, screen.getByTestId('mira.words.change'), 'mira.ask.words', 's2-resume-words');
 
   await openTab(screen, 'My Brand');
   await backOut(screen);
   await expandAllReels(screen);
-  await bottomAboveTabs(app, screen, screen.getByRole('button', 'Delete', { exact: true }).last(), 's2-projects-bottom');
+  await bottomAboveTabs(app, screen, screen.getByRole('button', 'Delete', { exact: true }).last(), 'mira.ask.brand', 's2-projects-bottom');
   const row = screen.getByText('A quick movement break', { exact: true }).first();
   await scrollToControl(screen, row, 'up');
   await row.tap();
   await screen.getByTestId('BackButton').tap();
-  await bottomAboveTabs(app, screen, screen.getByRole('button', 'Share current plan', { exact: true }), 's2-script-bottom');
+  await bottomAboveTabs(app, screen, screen.getByRole('button', 'Share current plan', { exact: true }), 'mira.ask.script', 's2-script-bottom');
   await scrollToControl(screen, screen.getByRole('textbox', 'Project name', { exact: true }), 'up');
   const shots = await sectionControl(screen, 'Shots');
   await scrollToControl(screen, shots, 'up');
@@ -895,8 +894,8 @@ test('S2 resumes cards, words, filming plan and filming with content clear of th
   await launchMira(app, screen, device);
   await expect(plan).toBeVisible();
   const opening = screen.getByText("Here's a movement I do between tasks.", { exact: true }).first();
-  await bottomAboveTabs(app, screen, opening, 's2-shot-one-text');
-  await bottomAboveTabs(app, screen, screen.getByText(/^Record for about \d+ seconds\.$/).last(), 's2-resume-plan');
+  await bottomAboveTabs(app, screen, opening, 'mira.ask.shots', 's2-shot-one-text');
+  await bottomAboveTabs(app, screen, screen.getByText(/^Record for about \d+ seconds\.$/).last(), 'mira.ask.shots', 's2-resume-plan');
 
   const approval = screen.getByTestId('mira.shots.approve');
   await scrollToControl(screen, approval, 'up');
@@ -909,7 +908,7 @@ test('S2 resumes cards, words, filming plan and filming with content clear of th
   await expect(filming).toBeVisible();
   await bottomAboveTabs(app, screen,
     screen.getByText('Mira does not record or analyse footage. Filmed is progress you report yourself.', { exact: true }),
-    's2-resume-filming');
+    'mira.ask.shooting', 's2-resume-filming');
 });
 
 test('S3 relaunch keeps the sample projects', { tags: ['@reel', '@brand'] }, async ({ app, screen, device }) => {
@@ -1008,7 +1007,7 @@ test('S3 server backoff shows Waiting to try again and can stop', { tags: ['@hom
 async function stopLeftoverIdeasAfterOpening(screen: Screen) {
   await screen.getByTestId('BackButton').tap();
   await stopLeftoverIdeas(screen);
-  await expect(screen.getByTestId('mira.ask.bar')).toBeVisible();
+  await expect(screen.getByTestId('mira.ask.home')).toBeVisible();
 }
 
 test('S3 denied speech shows one Settings action and still accepts typing', { tags: ['@home'] }, async ({ app, screen, device }) => {
@@ -1090,7 +1089,7 @@ test('M03 undo restores the previous card title, selected idea and filming const
   await expectFieldValue(title, 'A quick movement break');
   await expect(screen.getByText('Show the movement from start to finish.', { exact: true }).first()).toBeAttached();
   await tap(screen, await sectionControl(screen, 'Shots'));
-  await sendAsk(screen, 'Explain this plan');
+  await sendAsk(screen, 'mira.ask.shots', 'Explain this plan');
   await tap(screen, screen.getByRole('button', 'Explain this plan', { exact: true }));
   const explanation = screen.getByText(/^This Reel is planned for Home, with 12 minutes/);
   await scrollToControl(screen, explanation);
@@ -1126,7 +1125,7 @@ test('M05 M06 Projects proposal needs Use this and mismatched dialogue blocks op
   await screen.getByTestId('BackButton').tap();
   await openProjectFromList(screen, 'A quick movement break');
   await tap(screen, await sectionControl(screen, 'Shots'));
-  await sendAsk(screen, 'Replace the first shot words with sugar.');
+  await sendAsk(screen, 'mira.ask.shots', 'Replace the first shot words with sugar.');
   const note = screen.getByRole('textbox', 'What would help?', { exact: true });
   await expect(note).toBeVisible();
   await expectFieldValue(note, 'Replace the first shot words with sugar.');

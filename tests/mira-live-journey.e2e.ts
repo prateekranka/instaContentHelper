@@ -197,7 +197,7 @@ test('E1 live Home makes ideas and opens Words and the one-page shot list', {
       started = Date.now();
       await request(1, "Make today's Reel", 3, () => make.tap());
     } else {
-      const field = screen.getByTestId('mira.ask.bar');
+      const field = screen.getByTestId('mira.ask.home');
       const prompt = 'At home, 10 minutes to film a breakfast Reel';
       await field.fill(prompt);
       await expectFieldValue(field, prompt);
