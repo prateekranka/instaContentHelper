@@ -116,27 +116,14 @@ export async function scrollToControl(
   bottom?: number,
   scrollOptions?: Pick<NonNullable<Parameters<Screen['scrollUntilVisible']>[1]>, 'momentum' | 'timeout'>,
 ) {
-  const scope = screen;
   const containingScrollView = screen.getByRole('scroll-view', { visible: true }).filter({ has: locator }).first();
   const scrollView = await containingScrollView.count() === 1
     ? containingScrollView : screen.getByRole('scroll-view', { visible: true }).first();
   let lastDirection: 'up' | 'down' = direction === 'up' ? 'up' : 'down';
-  let initialBox = await controlBox(locator);
+  const initialBox = await controlBox(locator);
   if (!await scrollView.count()) {
     if (!initialBox) await expect(locator).toBeVisible();
     return stableBox(locator, initialBox);
-  }
-  if (!initialBox) {
-    const search = { momentum: 'fast' as const, ...scrollOptions };
-    try {
-      await scrollView.scrollUntilVisible(locator, { ...search, direction: lastDirection });
-    } catch (error) {
-      if (direction !== 'either' || !(error instanceof Error)
-        || !('code' in error) || error.code !== 'LOCATOR_NOT_FOUND') throw error;
-      lastDirection = 'up';
-      await scrollView.scrollUntilVisible(locator, { ...search, direction: lastDirection });
-    }
-    initialBox = await controlBox(locator);
   }
   const scrollBox = await scrollView.boundingBox();
   const tabs = screen.getByRole('tablist', 'Tab Bar', { exact: true, visible: true });
@@ -156,17 +143,29 @@ export async function scrollToControl(
     const box = await stableBox(locator, initialBox);
     if (inSafeArea(box)) return box;
   }
-  for (const role of ['button', 'link'] as const) {
-    for (const box of await floatingBoxes(scope, scrollView, role)) {
-      if (box && box.width > 0 && box.height > 0
-        && box.x < scrollBox.x + scrollBox.width && box.x + box.width > scrollBox.x
-        && box.y >= (visibleTop + viewportBottom) / 2 && box.y < viewportBottom) {
-        visibleBottom = Math.min(visibleBottom, box.y - 8);
-      }
+  const floating = [
+    ...await floatingBoxes(screen, scrollView, 'button'),
+    ...await floatingBoxes(screen, scrollView, 'link'),
+  ];
+  const middle = (visibleTop + viewportBottom) / 2;
+  let swipeTop = visibleTop;
+  for (const box of floating) {
+    if (!box || box.width <= 0 || box.height <= 0
+      || box.x >= scrollBox.x + scrollBox.width || box.x + box.width <= scrollBox.x) continue;
+    if (box.y >= middle && box.y < viewportBottom) {
+      visibleBottom = Math.min(visibleBottom, box.y - 8);
+    } else if (box.y >= 0 && box.y + box.height < middle) {
+      swipeTop = Math.max(swipeTop, box.y + box.height);
     }
   }
-  for (let attempt = 0; attempt < 24; attempt += 1) {
+  swipeTop += Math.min(24, (visibleBottom - swipeTop) / 4);
+  const swipeBottom = visibleBottom - 8;
+  const deadline = Date.now() + (scrollOptions?.timeout ?? 25_000);
+  const swipeHeight = swipeBottom - swipeTop;
+  const searchShare = scrollOptions?.momentum === 'slow' ? 0.25 : 0.8;
+  for (let attempt = 0; attempt < 24 && Date.now() < deadline; attempt += 1) {
     const candidate = attempt === 0 ? initialBox : await controlBox(locator);
+    let distance = swipeHeight * searchShare;
     if (candidate) {
       const box = await stableBox(locator, candidate);
       let targetBottom = visibleBottom;
@@ -176,9 +175,16 @@ export async function scrollToControl(
       }
       if (box.width > 0 && box.height > 0 && box.y >= targetTop && box.y + box.height <= targetBottom) return box;
       lastDirection = box.y < targetTop ? 'up' : 'down';
+      const offset = lastDirection === 'up' ? targetTop - box.y : box.y + box.height - targetBottom;
+      distance = Math.min(distance, Math.max(16, offset + 8));
+    } else if (direction === 'either' && attempt === 12) {
+      lastDirection = 'up';
     }
-    expect(visibleBottom).toBeGreaterThan(visibleTop);
-    await scrollView.swipe({ direction: lastDirection, momentum: candidate ? 'slow' : 'fast' });
+    expect(swipeBottom).toBeGreaterThan(swipeTop);
+    const x = scrollBox.x + scrollBox.width / 2;
+    const from = { x, y: lastDirection === 'down' ? swipeBottom : swipeTop };
+    const to = { x, y: from.y + (lastDirection === 'down' ? -distance : distance) };
+    await screen.swipe({ from, to });
   }
   await expect(locator).toBeVisible();
   const box = await stableBox(locator);
