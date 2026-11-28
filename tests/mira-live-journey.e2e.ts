@@ -745,7 +745,7 @@ test('Smoke opens and cancels the share sheet for a saved Reel', {
     await root(screen, 'My Brand');
     const archived = screen.getByText('Show archived projects', { exact: true });
     if (!await archived.count()) await tapVisibleControl(screen, screen.getByText('All Reels', { exact: true }).first());
-    const reel = screen.getByRole('button').filter({ hasText: / · / }).first();
+    const reel = screen.getByRole('button').filter({ hasText: /Planning shots · Make your shot list/ }).first();
     await tapVisibleControl(screen, reel);
   }
   const share = button(screen, 'Share current plan');
@@ -757,13 +757,27 @@ test('Smoke opens and cancels the share sheet for a saved Reel', {
     await scrollToControl(screen, share, 'either');
     await share.tap();
   }
+  const sheet = screen.getByTestId('ShareSheet.RemoteContainerView');
   const copy = button(screen, 'Copy');
-  await expect(copy).toBeVisible();
-  await app.screenshot('share-sheet-open');
-  const cancel = button(screen, /^(Close|Cancel)$/);
-  await cancel.tap();
-  await expect(copy).not.toBeVisible();
-  await expect(screen.getByRole('navigation', 'Your Reel', { exact: true })).toBeAttached();
+  await expect.poll(async () => await sheet.isVisible() || await copy.isVisible()).toBe(true);
+  if (await sheet.isVisible()) {
+    await expect(sheet.getByRole('listitem', 'Copy', { exact: true })).toBeAttached();
+    await app.screenshot('share-sheet-open');
+    const dismiss = screen.getByTestId('PopoverDismissRegion');
+    await expect(dismiss).toBeVisible();
+    const regionBox = (await dismiss.boundingBox())!;
+    const sheetBox = (await sheet.boundingBox())!;
+    const top = Math.max(regionBox.y, 52);
+    const bottom = Math.min(sheetBox.y, regionBox.y + regionBox.height);
+    expect(bottom - top).toBeGreaterThan(24);
+    await screen.tapAt({ x: regionBox.x + regionBox.width / 2, y: top + (bottom - top) / 2 });
+    await expect(sheet).not.toBeVisible();
+  } else {
+    await app.screenshot('share-sheet-open');
+    await button(screen, /^(Close|Cancel)$/).tap();
+    await expect(copy).not.toBeVisible();
+  }
+  await expect(text(screen, 'Your Reel')).toBeVisible();
 });
 
 test('Smoke opens and cancels Photos and joins sample clips in the E4 fixture', {
