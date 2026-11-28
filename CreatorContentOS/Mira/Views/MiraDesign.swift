@@ -162,15 +162,40 @@ struct MiraTextInput: View {
         }
     }
 
-    private var field: some View {
-        TextField(title, text: Binding(get: { text }, set: { newValue in update(newValue) }), axis: axis)
-            .submitLabel(.done)
-            .focused(focus, equals: id)
-            .onSubmit { focus.wrappedValue = nil }
+    @ViewBuilder private var field: some View {
+        if axis == .vertical {
+            multilineField
+        } else {
+            TextField(title, text: $text, axis: axis)
+                .submitLabel(.done)
+                .focused(focus, equals: id)
+                .onSubmit { focus.wrappedValue = nil }
+        }
+    }
+
+    private var multilineField: some View {
+        Text(verbatim: text.isEmpty ? title : text)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .foregroundStyle(Color(uiColor: .placeholderText))
+            .opacity(text.isEmpty ? 1 : 0)
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
+            .overlay {
+                TextEditor(text: Binding(get: { text }, set: update))
+                    .textEditorStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                    .contentMargins(0, for: .scrollContent)
+                    .scrollBounceBehavior(.basedOnSize, axes: .vertical)
+                    .submitLabel(.done)
+                    .focused(focus, equals: id)
+                    .onSubmit { focus.wrappedValue = nil }
+                    .accessibilityLabel(title)
+            }
     }
 
     private func update(_ value: String) {
-        if axis == .vertical, focus.wrappedValue == id, value.contains("\n") {
+        if focus.wrappedValue == id, value.contains("\n") {
             let insertions = value.difference(from: text).insertions
             if insertions.count == 1, case .insert(_, "\n", _)? = insertions.first {
                 focus.wrappedValue = nil
