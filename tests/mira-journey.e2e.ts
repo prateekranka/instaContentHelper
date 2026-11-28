@@ -563,6 +563,7 @@ test('Today has one question, chips, Continue rules and start options in Profile
   await app.screenshot(`d1-profile-start-options-${look}`);
   await tap(screen, stepByStep);
   await expect(screen.getByText('Choosing an idea', { exact: true })).toBeVisible({ timeout: 45_000 });
+  await scrollToControl(screen, screen.getByRole('button', 'Share current plan', { exact: true }));
   await openTab(screen, 'Home');
   await expect(make).toBeVisible();
   await expect(screen.getByText('Untitled Reel', { exact: true })).not.toBeVisible();
