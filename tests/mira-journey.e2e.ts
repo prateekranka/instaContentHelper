@@ -1060,7 +1060,10 @@ test('M03 undo restores the previous card title, selected idea and filming const
   await tap(screen, card.getByRole('button', 'Change something', { exact: true }));
   const note = screen.getByRole('textbox', 'What would help?', { exact: true });
   const request = '4 minutes in the kitchen';
+  await note.tap();
+  await expect.poll(async () => (await mobileKeyboard(screen)).count()).toBe(1);
   await fillText(note, request);
+  await expect.poll(async () => (await mobileKeyboard(screen)).count()).toBe(1);
   const keyboard = await mobileKeyboard(screen);
   await expect(keyboard).toBeVisible();
   await closeKeyboard(screen, note);
