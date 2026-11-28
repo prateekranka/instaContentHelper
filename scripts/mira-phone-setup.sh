@@ -15,10 +15,19 @@ if [[ "${1:-}" == --dry-run && $# == 1 ]]; then
   exit 0
 fi
 if [[ "${1:-}" == --help && $# == 1 ]]; then
-  echo 'Usage: scripts/mira-phone-setup.sh [--dry-run]'
+  echo 'Usage: scripts/mira-phone-setup.sh [--dry-run | --reuse-runner]'
   exit 0
 fi
 fail() { printf '%s\n' "$1" >&2; exit 1; }
+reuse=0
+prepare_session=()
+if [[ "${1:-}" == --reuse-runner ]]; then
+  reuse=1
+  [[ "${MIRA_E2E_PHONE_RUN_DIR:-}" == /* && -n "${MIRA_E2E_DRIVER_SESSION:-}" ]] \
+    || fail 'Set the smoke run directory and driver session before reusing its XCTest runner.'
+  prepare_session=(--session "${MIRA_E2E_DRIVER_SESSION}-0")
+  shift
+fi
 (($# == 0)) || fail 'Use scripts/mira-phone-setup.sh --help.'
 [[ -r "$env_file" && -x "$agent" ]] || fail 'Copy the phone environment and install the locked Node dependencies.'
 set -a
@@ -90,10 +99,23 @@ jq -e '
 "$bin/disk-preflight.sh" >>"$phone_dir/setup.log" 2>&1 || fail 'The XCTest runner disk check failed.'
 
 stop_runner() {
-  "$agent" daemon stop --state-dir "$AGENT_DEVICE_STATE_DIR" >>"$phone_dir/setup.log" 2>&1
+  local result=$?
+  trap - EXIT INT TERM
+  if ! "$agent" daemon stop --clean --state-dir "$AGENT_DEVICE_STATE_DIR" >>"$phone_dir/setup.log" 2>&1; then
+    printf '%s\n' 'Could not release the prepared XCTest runner.' >&2
+    if ((result == 0)); then result=1; fi
+  fi
+  if ((result == 0)); then
+    check_phone_claims
+    echo 'The iPhone is ready.'
+  fi
+  exit "$result"
 }
 trap stop_runner EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 if ! "$agent" prepare ios-runner --platform ios --udid "$udid" --timeout 180000 --json \
+    ${prepare_session[@]+"${prepare_session[@]}"} \
     >"$phone_dir/runner.json" 2>"$phone_dir/runner.stderr.log"; then
   if rg -qi 'another (active )?session|DEVICE_IN_USE|already owned' "$phone_dir"/runner.{json,stderr.log}; then
     fail 'Another test is using the iPhone.'
@@ -113,7 +135,7 @@ runner="$(find "$AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH" -name '*-Runner.app' -typ
 [[ -n "$runner" ]] || fail 'The signed XCTest runner is missing.'
 codesign -dv --verbose=4 "$runner" 2>&1 | rg -qx "TeamIdentifier=$team" \
   || fail 'The XCTest runner must sign with team 4JRB53LG5C.'
-stop_runner || fail 'Could not release the prepared XCTest runner.'
-trap - EXIT
 check_phone_claims
+if ((!reuse)); then exit 0; fi
+trap - EXIT INT TERM
 echo 'The iPhone is ready.'
