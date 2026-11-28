@@ -134,7 +134,7 @@ struct MiraRootView: View {
                 .navigationTitle("Deals").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .topBarTrailing) { profileButton } }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    askBar("Paste a brand brief", send: { sheet = .dealDraft($0) })
+                    askBar("Paste a brand brief", identifier: "mira.ask.deals", send: { sheet = .dealDraft($0) })
                 }
                 .modifier(MiraInputScope())
             }.tabItem { Label("Deals", systemImage: "briefcase") }.tag(MiraMainTab.deals)
@@ -145,7 +145,7 @@ struct MiraRootView: View {
                 .navigationDestination(for: MiraRoute.self) { destination($0, tab: .myBrand) }
                 .toolbar { ToolbarItem(placement: .topBarTrailing) { profileButton } }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    askBar("Ask Mira for a Reel idea", send: { startFromAsk($0) })
+                    askBar("Ask Mira for a Reel idea", identifier: "mira.ask.brand", send: { startFromAsk($0) })
                 }
                 .modifier(MiraInputScope())
             }.tabItem { Label("My Brand", systemImage: "person.crop.rectangle") }.tag(MiraMainTab.myBrand)
@@ -157,8 +157,8 @@ struct MiraRootView: View {
         Binding(get: { store.location.path(tab) }, set: { store.navigate(.setPath(tab, $0)) })
     }
 
-    private func askBar(_ placeholder: String, enabled: Bool = true, send: @escaping (String) -> Void) -> some View {
-        MiraAskBar(placeholder: placeholder, language: store.document.profile.language, enabled: enabled, onSend: send)
+    private func askBar(_ placeholder: String, identifier: String, enabled: Bool = true, send: @escaping (String) -> Void) -> some View {
+        MiraAskBar(placeholder: placeholder, identifier: identifier, language: store.document.profile.language, enabled: enabled, onSend: send)
     }
 
     private func startFromAsk(_ text: String) {
@@ -194,7 +194,7 @@ struct MiraRootView: View {
         .navigationTitle("Home").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarTrailing) { profileButton } }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            askBar("Ask Mira for a Reel idea", send: { startFromAsk($0) })
+            askBar("Ask Mira for a Reel idea", identifier: "mira.ask.home", send: { startFromAsk($0) })
         }
         .modifier(MiraInputScope())
     }
@@ -265,7 +265,7 @@ struct MiraRootView: View {
                     if let project = store.project(id), project.canFilm, let board = project.storyboard, !board.shots.isEmpty {
                         let index = min(max(0, project.shotIndex), board.shots.count - 1)
                         let shot = board.shots[index]
-                        askBar("Ask Mira to change a shot") { sheet = .ask(id, .reviseShot, shot.id, note: $0) }
+                        askBar("Ask Mira to change a shot", identifier: "mira.ask.shooting") { sheet = .ask(id, .reviseShot, shot.id, note: $0) }
                             .id(shot.id)
                     }
                 }
@@ -278,7 +278,7 @@ struct MiraRootView: View {
                 })
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     let state = store.project(id).map { store.wordsState($0) }
-                    askBar("Ask Mira to change the words", enabled: state?.handle(.change) != nil
+                    askBar("Ask Mira to change the words", identifier: "mira.ask.words", enabled: state?.handle(.change) != nil
                            || state?.handle(.note("")) != nil) { text in
                         store.sendWords(id, .change, service: { try service(id, requiresConsent: $0) })
                         store.sendWords(id, .note(text), service: { try service(id, requiresConsent: $0) })
@@ -288,7 +288,7 @@ struct MiraRootView: View {
         case .done(let id):
             MiraDoneView(store: store, projectID: id, onWords: { showWords(id) })
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    askBar("Ask Mira to change the plan") { sheet = .ask(id, .reviseStoryboard, nil, note: $0) }
+                    askBar("Ask Mira to change the plan", identifier: "mira.ask.done") { sheet = .ask(id, .reviseStoryboard, nil, note: $0) }
                 }
                 .modifier(MiraInputScope())
         }
@@ -297,7 +297,12 @@ struct MiraRootView: View {
         let section = store.editorScreen(project, tab: tab)
         let placeholder = section == .shots ? "Ask Mira to change a shot"
             : project.script == nil ? "Ask Mira about this Reel" : "Ask Mira to change the words"
-        return askBar(placeholder) { request in
+        let identifier = switch section {
+        case .shots: "mira.ask.shots"
+        case .script: "mira.ask.script"
+        default: "mira.ask.reel"
+        }
+        return askBar(placeholder, identifier: identifier) { request in
             switch section {
             case .shots:
                 sheet = .ask(project.id, .reviseStoryboard, nil, note: request)
@@ -806,7 +811,8 @@ struct MiraTodayCardsView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 let card = cards[current]
                 MiraAskBar(
-                    placeholder: "Ask Mira to change this idea", language: store.document.profile.language,
+                    placeholder: "Ask Mira to change this idea", identifier: "mira.ask.todayCards",
+                    language: store.document.profile.language,
                     enabled: !store.cardState(card, in: project).pending,
                     onSend: { onChange(card.id, $0) })
                 .id(card.id)
