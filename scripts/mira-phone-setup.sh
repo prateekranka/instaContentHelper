@@ -81,7 +81,11 @@ jq -e '
 ' <<<"$device" >/dev/null 2>&1 || fail 'Connect the iPhone with the USB cable.'
 lock="$(xcrun devicectl device info lockState --device "$udid" --json-output - --timeout 10 2>/dev/null)" \
   || fail 'Unlock your iPhone.'
-jq -e '.result.deviceIsLocked == false and .result.unlockedSinceBoot == true' <<<"$lock" >/dev/null 2>&1 \
+jq -e '
+  .result
+  | .unlockedSinceBoot == true
+    and (if has("passcodeRequired") then .passcodeRequired == false else .deviceIsLocked == false end)
+' <<<"$lock" >/dev/null 2>&1 \
   || fail 'Unlock your iPhone.'
 "$bin/disk-preflight.sh" >>"$phone_dir/setup.log" 2>&1 || fail 'The XCTest runner disk check failed.'
 
