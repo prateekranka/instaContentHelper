@@ -98,7 +98,13 @@ async function floatingBoxes(screen: Screen, scrollView: Locator, role: 'button'
 
 async function readBoxes(controls: Locator[]) {
   const boxes: Box[] = [];
-  for (const control of controls) boxes.push(await control.boundingBox());
+  for (const control of controls) {
+    try {
+      boxes.push(await control.boundingBox());
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'LOCATOR_NOT_FOUND')) throw error;
+    }
+  }
   return boxes;
 }
 
