@@ -342,7 +342,7 @@ test('demo moves from an idea to a saved filming plan', { tags: ['@home', '@word
   await scrollToControl(screen, plan, 'up');
   await expect(plan).toBeVisible({ timeout: 45_000 });
   const shot = screen.getByText('Shot 1', { exact: true });
-  await scrollToControl(screen, shot);
+  await scrollToControl(screen, shot, 'down', undefined, { momentum: 'slow' });
   await expect(shot).toBeVisible();
   for (const field of ['Phone position', 'Distance', 'Framing', 'Seconds', 'Words to say', 'On-screen text']) {
     const label = screen.getByText(field, { exact: true }).first();
