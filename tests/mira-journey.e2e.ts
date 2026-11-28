@@ -426,7 +426,7 @@ test('Today cards swipe into the matching filming plan and retry one failed card
   await expect(picture(1)).toBeVisible();
   await tap(screen, screen.getByRole('button', 'Next', { exact: true }));
   const chosenShot = title('Say the next part');
-  await scrollToControl(screen, chosenShot, 'up');
+  await scrollToControl(screen, screen.getByTestId('mira.task.step'), 'up', undefined, { momentum: 'fast' });
   await expect(title('Shot 2 of 3')).toBeVisible();
   await expect(chosenShot).toBeVisible();
   await expect(screen.getByRole('image', 'Shot 2, side view, 20 seconds', { exact: true })).toBeVisible();
