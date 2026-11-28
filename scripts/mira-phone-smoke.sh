@@ -47,7 +47,7 @@ export MIRA_E2E_PHONE_RUN_DIR="$("$bin/evidence-path.sh" --root "$root/work/evid
 run="$MIRA_E2E_PHONE_RUN_DIR"
 export AGENT_DEVICE_STATE_DIR="$run/agent-device" AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH="$run/runner-derived"
 export AGENT_DEVICE_IOS_RUNNER_LEASE_DIR="$run/runner-leases"
-export MIRA_E2E_DEVICE="$udid" MIRA_E2E_BUNDLE="$bundle" MIRA_E2E_INSTALL=0
+export MIRA_E2E_DEVICE="Bobby’s" MIRA_E2E_BUNDLE="$bundle" MIRA_E2E_INSTALL=0
 export MIRA_E2E_DRIVER_SESSION="mira-t2-phone-$$"
 export MIRA_E2E_LIVE_LEDGER_DIR="$run/live-ledger" MIRA_E2E_LIVE_REQUEST_LIMIT=6 MIRA_E2E_LIVE_PICTURE_LIMIT=15
 mkdir -p "$MIRA_E2E_LIVE_LEDGER_DIR" "$HOME/.config/sim-guard/leases"
@@ -111,4 +111,7 @@ scenario() {
 
 keep='^Smoke Keep preserves AI permission and the connected Instagram account$'
 step setup scripts/mira-phone-setup.sh --reuse-runner
+jq -e --arg udid "$udid" --arg name "$MIRA_E2E_DEVICE" \
+  '.success and .data.deviceId == $udid and .data.deviceName == $name' "$run/runner.json" >/dev/null \
+  || fail 'The prepared runner does not match Bobby’s iPhone.'
 step keep-before scenario keep-before "$keep"
