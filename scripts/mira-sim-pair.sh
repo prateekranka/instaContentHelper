@@ -10,27 +10,36 @@ lease_root="$HOME/.config/sim-guard/leases"
 one=55806CE9-F67E-4C13-9A5E-CC33F6661EFE
 two=9B8EA2C0-C0EC-413F-BA28-81E584D6E09C
 sims=2
+iphone=
 app=
 dry=0
 filters=()
 while (($#)); do
   case "$1" in
-    --sims|--app|--tag|--exclude-tag|--grep)
+    --sims|--iphone|--app|--tag|--exclude-tag|--grep)
       if (($# < 2)) || [[ -z "$2" ]]; then echo "Missing value for $1." >&2; exit 2; fi
       case "$1" in
         --sims) sims="$2" ;;
+        --iphone) iphone="$2" ;;
         --app) app="$2" ;;
         *) filters+=("$1" "$2") ;;
       esac
       shift 2 ;;
     --dry-run) dry=1; shift ;;
-    --help) echo 'Usage: scripts/mira-sim-pair.sh [--sims 1|2] [--app APP] [--tag TAGS] [--exclude-tag TAGS] [--grep REGEX] [--dry-run]'; exit 0 ;;
+    --help) echo 'Usage: scripts/mira-sim-pair.sh [--sims 1|2] [--iphone 1|2] [--app APP] [--tag TAGS] [--exclude-tag TAGS] [--grep REGEX] [--dry-run]'; exit 0 ;;
     *) echo "Unknown option $1." >&2; exit 2 ;;
   esac
 done
 case "$sims" in
-  1) devices=("$two"); slots=(2) ;;
-  2) devices=("$one" "$two"); slots=(1 2) ;;
+  1)
+    case "${iphone:-2}" in
+      1) devices=("$one"); slots=(1) ;;
+      2) devices=("$two"); slots=(2) ;;
+      *) echo 'Use --iphone 1 or --iphone 2.' >&2; exit 2 ;;
+    esac ;;
+  2)
+    [[ -z "$iphone" ]] || { echo 'Use --iphone with --sims 1.' >&2; exit 2; }
+    devices=("$one" "$two"); slots=(1 2) ;;
   *) echo 'Use --sims 1 or --sims 2.' >&2; exit 2 ;;
 esac
 fail() { printf '%s\n' "$1" >&2; exit 1; }
@@ -46,7 +55,7 @@ if ((dry)); then
     if ((sims == 2)); then printf ' --shard %s/2' "$((index + 1))"; fi
     printf ' with its own runner, fixture port, CA and report.\n'
   done
-  echo 'Wait for both reports, write summary.md and summary.json, and release resources.'
+  echo 'Wait for the reports, write summary.md and summary.json, and release resources.'
   exit 0
 fi
 [[ -x node_modules/.bin/e2e ]] || fail 'Install the locked Node dependencies with npm ci.'

@@ -25,7 +25,7 @@ scripts/mira-test-areas.py --dry-run
 scripts/mira-sim-pair.sh --dry-run --tag @core
 ```
 
-The pair script builds one app unless you supply its path. It assigns shard 1 to Sim Guard iPhone 1 and shard 2 to iPhone 2. Single mode uses iPhone 2. Each shard gets its own runner, fixture, HTTPS port, CA and evidence. The simulator app uses sample data and the loopback D2 fixture.
+The pair script builds one app unless you supply its path. It assigns shard 1 to Sim Guard iPhone 1 and shard 2 to iPhone 2. Single mode defaults to iPhone 2. Use `--sims 1 --iphone 1` to select iPhone 1. Each shard gets its own runner, fixture, HTTPS port, CA and evidence. The simulator app uses sample data and the loopback D2 fixture.
 
 Each shard stops at its first failure. The pair waits for both and writes `summary.md` and `summary.json` under the printed evidence path. Reports include scenario results, error codes and times. A failed build, install, fixture or test gives a nonzero exit. A busy simulator or held lease stops the run. Cleanup stops owned runners and fixtures and releases the simulators. It preserves existing simulator apps and keychain entries. The fixture CA expires after two days.
 
