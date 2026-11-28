@@ -131,8 +131,12 @@ export async function scrollToControl(
   const tabs = screen.getByRole('tablist', 'Tab Bar', { exact: true, visible: true });
   const tabBar = await controlBox(tabs)
     ?? { x: scrollBox.x, y: scrollBox.y + scrollBox.height, width: scrollBox.width, height: 0 };
-  const visibleTop = Math.max(8, scrollBox.y + 2);
+  const navigation = screen.getByRole('navigation', { visible: true }).first();
+  const navigationBox = await controlBox(navigation);
+  const navigationBottom = navigationBox ? navigationBox.y + navigationBox.height : 0;
+  const visibleTop = Math.max(8, scrollBox.y + 2, navigationBottom + 2);
   const targetTop = Math.max(8, scrollBox.y - 0.5);
+  const contentTop = Math.max(targetTop, navigationBottom);
   const keyboard = await mobileKeyboard(screen);
   const keyboardBox = await controlBox(keyboard);
   const keyboardTop = keyboardBox && keyboardBox.y > 0 ? keyboardBox.y : tabBar.y;
@@ -140,7 +144,7 @@ export async function scrollToControl(
   let visibleBottom = Math.min(viewportBottom, scrollBox.y + scrollBox.height - 2);
   const safeBottom = Math.min(visibleBottom, (visibleTop + viewportBottom) / 2 - 8);
   const inSafeArea = (box: Box) => box !== null && box.width > 0 && box.height > 0
-    && box.y >= targetTop && box.y + box.height <= safeBottom;
+    && box.y >= targetTop && box.y >= navigationBottom && box.y + box.height <= safeBottom;
   if (inSafeArea(initialBox)) {
     const box = await stableBox(locator, initialBox);
     if (inSafeArea(box)) return box;
@@ -175,9 +179,9 @@ export async function scrollToControl(
         const inScrollView = await scrollView.filter({ has: locator }).count() > 0;
         targetBottom = inScrollView ? visibleBottom : viewportBottom;
       }
-      if (box.width > 0 && box.height > 0 && box.y >= targetTop && box.y + box.height <= targetBottom) return box;
-      lastDirection = box.y < targetTop ? 'up' : 'down';
-      const offset = lastDirection === 'up' ? targetTop - box.y : box.y + box.height - targetBottom;
+      if (box.width > 0 && box.height > 0 && box.y >= targetTop && box.y >= navigationBottom && box.y + box.height <= targetBottom) return box;
+      lastDirection = box.y < contentTop ? 'up' : 'down';
+      const offset = lastDirection === 'up' ? contentTop - box.y : box.y + box.height - targetBottom;
       distance = Math.min(distance, Math.max(48, offset + 8));
     } else if (direction === 'either' && attempt === 12) {
       lastDirection = 'up';
@@ -193,6 +197,7 @@ export async function scrollToControl(
   expect(box.width).toBeGreaterThan(0);
   expect(box.height).toBeGreaterThan(0);
   expect(box.y).toBeGreaterThanOrEqual(targetTop);
+  expect(box.y).toBeGreaterThanOrEqual(navigationBottom);
   const inScrollView = await scrollView.filter({ has: locator }).count() > 0;
   expect(box.y + box.height).toBeLessThanOrEqual(inScrollView ? visibleBottom : viewportBottom);
   return box;
