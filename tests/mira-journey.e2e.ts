@@ -725,9 +725,10 @@ test('S1 B2 open filming closes its controls when the approval is undone', { tag
   await scrollToControl(screen, mark);
   await expect(mark).toBeVisible();
   await screen.getByTestId('BackButton').tap();
-  const planStep = screen.getByText('3 / 6', { exact: true });
+  const planStep = screen.getByTestId('mira.task.step');
   await scrollToControl(screen, planStep, 'up', undefined, { momentum: 'fast' });
   await expect(planStep).toBeVisible();
+  await expect(planStep).toHaveText('3 / 6');
 });
 
 test('S1 B3 Continue says Approve your words until she approves', { tags: ['@home', '@words'] }, async ({ app, screen, device }) => {
