@@ -234,6 +234,7 @@ struct MiraRootView: View {
             onMakePick: { store.makePick() },
             onAnother: { beginE2(.pick("")) },
             checkingInstagram: e2EntryTask != nil,
+            canMakeFromHome: canPickFromHome,
             insights: MiraHomeInsightsCards(state: store.homeInsightsState, scope: homeLoad.scope,
                                             canPick: canPickFromHome, onPost: { usePostPattern($0) }),
             dailyNote: homeLoad.allowsNote ? MiraDailyNoteCard(
@@ -968,6 +969,7 @@ struct MiraTodayHome: View {
     var onMakePick: () -> Void = {}
     var onAnother: () -> Void = {}
     var checkingInstagram = false
+    var canMakeFromHome = true
     var legacyEntry = false
     var insights: MiraHomeInsightsCards?
     var dailyNote: MiraDailyNoteCard?
@@ -983,19 +985,16 @@ struct MiraTodayHome: View {
     ]
 
     var body: some View {
-        MiraPage {
+        Group {
             if legacyEntry {
-                MiraSectionTitle(text: "What can you film today?")
-                ideaRequest
-                MiraInlineAction { makeButton }
+                MiraPage {
+                    MiraSectionTitle(text: "What can you film today?")
+                    ideaRequest
+                    MiraInlineAction { makeButton }
+                }
+                .miraBottomAction(whileEditing: true) { makeButton }
             } else {
-                homeContent
-            }
-        }.miraBottomAction(whileEditing: true) {
-            if legacyEntry {
-                makeButton
-            } else if case .empty = store.homeFeed, store.pickState == .idle {
-                makeButton
+                MiraPage { homeContent }
             }
         }
         .onAppear { if speech == nil { speech = dependencies.makeSpeechInput() } }
@@ -1017,6 +1016,14 @@ struct MiraTodayHome: View {
     }
 
     @ViewBuilder private var homeContent: some View {
+        MiraFeedCard {
+            MiraSectionTitle(text: "What can you film today?")
+                .accessibilityIdentifier("mira.home.idea")
+            ideaRequest
+            makeButton
+                .disabled(!canMakeFromHome)
+            consentRecovery
+        }
         if store.pickState != .idle {
             MiraHomePickCard(state: store.pickState, onMake: onMakePick, onAnother: onAnother)
                 .disabled(checkingInstagram)
@@ -1026,11 +1033,6 @@ struct MiraTodayHome: View {
         case .empty:
             if store.pickState == .idle {
                 Text("Nothing planned today.").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                MiraFeedCard {
-                    MiraSectionTitle(text: "Nothing planned today. Want an idea?")
-                    ideaRequest
-                    MiraInlineAction { makeButton }
-                }.accessibilityIdentifier("mira.home.idea")
             }
         case .deals(let deals):
             Text(deals.count == 1 ? "You have one open deal." : "You have \(deals.count) open deals.")
@@ -1053,7 +1055,6 @@ struct MiraTodayHome: View {
             }
             dealCards(deals)
         }
-        consentRecovery
         insights
     }
 

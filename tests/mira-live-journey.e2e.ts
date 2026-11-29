@@ -195,11 +195,8 @@ test('E1 live Home makes ideas and opens Words and the one-page shot list', {
   let started = prior?.at ? Date.parse(prior.at) : Date.now();
   if (!prior) {
     await checkHomeInsights(app, screen);
-    const idea = screen.getByText('Nothing planned today. Want an idea?', { exact: true });
-    if (await idea.count()) {
-      await fit(screen, idea, 'up');
-      await todayKeyboard(app, screen);
-    }
+    await fit(screen, screen.getByRole('text', 'What can you film today?', { exact: true }), 'up');
+    await todayKeyboard(app, screen);
     await openLegacyIdeas(screen);
     const prompt = screen.getByTestId('mira.today.request');
     const value = 'At home, 10 minutes to film a breakfast Reel';

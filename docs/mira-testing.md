@@ -36,7 +36,7 @@ Each shard continues after a scenario fails. The pair waits for both and writes 
 | `@home`, `@words`, `@shots` | Home, script, shot list and filming |
 | `@brand`, `@deals`, `@reel` | My Brand, deal briefs, saved Reels and delivery |
 | `@insights`, `@consent`, `@d2` | Instagram insights, AI permission, wait steps and shot pictures |
-| `@core` | Six simulator checks for the main paths |
+| `@core` | Seven simulator checks for the main paths |
 | `@phone-smoke` | Scenarios used in the short phone round |
 | `@phone-only` | Real keyboard, account state, live AI, Photos, Join Reel or share targets |
 
@@ -44,12 +44,13 @@ The simulator script always excludes `@phone-only`. The API and older live suite
 
 Core checks:
 
-1. Home shows Continue and the Words action for an unfinished Reel.
-2. Home, Deals and My Brand show Ask Mira. My Brand can open an archived sample Reel.
-3. A sample Reel restores Words, the one-page shot list and the saved shot.
-4. The D2 wait screen follows server steps and opens the first ready card.
-5. The Projects shot list asks for word approval before filming.
-6. Sample Instagram insights offer Connect again after permission is missing.
+1. Home starts with the Today form while a Reel is in progress. Make works, and Continue opens the saved Reel.
+2. Home shows Continue and the Words action for each unfinished Reel.
+3. Home, Deals and My Brand show Ask Mira. My Brand can open an archived sample Reel.
+4. A sample Reel restores Words, the one-page shot list and the saved shot.
+5. The D2 wait screen follows server steps and opens the first ready card.
+6. The Projects shot list asks for word approval before filming.
+7. Sample Instagram insights offer Connect again after permission is missing.
 
 ```sh
 npx e2e list --tag @core
