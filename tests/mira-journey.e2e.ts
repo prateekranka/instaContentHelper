@@ -1788,9 +1788,12 @@ test('E5 How you are doing shows observed counts, weekly changes and missing com
   await e5Fixture({ begin: true, action: 'none' });
   await openE5(app, screen, device);
   await scrollToControl(screen, e3Text(screen, "How you're doing"));
-  for (const value of ['Followers, 1,212', 'Reach, 690', 'Saves, 15', '+12 this week', '−10 this week', 'Not enough data yet']) {
+  for (const value of ['Followers, 1,212', 'Reach, 690', 'Saves, 15', '+12 this week', '−10 this week']) {
     await expect(e3Text(screen, value)).toHaveCount(1);
   }
+  const missingComparison = e3Text(screen, 'Not enough data yet');
+  await scrollToControl(screen, missingComparison);
+  await expect(missingComparison).toHaveCount(1);
   await app.screenshot('e5-how-youre-doing');
   await expect(e5Note(screen)).toHaveText('You have 1,212 followers.');
   const { job } = await e5Fixture();
