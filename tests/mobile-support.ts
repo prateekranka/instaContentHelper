@@ -19,12 +19,15 @@ export async function waitForMobileApp(screen: Screen) {
 export async function backOut(screen: Screen) {
   const back = screen.getByTestId('BackButton', { visible: true });
   const profile = screen.getByRole('button', 'Profile', { exact: true, visible: true });
-  for (let step = 0; step < 5 && await back.isVisible(); step += 1) {
+  for (let step = 0; step < 5 && !await profile.isVisible() && await back.isVisible(); step += 1) {
     try {
       await back.tap({ timeout: 3_000 });
     } catch (error) {
-      if (error instanceof Error && 'code' in error && error.code === 'LOCATOR_NOT_FOUND'
-        && !await back.isVisible() && await profile.isVisible()) return;
+      const lostBackButton = error instanceof Error && 'code' in error && (
+        error.code === 'LOCATOR_NOT_FOUND'
+        || (error.code === 'ENGINE_FAILURE' && /no usable bounds/i.test(error.message))
+      );
+      if (lostBackButton && !await back.isVisible() && await profile.isVisible()) return;
       throw error;
     }
   }
@@ -35,6 +38,11 @@ export async function tapVisibleControl(screen: Screen, locator: Locator, scroll
   await expect(locator).toBeVisible();
   await expect(locator).toBeEnabled();
   await locator.tap();
+}
+
+export async function swipeMobileControl(locator: Locator, direction: 'up' | 'down' | 'left' | 'right') {
+  await expect(locator).toHaveCount(1);
+  await locator.swipe({ direction, momentum: 'fast' });
 }
 
 export async function fieldValue(field: Locator) {
@@ -73,6 +81,8 @@ export async function mobileKeyboard(screen: Screen) {
 export async function closeKeyboard(screen: Screen, field: Locator) {
   const keyboard = await mobileKeyboard(screen);
   if (await keyboard.isVisible()) await field.press('Enter');
+  const keyboardWindow = screen.getByRole('window', 'Next keyboard', { exact: true, visible: true });
+  await expect(keyboardWindow).not.toBeVisible();
   await expect(keyboard).not.toBeVisible();
 }
 
