@@ -7,5 +7,10 @@
   },
   "scripts": {
     "test:e2e": "e2e run"
+  },
+  "overrides": {
+    "@e2e-dev/mobile": {
+      "agent-device": "0.21.42"
+    }
   }
 }

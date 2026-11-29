@@ -37,6 +37,11 @@ export async function tapVisibleControl(screen: Screen, locator: Locator, scroll
   await locator.tap();
 }
 
+export async function swipeMobileControl(locator: Locator, direction: 'up' | 'down' | 'left' | 'right') {
+  await expect(locator).toHaveCount(1);
+  await locator.swipe({ direction, momentum: 'fast' });
+}
+
 export async function fieldValue(field: Locator) {
   const value = await field.inputValue();
   return value || (await field.getAttribute('value')) || (await field.textContent()) || '';
@@ -73,6 +78,8 @@ export async function mobileKeyboard(screen: Screen) {
 export async function closeKeyboard(screen: Screen, field: Locator) {
   const keyboard = await mobileKeyboard(screen);
   if (await keyboard.isVisible()) await field.press('Enter');
+  const keyboardWindow = screen.getByRole('window', 'Next keyboard', { exact: true, visible: true });
+  await expect(keyboardWindow).not.toBeVisible();
   await expect(keyboard).not.toBeVisible();
 }
 
