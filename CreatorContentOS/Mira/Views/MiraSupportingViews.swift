@@ -532,6 +532,7 @@ struct MiraConsentPresenter: ViewModifier {
 
 struct MiraAskBar: View {
     let placeholder: String
+    let identifier: String
     let language: MiraLanguage
     var enabled = true
     let onSend: (String) -> Void
@@ -549,7 +550,7 @@ struct MiraAskBar: View {
             }
             HStack(spacing: 8) {
                 MiraTextInput(title: placeholder, text: $text)
-                    .accessibilityIdentifier("mira.ask.bar")
+                    .accessibilityIdentifier(identifier)
                 if let speech {
                     MiraVoiceButton(
                         speech: speech, locale: language == .english ? "en-IN" : "hi-IN",

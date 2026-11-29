@@ -2,7 +2,7 @@ import { test } from '@e2e-dev/mobile';
 import { expect } from 'e2e';
 import { scrollToControl, tapVisibleControl } from './mobile-support';
 
-test('Normal launch preserves AI permission and the connected Instagram account', async ({ app, screen, device }) => {
+test('Normal launch preserves AI permission and the connected Instagram account', { tags: ['@consent', '@insights', '@phone-only'] }, async ({ app, screen, device }) => {
   await device.openApp('com.prateekranka.creatorcontenthelper', { relaunch: true, launchArguments: [] });
   await expect(screen.getByRole('tablist', 'Tab Bar', { exact: true })).toBeAttached({ timeout: 45_000 });
   const alert = screen.getByRole('alert', /Apple.Account Verification/);
