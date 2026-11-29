@@ -19,12 +19,15 @@ export async function waitForMobileApp(screen: Screen) {
 export async function backOut(screen: Screen) {
   const back = screen.getByTestId('BackButton', { visible: true });
   const profile = screen.getByRole('button', 'Profile', { exact: true, visible: true });
-  for (let step = 0; step < 5 && await back.isVisible(); step += 1) {
+  for (let step = 0; step < 5 && !await profile.isVisible() && await back.isVisible(); step += 1) {
     try {
       await back.tap({ timeout: 3_000 });
     } catch (error) {
-      if (error instanceof Error && 'code' in error && error.code === 'LOCATOR_NOT_FOUND'
-        && !await back.isVisible() && await profile.isVisible()) return;
+      const lostBackButton = error instanceof Error && 'code' in error && (
+        error.code === 'LOCATOR_NOT_FOUND'
+        || (error.code === 'ENGINE_FAILURE' && /no usable bounds/i.test(error.message))
+      );
+      if (lostBackButton && !await back.isVisible() && await profile.isVisible()) return;
       throw error;
     }
   }
