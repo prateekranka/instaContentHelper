@@ -1,6 +1,6 @@
 import { test, type Device } from '@e2e-dev/mobile';
 import { expect, type App, type Locator, type Screen } from 'e2e';
-import { answerBrandInterview, openLegacyIdeas, openPickedShotList } from './mira-e2-support';
+import { answerBrandInterview, denySpeechPermission, openLegacyIdeas, openPickedShotList } from './mira-e2-support';
 import { d2FixtureArguments, fixtureSessionArguments } from '../e2e.mira.config';
 import { e3Brief, e3Deliverables } from './fixtures/mira-deal-brief';
 import { appIsRunning, backOut, closeKeyboard, dialogByText, expectFieldValue, fieldValue, mobileKeyboard, scrollToControl, swipeMobileControl, tapMenuItem, tapVisibleControl, waitForMobileApp } from './mobile-support';
@@ -91,7 +91,7 @@ async function stopLeftoverIdeas(screen: Screen) {
   const busy = screen.getByRole('button', /^Idea \d of 3, (waiting to start|Mira is making it|Waiting to try again)$/);
   for (let idea = 0; idea < 3 && await busy.count() > 0; idea += 1) {
     await busy.first().tap();
-    await (await menuControl(screen, 'More')).tap();
+    await screen.getByRole('pop-up-button', 'More', { exact: true }).tap();
     await tapMenuItem(screen, 'Stop this idea');
     await expect(screen.getByText('This idea was stopped.', { exact: true, visible: true }).first()).toBeVisible();
   }
@@ -1025,18 +1025,8 @@ test('S3 denied speech shows one Settings action and still accepts typing', { ta
   const mic = homeMic(screen);
   await expect(mic).toHaveAccessibleName('Speak instead of typing');
   await app.screenshot('mic-idle');
-  const denied = screen.getByText(
-    'To use voice input, allow Speech Recognition and Microphone in Settings. You can still type.', { exact: true },
-  );
   const settings = screen.getByRole('button', 'Open Settings', { exact: true, visible: true });
-  try {
-    await mic.tap();
-    if (!await denied.isVisible()) await device.openApp(bundleId, { launchArguments: fixtureLaunch() });
-  } catch (error) {
-    if (!(error instanceof Error && /not running|foreground|application.*interrupt/i.test(error.message))) throw error;
-    await device.openApp(bundleId, { launchArguments: fixtureLaunch() });
-  }
-  await expect(denied).toBeVisible();
+  await denySpeechPermission(screen, mic);
   await expect(settings).toHaveCount(1);
   await expect(mic).toHaveAccessibleName('Open Settings');
   await expect(screen.getByRole('alert')).not.toBeVisible();
@@ -1233,9 +1223,11 @@ test('M17 a rejected update keeps Retry as the next step and retry reaches filmi
   await tap(screen, screen.getByTestId('mira.words.simpler'));
   await tap(screen, screen.getByTestId('mira.words.use'));
   await tap(screen, wordsApprove(screen));
-  await expect(screen.getByText('Mira needs to update the shots.', { exact: true, visible: true }))
-    .toBeVisible({ timeout: 45_000 });
-  await screen.getByRole('button', 'OK', { exact: true, visible: true }).tap();
+  const rejection = screen.getByText('Mira needs to update the shots.', { exact: true, visible: true });
+  await expect(rejection).toBeVisible({ timeout: 45_000 });
+  await expect(screen.getByRole('button', 'OK', { exact: true, visible: true })).toHaveCount(1);
+  await device.alert('accept');
+  await expect(rejection).not.toBeVisible();
   const retry = screen.getByTestId('mira.words.shots.retry');
   await scrollToControl(screen, retry);
   await expect(retry).toBeVisible();
@@ -1262,11 +1254,16 @@ test('M19 missing Instagram permission offers Connect again in the sample librar
   await expect(screen.getByText('Instagram connection is unavailable in the sample library.', { exact: true })).toBeVisible();
 });
 
+const typeSampleInterviewAnswer = (answer: Locator, value: string) =>
+  answer.pressSequentially(value, { delay: 0, timeout: 90_000 });
+
 test('E2 interview accepts typing with speech denied, and the edited brand doc survives relaunch', { tags: ['@brand'] }, async ({ app, screen, device }) => {
   await launchMira(app, screen, device);
   await openTab(screen, 'My Brand');
   await screen.getByTestId('mira.brand.start').tap();
-  await answerBrandInterview(app, screen, next => tap(screen, next), true);
+  await answerBrandInterview(app, screen, next => tap(screen, next), {
+    checkDeniedSpeech: true, enterAnswer: typeSampleInterviewAnswer,
+  });
   const pillar = screen.getByTestId('mira.brand.pillars.1');
   await expect(pillar).toBeVisible();
   expect(await pillar.inputValue()).toBe('Training after 60');
@@ -1276,7 +1273,7 @@ test('E2 interview accepts typing with speech denied, and the edited brand doc s
   await closeKeyboard(screen, pillar);
   const confirm = screen.getByTestId('mira.brand.confirm');
   await tap(screen, confirm);
-  const saved = screen.getByRole('scroll-view', 'Your brand doc', { exact: true }).getByTestId('mira.brand.saved');
+  const saved = screen.getByTestId('mira.brand.saved');
   const savedPillar = saved.filter({ hasText: /^HYROX after 60$/ });
   await expect(savedPillar).toBeAttached();
   await app.screenshot('e2-brand-doc-confirmed');
@@ -1315,7 +1312,7 @@ for (const [instagram, override] of [
     await expect(screen.getByTestId('mira.brand.answer')).toBeVisible();
     await expect(prompt).not.toBeAttached();
     if (instagram === 'notconnected') return;
-    await answerBrandInterview(app, screen, next => tap(screen, next));
+    await answerBrandInterview(app, screen, next => tap(screen, next), { enterAnswer: typeSampleInterviewAnswer });
     const item = screen.getByTestId('mira.brand.dos.1');
     await scrollToControl(screen, item);
     expect(await item.inputValue()).toBe(override === 'allow' ? 'Build on your Instagram results' : 'Show simple steps');
@@ -1369,7 +1366,9 @@ test('E2 Home shows another idea and asks for pictures only for the Reel she mak
   expect(stats.every(item => item.dealChecklist === undefined)).toBe(true);
   await app.screenshot('e2-picked-shot-list-pictures');
   await launchMira(app, screen, device);
-  await expect(screen.getByTestId('mira.shots.film')).toBeAttached();
+  const film = screen.getByTestId('mira.shots.film');
+  await scrollToControl(screen, film, 'down', undefined, { momentum: 'fast' });
+  await expect(film).toBeVisible();
 });
 
 const e3Button = (screen: Screen, name: string) => screen.getByRole('button', name, { exact: true });
@@ -1390,7 +1389,7 @@ async function pasteDeal(screen: Screen, device: Device, brief: string) {
 async function confirmSampleDeal(screen: Screen, device: Device) {
   await pasteDeal(screen, device, e3Brief);
   await tap(screen, e3Button(screen, 'Read this brief'));
-  await expect(e3Button(screen, 'Looks right')).toBeAttached();
+  await expect(e3Text(screen, 'Check these details against your brief.')).toBeVisible();
   await tap(screen, e3Button(screen, 'Looks right'));
 }
 
@@ -1405,7 +1404,9 @@ test('E3 paste reads six deliverables, shows unresolved terms and saves only on 
   await app.screenshot('e3-deal-review');
   for (const excerpt of e3Deliverables) await expect(e3Text(screen, excerpt)).toBeAttached();
   await expect(e3Text(screen, '#ad')).toBeAttached();
-  await expect(e3Text(screen, 'SIP20')).toBeAttached();
+  const discount = e3Text(screen, 'SIP20');
+  await scrollToControl(screen, discount);
+  await expect(discount).toBeVisible();
   const unresolved = e3Text(screen, 'Ask the brand for the shop link.');
   await scrollToControl(screen, unresolved);
   await expect(unresolved).toBeVisible();
@@ -1419,7 +1420,8 @@ test('E3 paste reads six deliverables, shows unresolved terms and saves only on 
   await openTab(screen, 'Deals');
   await tap(screen, e3Button(screen, 'Open deal for Peak Sip'));
   await expect(e3Text(screen, 'Peak Sip')).toBeVisible();
-  await expect(e3Text(screen, 'SIP20')).toBeAttached();
+  await scrollToControl(screen, discount);
+  await expect(discount).toBeVisible();
   await expect(e3Button(screen, 'Looks right')).toHaveCount(0);
 });
 
@@ -1432,20 +1434,21 @@ test('E3 tracker records four dates in order and keeps them after relaunch', { t
   ] as const;
   const dates: string[] = [];
   for (const [label, action] of steps) {
-    const row = screen.getByLabel(label, { exact: true });
-    await expect(row).toHaveAttribute('value', 'Pending');
+    const row = device.locator(`role=Other label="${label}"`);
+    await scrollToControl(screen, row);
+    await expect(row).toHaveValue('Pending');
     await tap(screen, e3Button(screen, action));
-    const value = await row.getAttribute('value');
-    expect(value).toMatch(/\d{4}/);
-    dates.push(value!);
+    await expect(row).toHaveValue(/\d{4}/);
+    dates.push(await row.inputValue());
   }
   await app.screenshot('e3-tracker-paid');
   await launchMira(app, screen, device);
   await openTab(screen, 'Deals');
   await tap(screen, e3Button(screen, 'Open deal for Peak Sip'));
   for (const [index, [label, action]] of steps.entries()) {
-    const row = screen.getByLabel(label, { exact: true });
-    await expect(row).toHaveAttribute('value', dates[index]!);
+    const row = device.locator(`role=Other label="${label}"`);
+    await scrollToControl(screen, row);
+    await expect(row).toHaveValue(dates[index]!);
     await expect(e3Button(screen, action)).toHaveCount(0);
   }
   await e3Button(screen, 'Close').tap();
@@ -1463,7 +1466,9 @@ test('E3 Home shows the reviewed deal fee and deadline and opens that deal', { t
   await expect(e3Text(screen, 'Due 8 December 2026.')).toBeVisible();
   await app.screenshot('e3-home-deal');
   await tap(screen, e3Button(screen, 'Open deal for Peak Sip'));
-  await expect(e3Button(screen, 'Mark as posted')).toBeAttached();
+  const markPosted = e3Button(screen, 'Mark as posted');
+  await scrollToControl(screen, markPosted);
+  await expect(markPosted).toBeVisible();
 });
 
 test('E2 and E3 Home sends the reviewed deal and opens its mapped shot list', { tags: ['@home', '@deals', '@reel', '@shots', '@d2'] }, async ({ app, screen, device }) => {
@@ -1485,11 +1490,13 @@ test('E2 and E3 Home sends the reviewed deal and opens its mapped shot list', { 
   await app.screenshot('e2e3-home-pick-and-deal');
   await tap(screen, screen.getByTestId('mira.pick.make'));
   await openPickedShotList(app, screen);
-  await expect(e3Text(screen, 'Brand requirements included in the plan')).toBeAttached();
   const code = e3Text(screen, 'SIP20');
   await scrollToControl(screen, code);
   await expect(code).toBeVisible();
   await app.screenshot('e2e3-picked-deal-shot-list');
+  const mapping = e3Text(screen, 'Brand requirements included in the plan');
+  await scrollToControl(screen, mapping, 'down', undefined, { momentum: 'fast' });
+  await expect(mapping).toBeVisible();
 });
 
 test('E3 a failed read keeps the pasted brief available for correction', { tags: ['@deals'] }, async ({ app, screen, device }) => {
@@ -1502,7 +1509,9 @@ test('E3 a failed read keeps the pasted brief available for correction', { tags:
   await tap(screen, screen.getByTestId('mira.deals.paste'));
   expect(await field.inputValue()).toBe(e3Brief);
   await tap(screen, e3Button(screen, 'Read this brief'));
-  await expect(e3Button(screen, 'Looks right')).toBeAttached();
+  const confirm = e3Button(screen, 'Looks right');
+  await scrollToControl(screen, confirm);
+  await expect(confirm).toBeVisible();
 });
 
 test('E3 Notes Send Copy hands text to Deals and waits for Read this brief', { tags: ['@deals', '@phone-only'] }, async ({ app, screen, device }) => {
