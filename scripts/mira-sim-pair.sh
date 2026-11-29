@@ -64,11 +64,19 @@ printf 'Evidence: %s\n' "$run"
 started=$SECONDS
 locks=()
 leased=()
+keyboard_restores=()
 workers=()
 fixtures=()
 
+keyboard_preference() {
+  local udid="$1" operation="$2"
+  shift 2
+  xcrun simctl spawn "$udid" defaults "$operation" \
+    com.apple.keyboard.preferences AutomaticMinimizationEnabled "$@"
+}
+
 cleanup() {
-  local result=$? cleanup_result=0 index slot
+  local result=$? cleanup_result=0 index slot udid
   set +e
   trap - EXIT INT TERM
   for index in "${!workers[@]}"; do
@@ -85,6 +93,14 @@ cleanup() {
     kill "${fixtures[index]}" 2>/dev/null
     wait "${fixtures[index]}" 2>/dev/null
   done
+  for udid in ${keyboard_restores[@]+"${keyboard_restores[@]}"}; do
+    if keyboard_preference "$udid" write -bool true && [[ "$(keyboard_preference "$udid" read)" == 1 ]]; then
+      printf '%s: restored keyboard automatic minimization.\n' "$udid"
+    else
+      printf '%s: could not restore keyboard automatic minimization.\n' "$udid"
+      cleanup_result=1
+    fi
+  done >>"$run/cleanup.log" 2>&1
   for index in "${!leased[@]}"; do
     "$guard" release "${leased[index]}" --keep-apps >>"$run/cleanup.log" 2>&1 || cleanup_result=1
   done
@@ -125,6 +141,21 @@ for index in "${!devices[@]}"; do
   leased+=("$udid")
   "$bin/simulator-preflight.sh" --udid "$udid" >>"$run/sim-guard.log" 2>&1 \
     || fail "Simulator preflight failed for iPhone $slot. See $run/sim-guard.log."
+  if minimization="$(keyboard_preference "$udid" read 2>&1)"; then
+    [[ "$minimization" == 0 || "$minimization" == 1 ]] || fail "Unexpected keyboard preference on iPhone $slot."
+    if [[ "$minimization" == 1 ]]; then
+      keyboard_restores+=("$udid")
+      keyboard_preference "$udid" write -bool false >>"$run/sim-guard.log" 2>&1 \
+        || fail "Could not disable keyboard automatic minimization on iPhone $slot. See $run/sim-guard.log."
+      [[ "$(keyboard_preference "$udid" read)" == 0 ]] || fail "Keyboard preference did not apply on iPhone $slot."
+    fi
+    printf 'iPhone %s keyboard automatic minimization: %s -> 0\n' "$slot" "$minimization" >>"$run/sim-guard.log"
+  elif [[ "$minimization" == *"Could not find key 'AutomaticMinimizationEnabled'"* ]]; then
+    printf 'iPhone %s keyboard automatic minimization: unset\n' "$slot" >>"$run/sim-guard.log"
+  else
+    printf '%s\n' "$minimization" >>"$run/sim-guard.log"
+    fail "Could not read the keyboard preference on iPhone $slot. See $run/sim-guard.log."
+  fi
 done
 if [[ -z "$app" ]]; then
   derived="$run/DerivedData"
