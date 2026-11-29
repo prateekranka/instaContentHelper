@@ -29,7 +29,7 @@ struct MiraHomePickCard: View {
                     .buttonStyle(MiraPrimaryStyle())
                     .accessibilityIdentifier("mira.pick.retry")
             }
-        }.accessibilityIdentifier("mira.pick.card")
+        }
     }
 
     @ViewBuilder private func idea(_ output: MiraOutput) -> some View {
