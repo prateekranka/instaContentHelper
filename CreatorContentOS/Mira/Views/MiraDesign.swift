@@ -182,7 +182,7 @@ struct MiraTextInput: View {
             .accessibilityHidden(true)
             .allowsHitTesting(false)
             .overlay {
-                TextEditor(text: Binding(get: { text }, set: update))
+                TextEditor(text: Binding(get: { text }, set: { newValue in update(newValue) }))
                     .textEditorStyle(.plain)
                     .scrollContentBackground(.hidden)
                     .contentMargins(0, for: .scrollContent)
