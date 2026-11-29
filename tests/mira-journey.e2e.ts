@@ -88,12 +88,21 @@ async function stopLeftoverIdeas(screen: Screen) {
   await expect(batch).toHaveCount(1);
   await tap(screen, batch);
   await expect(screen.getByTestId('mira.today.page.3')).toBeVisible();
-  const busy = screen.getByRole('button', /^Idea \d of 3, (waiting to start|Mira is making it|Waiting to try again)$/);
-  for (let idea = 0; idea < 3 && await busy.count() > 0; idea += 1) {
-    await busy.first().tap();
-    await screen.getByRole('pop-up-button', 'More', { exact: true }).tap();
-    await tapMenuItem(screen, 'Stop this idea');
-    await expect(screen.getByText('This idea was stopped.', { exact: true, visible: true }).first()).toBeVisible();
+  const more = screen.getByRole('pop-up-button', 'More', { exact: true });
+  const stop = screen.getByRole('button', 'Stop this idea', { exact: true, visible: true });
+  const stopped = screen.getByText('This idea was stopped.', { exact: true, visible: true });
+  for (let idea = 1; idea <= 3; idea += 1) {
+    const busy = screen.getByRole('button', new RegExp(`^Idea ${idea} of 3, (waiting to start|Mira is making it|Waiting to try again)$`));
+    if (idea > 1 && await busy.count() === 0) continue;
+    const page = screen.getByTestId(`mira.today.page.${idea}`);
+    await busy.tap();
+    await expect(page).toBeSelected();
+    await more.tap();
+    await expect(stop).toBeEnabled();
+    await stop.tap();
+    await expect(stop).not.toBeVisible();
+    await expect(page).toHaveAccessibleName(`Idea ${idea} of 3, did not load`);
+    await expect.poll(() => stopped.count()).toBeGreaterThan(0);
   }
   await backOut(screen);
 }
@@ -531,22 +540,21 @@ test('Today has one question, chips, Continue rules and start options in Profile
   const make = makeToday(screen);
   const request = homeRequest(screen);
   const dismissKeyboard = () => closeKeyboard(screen, request);
+  const visibleKeyboards = async () => (await mobileKeyboard(screen)).count();
   await expect(make).toBeVisible({ timeout: 45_000 });
   await expect(request).toHaveAccessibleName('What can you film today?');
   await expect(homeMic(screen)).toBeVisible();
   await expect(screen.getByText('Plan step by step', { exact: true })).not.toBeVisible();
   await expect(screen.getByText('Try Mamta’s demo notebook', { exact: true })).not.toBeVisible();
-  await fillText(request, '');
-  await dismissKeyboard();
+  await expect.poll(visibleKeyboards).toBe(0);
   await app.screenshot(`d1-today-${look}`);
 
   const chip = (label: string) => homeIdeaButton(screen, label);
   await request.tap();
-  const keyboard = await mobileKeyboard(screen);
-  await expect(keyboard).toBeVisible();
+  await expect.poll(visibleKeyboards).toBe(1);
   await dismissKeyboard();
   await chip('Gym').tap();
-  await expect(keyboard).not.toBeVisible();
+  await expect.poll(visibleKeyboards).toBe(0);
   await expectFieldValue(request, 'At the gym');
   await chip('Home').tap();
   await expectFieldValue(request, 'At home');
@@ -560,9 +568,9 @@ test('Today has one question, chips, Continue rules and start options in Profile
   await expectFieldValue(request, 'Outside');
   await app.screenshot(`d1-today-chips-${look}`);
   await fillText(request, '');
-  await expect(keyboard).toBeVisible();
+  await expect.poll(visibleKeyboards).toBe(1);
   await screen.getByText('Nothing planned today.', { exact: true, visible: true }).tap();
-  await expect(keyboard).not.toBeVisible();
+  await expect.poll(visibleKeyboards).toBe(0);
 
   await screen.getByRole('button', 'Profile', { exact: true }).tap();
   const stepByStep = screen.getByTestId('mira.profile.stepByStep');
@@ -577,7 +585,7 @@ test('Today has one question, chips, Continue rules and start options in Profile
   await expect(screen.getByText('Untitled Reel', { exact: true })).not.toBeVisible();
 
   await fillText(request, 'Demo slow cards');
-  await expect(keyboard).toBeVisible();
+  await expect.poll(visibleKeyboards).toBe(1);
   await app.screenshot('today-keyboard-open');
   await dismissKeyboard();
   await expectFieldValue(request, 'Demo slow cards');
@@ -1710,7 +1718,7 @@ test('E5 How you are doing shows observed counts, weekly changes and missing com
   await e5Fixture({ begin: true, action: 'none' });
   await openE5(app, screen, device);
   await scrollToControl(screen, e3Text(screen, "How you're doing"));
-  for (const value of ['Followers', 'Reach', 'Saves', '1,212', '690', '15', '+12 this week', '−10 this week', 'Not enough data yet']) {
+  for (const value of ['Followers, 1,212', 'Reach, 690', 'Saves, 15', '+12 this week', '−10 this week', 'Not enough data yet']) {
     await expect(e3Text(screen, value)).toHaveCount(1);
   }
   await app.screenshot('e5-how-youre-doing');
@@ -1765,13 +1773,7 @@ test('E5 Mira noticed continues the exact unfinished Reel without Instagram perm
 
 test('E5 Mira noticed opens the exact deal and drops its action when paid', { tags: ['@home', '@insights', '@d2', '@deals'] }, async ({ app, screen, device }) => {
   await launchMira(app, screen, device);
-  await openTab(screen, 'Deals');
-  await tap(screen, e3Button(screen, 'Paste a brief'));
-  const brief = screen.getByRole('textbox', 'Brand brief', { exact: true });
-  await fillText(brief, e3Brief);
-  await closeKeyboard(screen, brief);
-  await tap(screen, e3Button(screen, 'Read this brief'));
-  await tap(screen, e3Button(screen, 'Looks right'));
+  await confirmSampleDeal(screen, device);
   await e3Button(screen, 'Close').tap();
   await openToday(screen);
   await e5Fixture({ begin: true, action: 'openDeal' });
@@ -1836,7 +1838,8 @@ test('E5 a failed note leaves Home available and sends no second start on reentr
   await openTab(screen, 'My Brand');
   await openToday(screen);
   await expect(unavailable).toBeAttached();
-  await expect(screen.getByTestId('mira.today.make')).toBeAttached();
+  await expect(makeToday(screen)).toHaveCount(1);
+  await expect(makeToday(screen)).toBeEnabled();
   expect((await e5Fixture()).starts).toHaveLength(1);
 });
 
@@ -1845,11 +1848,16 @@ test('E5 What worked sends the chosen post pattern and keeps it for another Home
   await openE5(app, screen, device);
   await expect(e5Note(screen)).toBeAttached();
   await scrollToControl(screen, e3Text(screen, 'What worked'));
-  for (const value of ['A mango bowl in one minute', 'My walk before breakfast', '11', '38', '4', '0']) {
-    await expect(e3Text(screen, value)).toHaveCount(1);
+  const posts = [
+    ['A mango bowl in one minute', 'Likes, 38', 'Saves, 11'],
+    ['My walk before breakfast', 'Comments, 0', 'Saves, 4'],
+  ];
+  for (const [index, values] of posts.entries()) {
+    const action = e5PostAction(screen, index);
+    await scrollToControl(screen, action);
+    for (const value of values) await expect(e3Text(screen, value)).toHaveCount(1);
+    await expect(action).toHaveAccessibleName('Make one like this');
   }
-  await expect(e5PostAction(screen, 0)).toHaveAccessibleName('Make one like this');
-  await expect(e5PostAction(screen, 1)).toHaveAccessibleName('Make one like this');
   await app.screenshot('e5-what-worked');
   await tap(screen, e5PostAction(screen, 1));
   await scrollToControl(screen, screen.getByTestId('mira.pick.another'), 'up');
