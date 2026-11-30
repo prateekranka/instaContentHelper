@@ -233,10 +233,11 @@ private struct MiraGhostReelPlayer: View {
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("mira.ghost.player.title")
                 Spacer()
-                Button("Close", systemImage: "xmark") { dismiss() }
-                    .labelStyle(.iconOnly)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .accessibilityIdentifier("mira.ghost.player.close")
+                Button { dismiss() } label: {
+                    Text("Close").frame(minWidth: 56, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("mira.ghost.player.close")
             }
             GeometryReader { geometry in
                 let width = min(geometry.size.width, geometry.size.height * 9 / 16)
@@ -262,9 +263,8 @@ private struct MiraGhostReelPlayer: View {
             Button(action: toggle) {
                 Label(start != nil ? "Pause" : position >= reel.duration ? "Play again" : "Play",
                       systemImage: start == nil ? "play.fill" : "pause.fill")
-                    .frame(minWidth: 110, minHeight: 44)
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(MiraPrimaryStyle())
             .accessibilityValue(reduceMotion ? "Still pictures with fades" : "")
             .accessibilityIdentifier("mira.ghost.player.toggle")
         }
