@@ -660,7 +660,8 @@ struct MiraRootView: View {
                 .task { reconnectCards(id, reportError: false) }
         case .shooting(let id):
             MiraShootingView(
-                store: store, projectID: id, tab: tab, onAsk: { shot in sheet = .ask(id, .reviseShot, shot) },
+                store: store, projectID: id, tab: tab, media: dependencies.reelMedia,
+                onAsk: { shot in sheet = .ask(id, .reviseShot, shot) },
                 onDone: { push(.done(id)) }, onWords: { showWords(id) })
                 .task(id: store.project(id)?.storyboard?.id) { watchPictures(id) }
                 .safeAreaInset(edge: .bottom, spacing: 0) {

@@ -1394,6 +1394,34 @@ extension MiraStore {
         storeDelivery(next.record, for: id)
     }
 
+    func keepCameraClip(_ clip: MiraClip, projectID id: UUID, boardID: UUID, shotID: UUID) -> Bool {
+        guard !isRenderingReel(id), !isImportingClips(id), !deliveryRequests.contains(id),
+            let project = project(id), project.delivery?.post == nil, project.canFilm,
+            let board = project.storyboard, board.id == boardID,
+            let index = board.shots.firstIndex(where: { $0.id == shotID })
+        else { return false }
+        var record = project.deliveryRecord
+        record.clips.append(clip)
+        guard let match = MiraClipMatchState(record: record, board: board)
+            .handle(.assign(shot: shotID, clip: clip.id, board: board))
+        else { return false }
+        update(id) { project in
+            project.delivery = match.record
+            if !project.filmed.contains(shotID) { project.filmed.append(shotID) }
+            project.needsReview.removeAll { $0 == shotID }
+            let next = board.shots.indices.dropFirst(index + 1).first {
+                let id = board.shots[$0].id
+                return !project.filmed.contains(id) || project.needsReview.contains(id)
+            } ?? board.shots.indices.prefix(index).first {
+                let id = board.shots[$0].id
+                return !project.filmed.contains(id) || project.needsReview.contains(id)
+            }
+            project.shotIndex = next ?? index
+            project.updatedAt = Date()
+        }
+        return true
+    }
+
     func reelJoinState(for project: MiraProject) -> MiraReelJoinState {
         if case .rendering = reelJoins[project.id] { return reelJoins[project.id] ?? .needsClips }
         if let export = project.currentReelExport { return .finished(export) }

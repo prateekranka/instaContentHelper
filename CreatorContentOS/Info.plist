@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>NSPhotoLibraryAddUsageDescription</key>
-    <string>Save the Reel you made in Mira to your Photos library.</string>
+    <string>Save a copy of your clips and Reels in Photos.</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleExecutable</key>
@@ -66,10 +66,12 @@
 	</dict>
 	<key>CFBundleDisplayName</key>
 	<string>Mira</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Film your clips in Mira and get help staying in the frame.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Mira uses the microphone when you tap it. You can check the words before you send them.</string>
+	<string>Record sound in your clips or speak to Mira.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Your phone turns your voice into words. You can read and change the words before you send them.</string>
+	<string>Move the words on screen as you speak and turn your voice into text on your phone.</string>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>

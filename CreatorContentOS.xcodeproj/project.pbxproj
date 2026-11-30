@@ -16,6 +16,7 @@
 		13528AA57FB91E514E27AA5E /* InstagramInsights.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA0B3AC449900FDAE5F7CA14 /* InstagramInsights.swift */; };
 		138FD29F319D7DBFCEF48761 /* MiraDeliveryFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = F53105764375F127EC73D236 /* MiraDeliveryFixture.swift */; };
 		13C0D699606A416FFA3715BD /* MiraBrandDocumentState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 911F6744E93000C0F455C241 /* MiraBrandDocumentState.swift */; };
+		19CEF80E269A1AB6CDA5D1C7 /* MiraCameraCaptureFraming.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B0D53E56707713F5219B2AA /* MiraCameraCaptureFraming.swift */; };
 		19F5DD375DB072EDD8B0CC75 /* PrivacyPolicyLinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FC7B20936E6FBC72BF0B5C8 /* PrivacyPolicyLinks.swift */; };
 		1B295CE482DAC51020BC9D24 /* MiraLibraryState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6949CD9052CA0033F0F63734 /* MiraLibraryState.swift */; };
 		1B9825EB665C2368825C5FC1 /* DebugLaunchConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBB256238D1CEBE7FAF50927 /* DebugLaunchConfiguration.swift */; };
@@ -29,12 +30,15 @@
 		307653994051F4F19CCCFFA3 /* MiraTodayCardState.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDA41C2C56FD5BC2EECA7112 /* MiraTodayCardState.swift */; };
 		30A0AAA05F5ECB5CD53E6592 /* AIConsentCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 268328EAE289331F1B8FA548 /* AIConsentCopy.swift */; };
 		3A5D41F83414D6D085C0C631 /* AppServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42BD41A8C80F9A15CA1DAD88 /* AppServices.swift */; };
+		3D7AE29752BCF6F6B75307DF /* MiraCameraCoach.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA9E0BED446296BFA8A88DBA /* MiraCameraCoach.swift */; };
 		408BBD40757BB90521F1B2B8 /* MiraStoryboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23C65216ADE205A16D427CB1 /* MiraStoryboardView.swift */; };
+		45B97F1147EBAF65BC6FC677 /* MiraCameraFixtureLandmarks.json in Resources */ = {isa = PBXBuildFile; fileRef = 1F59C501D9E2363BB0D8767E /* MiraCameraFixtureLandmarks.json */; };
 		45F12BCCA8EBB5B586D37E41 /* InstagramInsightsDTOs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 883ED8345D4549EDD33A666A /* InstagramInsightsDTOs.swift */; };
 		4E414ECD19FE93EFDCB6B26C /* MiraReelProgress.swift in Sources */ = {isa = PBXBuildFile; fileRef = B82DB2372BB2AA764EC8C087 /* MiraReelProgress.swift */; };
 		51A6A595070D5DC95FDA256D /* AIConsentStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9871F3B2098E250290FE0D0 /* AIConsentStore.swift */; };
 		5314DE62C6FFF68E1A794CD8 /* MiraTaskStep.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26A85E82A600EB77F5D37E57 /* MiraTaskStep.swift */; };
 		5560214EF1D18DEA01420211 /* MiraStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DCF863F47EA114FB9C80FE9 /* MiraStore.swift */; };
+		556BA86E8DB33EFEC9D1A483 /* MiraCameraView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3C074097E73810C2F1F88E5 /* MiraCameraView.swift */; };
 		5CE93B38A37B8360D7F7B164 /* MiraDealsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E91807A51D48EF66208D3AA5 /* MiraDealsView.swift */; };
 		5E2447A4001429D09BDD46BB /* SupabaseClientFactory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99D8093F95A3FBAF1E2138BF /* SupabaseClientFactory.swift */; };
 		63A830B08C6D64ACE37F1A35 /* SupabaseDTOs.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9168AA818D4223159226D66 /* SupabaseDTOs.swift */; };
@@ -44,6 +48,7 @@
 		6D39AC384DA1FC39E7839C18 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 2D402309616D1FCDEB1EB137 /* Assets.xcassets */; };
 		6FF1A82DD606ECC463D58824 /* E4FixtureShort.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = E806D121B492132B2BF78F15 /* E4FixtureShort.mp4 */; };
 		7231A4B9324926029925D75C /* MiraLocation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 607568C843989E153DAA9E5D /* MiraLocation.swift */; };
+		7334B35748B28719870FCF7C /* MiraCameraFixture.mov in Resources */ = {isa = PBXBuildFile; fileRef = B8C32B28C9C1527018149D0E /* MiraCameraFixture.mov */; };
 		734D4A1D4C817EA1F9884D5D /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1579518D0174CAF5BCE6B8 /* ShareViewController.swift */; };
 		7427C1C3A450F93F3923D2B8 /* MiraDeal.swift in Sources */ = {isa = PBXBuildFile; fileRef = C03CC51B846768F0580F3EEA /* MiraDeal.swift */; };
 		7CC753EA2467B6016B11A9CC /* MiraDailyNoteState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 251AFBEB495A70456831C9FF /* MiraDailyNoteState.swift */; };
@@ -65,10 +70,12 @@
 		AFD0AB8C65993C7DE5AE5D05 /* MiraShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 0207A60403E00105EA561DD2 /* MiraShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		B08008609B240EAB892F2007 /* AppRepositories.swift in Sources */ = {isa = PBXBuildFile; fileRef = 901CA42E68495333D010A290 /* AppRepositories.swift */; };
 		B3BC133C4E17918A8B4DA2B4 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11ADF2B693A8CFF7257A50E4 /* AppState.swift */; };
+		B835CE7A8B5782A68F6294A3 /* MiraCameraCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB643C64B49345948BC36B4C /* MiraCameraCapture.swift */; };
 		BC60BA0D8DF77CF68858BC85 /* MiraDealFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D7E63562924F532A219394F /* MiraDealFixture.swift */; };
 		BC7F8D5328F9F81085E4FE2D /* MiraInsightsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EEED4284DAD301C114E46EFB /* MiraInsightsView.swift */; };
 		C480A0667C6D95D9899309CC /* MiraReelMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1877A114EB8B1BED0B2E289 /* MiraReelMedia.swift */; };
 		C53BBC853F80D9BE49746BA2 /* E4FixtureMedium.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = 641E1C7C1AFCD1539D4CB9D1 /* E4FixtureMedium.mp4 */; };
+		C8236AC6591ED1EA32A78936 /* MiraCameraCapturePipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAEDC6142C15A4E763E8D4E7 /* MiraCameraCapturePipeline.swift */; };
 		C8EA23FB648C6AEC14EA7DC7 /* MiraHomePickCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E72863353E6E827DCDCF11C /* MiraHomePickCard.swift */; };
 		C9A3A77A498309FC57B7D556 /* MiraValidation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 293189C3EFD5463373897953 /* MiraValidation.swift */; };
 		D3C627342885EE2916BFCF97 /* AuthenticationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B78DEF2B8258D528779DC9BB /* AuthenticationService.swift */; };
@@ -81,6 +88,7 @@
 		E5932BC1C6E80E59F1040B2E /* MiraAIRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = D931E536E28A64E599AE6FD0 /* MiraAIRequest.swift */; };
 		E682F7E54C81ACE8E46FA415 /* MiraDelivery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7259785BD77921E853EEC57B /* MiraDelivery.swift */; };
 		E77ADB8E67277DF6BFACB1B4 /* MiraHomeFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = 051534E7B71C806BCA51E194 /* MiraHomeFeed.swift */; };
+		E847D90C2D591CA52B1BA641 /* MiraCameraCaptureFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3631500B88D633DCC0348B34 /* MiraCameraCaptureFixture.swift */; };
 		F606302C37DEE7C14C7A9A3D /* MiraBrandInterview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75C7FEEAA28974A42A1B08EB /* MiraBrandInterview.swift */; };
 		F65C052B0772259257850A58 /* MiraInsightsState.swift in Sources */ = {isa = PBXBuildFile; fileRef = E953634DD9ED25B3F3F8E22C /* MiraInsightsState.swift */; };
 		F6D1EDA3B7A393609BD37363 /* MiraSharedBriefInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E45D1E587899BC9BA638C5C /* MiraSharedBriefInbox.swift */; };
@@ -122,6 +130,7 @@
 		11ADF2B693A8CFF7257A50E4 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
 		1B506C3CB40B00B947198B14 /* MiraDealTrackerState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraDealTrackerState.swift; sourceTree = "<group>"; };
 		1DE0DB8CFAA7250A1C0AFB6D /* MiraClipMatchState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraClipMatchState.swift; sourceTree = "<group>"; };
+		1F59C501D9E2363BB0D8767E /* MiraCameraFixtureLandmarks.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = MiraCameraFixtureLandmarks.json; sourceTree = "<group>"; };
 		1FC7B20936E6FBC72BF0B5C8 /* PrivacyPolicyLinks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivacyPolicyLinks.swift; sourceTree = "<group>"; };
 		1FCA6067D0C6F3E164C5B056 /* MiraPickState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraPickState.swift; sourceTree = "<group>"; };
 		212C6E8BDF959E07C3FA294B /* E4FixtureLong.mp4 */ = {isa = PBXFileReference; path = E4FixtureLong.mp4; sourceTree = "<group>"; };
@@ -131,9 +140,11 @@
 		268328EAE289331F1B8FA548 /* AIConsentCopy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIConsentCopy.swift; sourceTree = "<group>"; };
 		26A85E82A600EB77F5D37E57 /* MiraTaskStep.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraTaskStep.swift; sourceTree = "<group>"; };
 		293189C3EFD5463373897953 /* MiraValidation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraValidation.swift; sourceTree = "<group>"; };
+		2B0D53E56707713F5219B2AA /* MiraCameraCaptureFraming.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraCameraCaptureFraming.swift; sourceTree = "<group>"; };
 		2BF46B1A3D1EF382511A5B37 /* MiraDealCardState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraDealCardState.swift; sourceTree = "<group>"; };
 		2D402309616D1FCDEB1EB137 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		312EFB89F67B8659A07225A5 /* MiraAIConsentState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraAIConsentState.swift; sourceTree = "<group>"; };
+		3631500B88D633DCC0348B34 /* MiraCameraCaptureFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraCameraCaptureFixture.swift; sourceTree = "<group>"; };
 		42BD41A8C80F9A15CA1DAD88 /* AppServices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppServices.swift; sourceTree = "<group>"; };
 		45EB953D27477DBB678EC30D /* Runtime.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Runtime.xcconfig; sourceTree = "<group>"; };
 		4E72863353E6E827DCDCF11C /* MiraHomePickCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraHomePickCard.swift; sourceTree = "<group>"; };
@@ -165,12 +176,16 @@
 		A25D388DB0C7D6B676BA5993 /* MiraHomeInsightsCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraHomeInsightsCards.swift; sourceTree = "<group>"; };
 		A9168AA818D4223159226D66 /* SupabaseDTOs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SupabaseDTOs.swift; sourceTree = "<group>"; };
 		A9871F3B2098E250290FE0D0 /* AIConsentStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIConsentStore.swift; sourceTree = "<group>"; };
+		AB643C64B49345948BC36B4C /* MiraCameraCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraCameraCapture.swift; sourceTree = "<group>"; };
 		B205417383E0F5C551658045 /* MiraSupportingViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraSupportingViews.swift; sourceTree = "<group>"; };
 		B3FAD5981626F4C151D287CD /* MiraRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraRootView.swift; sourceTree = "<group>"; };
 		B78DEF2B8258D528779DC9BB /* AuthenticationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthenticationService.swift; sourceTree = "<group>"; };
 		B82B8C51789A80CE5C4FD227 /* AppServices+AIConsent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppServices+AIConsent.swift"; sourceTree = "<group>"; };
 		B82DB2372BB2AA764EC8C087 /* MiraReelProgress.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraReelProgress.swift; sourceTree = "<group>"; };
+		B8C32B28C9C1527018149D0E /* MiraCameraFixture.mov */ = {isa = PBXFileReference; lastKnownFileType = video.quicktime; path = MiraCameraFixture.mov; sourceTree = "<group>"; };
 		B9AE936B7095541BEAE36CBB /* MiraPersistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraPersistence.swift; sourceTree = "<group>"; };
+		BA9E0BED446296BFA8A88DBA /* MiraCameraCoach.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraCameraCoach.swift; sourceTree = "<group>"; };
+		BAEDC6142C15A4E763E8D4E7 /* MiraCameraCapturePipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraCameraCapturePipeline.swift; sourceTree = "<group>"; };
 		BB1579518D0174CAF5BCE6B8 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
 		BD6A40EA2C43775067124357 /* MiraFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraFixtures.swift; sourceTree = "<group>"; };
 		C03CC51B846768F0580F3EEA /* MiraDeal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraDeal.swift; sourceTree = "<group>"; };
@@ -188,6 +203,7 @@
 		E1CADAD758348458CD99C838 /* MiraReelJoinState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraReelJoinState.swift; sourceTree = "<group>"; };
 		E29B9891DB234F20D667E9D1 /* MiraSpeechInput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraSpeechInput.swift; sourceTree = "<group>"; };
 		E2FC28473FC197C9C2FFF593 /* MiraReelPostState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraReelPostState.swift; sourceTree = "<group>"; };
+		E3C074097E73810C2F1F88E5 /* MiraCameraView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraCameraView.swift; sourceTree = "<group>"; };
 		E806D121B492132B2BF78F15 /* E4FixtureShort.mp4 */ = {isa = PBXFileReference; path = E4FixtureShort.mp4; sourceTree = "<group>"; };
 		E91807A51D48EF66208D3AA5 /* MiraDealsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraDealsView.swift; sourceTree = "<group>"; };
 		E953634DD9ED25B3F3F8E22C /* MiraInsightsState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraInsightsState.swift; sourceTree = "<group>"; };
@@ -240,6 +256,10 @@
 		5C364EF1D3C6D35450791106 /* Services */ = {
 			isa = PBXGroup;
 			children = (
+				AB643C64B49345948BC36B4C /* MiraCameraCapture.swift */,
+				3631500B88D633DCC0348B34 /* MiraCameraCaptureFixture.swift */,
+				2B0D53E56707713F5219B2AA /* MiraCameraCaptureFraming.swift */,
+				BAEDC6142C15A4E763E8D4E7 /* MiraCameraCapturePipeline.swift */,
 				D408E06E2730A2D09D8AD0FF /* MiraGenerationService.swift */,
 				C890F77F3C3184AB506E9C68 /* MiraInsightsService.swift */,
 				F1877A114EB8B1BED0B2E289 /* MiraReelMedia.swift */,
@@ -368,6 +388,8 @@
 			isa = PBXGroup;
 			children = (
 				CA2042712FB05919F5678055 /* MiraBrandView.swift */,
+				BA9E0BED446296BFA8A88DBA /* MiraCameraCoach.swift */,
+				E3C074097E73810C2F1F88E5 /* MiraCameraView.swift */,
 				E91807A51D48EF66208D3AA5 /* MiraDealsView.swift */,
 				D028864CB33976AF5CB75F14 /* MiraDeliveryView.swift */,
 				A111C91F49A6C8DB19C4BB28 /* MiraDesign.swift */,
@@ -435,6 +457,8 @@
 			isa = PBXGroup;
 			children = (
 				2D402309616D1FCDEB1EB137 /* Assets.xcassets */,
+				B8C32B28C9C1527018149D0E /* MiraCameraFixture.mov */,
+				1F59C501D9E2363BB0D8767E /* MiraCameraFixtureLandmarks.json */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -571,6 +595,8 @@
 				23507B7F71AE94DB6052304F /* E4FixtureLong.mp4 in Resources */,
 				C53BBC853F80D9BE49746BA2 /* E4FixtureMedium.mp4 in Resources */,
 				6FF1A82DD606ECC463D58824 /* E4FixtureShort.mp4 in Resources */,
+				7334B35748B28719870FCF7C /* MiraCameraFixture.mov in Resources */,
+				45B97F1147EBAF65BC6FC677 /* MiraCameraFixtureLandmarks.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -623,6 +649,12 @@
 				F606302C37DEE7C14C7A9A3D /* MiraBrandInterview.swift in Sources */,
 				122A51989918E6D91EEB357F /* MiraBrandView.swift in Sources */,
 				8CB71D69643467001372BC22 /* MiraBriefState.swift in Sources */,
+				B835CE7A8B5782A68F6294A3 /* MiraCameraCapture.swift in Sources */,
+				E847D90C2D591CA52B1BA641 /* MiraCameraCaptureFixture.swift in Sources */,
+				19CEF80E269A1AB6CDA5D1C7 /* MiraCameraCaptureFraming.swift in Sources */,
+				C8236AC6591ED1EA32A78936 /* MiraCameraCapturePipeline.swift in Sources */,
+				3D7AE29752BCF6F6B75307DF /* MiraCameraCoach.swift in Sources */,
+				556BA86E8DB33EFEC9D1A483 /* MiraCameraView.swift in Sources */,
 				A9A35D3A7F70DD6434DF7752 /* MiraClipMatchState.swift in Sources */,
 				7CC753EA2467B6016B11A9CC /* MiraDailyNoteState.swift in Sources */,
 				7427C1C3A450F93F3923D2B8 /* MiraDeal.swift in Sources */,
@@ -866,7 +898,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 2026081102;
 				DEVELOPMENT_TEAM = 4JRB53LG5C;
-				EXCLUDED_SOURCE_FILE_NAMES = "E4Fixture*.mp4";
+				EXCLUDED_SOURCE_FILE_NAMES = "E4Fixture*.mp4 MiraCameraFixture.mov MiraCameraFixtureLandmarks.json";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = CreatorContentOS/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;

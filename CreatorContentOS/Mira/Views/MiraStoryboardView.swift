@@ -179,9 +179,15 @@ struct MiraShootingView: View {
     var store: MiraStore
     var projectID: UUID
     var tab: MiraMainTab
+    var media: MiraReelMedia
     var onAsk: (UUID) -> Void
     var onDone: () -> Void
     var onWords: () -> Void
+    @State private var openedCamera = false
+    @State private var showingCamera = false
+    @State private var cameraIndex = 0
+    @State private var cameraFinished = false
+
     var body: some View {
         MiraPage {
             if let project = store.project(projectID), !project.isApproved {
@@ -195,6 +201,10 @@ struct MiraShootingView: View {
                 let shot = board.shots[index]
                 let step = store.taskStep(.filming(projectID), in: project)
                 MiraTaskHeading(step: step)
+                if MiraCameraCapture.showsCamera, project.deliveryRecord.post == nil {
+                    Button("Film with Mira") { openCamera(at: index) }
+                        .buttonStyle(.bordered)
+                }
                 Text("Shot \(index+1) of \(board.shots.count)").font(.title2)
                 Text("\(board.shots.filter{project.filmed.contains($0.id)}.count) filmed by you").font(
                     .callout)
@@ -228,7 +238,9 @@ struct MiraShootingView: View {
                         index == board.shots.count - 1)
                 }.buttonStyle(.bordered)
                 Button("Make this easier") { onAsk(shot.id) }
-                Text("Mira does not record or analyse footage. Filmed is progress you report yourself.")
+                Text(MiraCameraCapture.showsCamera
+                    ? "Use your camera, then add your clips from Photos."
+                    : "Mira does not record or analyse footage. Filmed is progress you report yourself.")
                     .font(
                         .footnote
                     ).foregroundStyle(.secondary)
@@ -240,10 +252,60 @@ struct MiraShootingView: View {
                 Text("Make a shot list before filming.")
             }
         }.navigationTitle("Filming").navigationBarTitleDisplayMode(.inline)
+            .toolbarVisibility(showingCamera ? .hidden : .automatic, for: .tabBar)
             .onAppear {
                 store.startFilming(projectID, tab: tab)
+                guard !openedCamera, MiraCameraCapture.showsCamera,
+                    let project = store.project(projectID), project.canFilm, project.stage != .complete,
+                    project.deliveryRecord.post == nil, let board = project.storyboard, !board.shots.isEmpty
+                else { return }
+                openCamera(at: min(max(0, project.shotIndex), board.shots.count - 1))
+            }
+            .fullScreenCover(isPresented: $showingCamera, onDismiss: cameraDismissed) {
+                if let project = store.project(projectID), project.canFilm,
+                    let board = project.storyboard, board.shots.indices.contains(cameraIndex) {
+                    let shot = board.shots[cameraIndex]
+                    MiraCameraView(
+                        shot: shot, index: cameraIndex, total: board.shots.count, language: store.document.profile.language,
+                        projectID: projectID, boardID: board.id, store: store, media: media,
+                        onClose: { showingCamera = false }, onAdvance: advanceCamera
+                    )
+                    .id(shot.id)
+                } else {
+                    MiraPage {
+                        Text("The filming plan changed.")
+                        Button("Back to filming plan") { showingCamera = false }.buttonStyle(MiraPrimaryStyle())
+                    }
+                }
             }
     }
+
+    private func openCamera(at index: Int) {
+        openedCamera = true
+        cameraIndex = index
+        showingCamera = true
+    }
+
+    private func advanceCamera() {
+        guard let project = store.project(projectID) else {
+            showingCamera = false
+            return
+        }
+        guard project.stage != .complete else {
+            cameraFinished = true
+            showingCamera = false
+            return
+        }
+        cameraIndex = project.shotIndex
+    }
+
+    private func cameraDismissed() {
+        if cameraFinished {
+            cameraFinished = false
+            onDone()
+        }
+    }
+
     private func move(_ index: Int) {
         store.moveShot(projectID, to: index)
     }

@@ -2011,3 +2011,135 @@ test('E5 What worked asks before sharing a post and declining leaves Home withou
   await expect(screen.getByTestId('mira.pick.make')).not.toBeAttached();
   expect((await e5Fixture()).picks).toEqual([]);
 });
+
+const cameraControl = (screen: Screen, id: string) => screen.getByTestId(`mira.camera.${id}`);
+
+async function openSampleCamera(app: App, screen: Screen, device: Device, mode: 'video' | 'denied') {
+  await launchMira(app, screen, device, false, ['-MCO_QA_CAMERA', mode]);
+  await chooseTodayCard(screen, 1, 'A quick movement break');
+  await tap(screen, screen.getByTestId('mira.words.approve'));
+  await startShooting(screen);
+}
+
+test('Camera gives a framing tip, films automatically, and keeps the clip after relaunch', { tags: ['@camera', '@core'], video: 'on' }, async ({ app, screen, device }) => {
+  await openSampleCamera(app, screen, device, 'video');
+  const tip = cameraControl(screen, 'tip');
+  await expect(tip).toHaveText(/^(Step back one step\.|Move a little left\.)$/);
+  await app.screenshot('camera-framing-tip');
+  await expect(cameraControl(screen, 'shot')).toHaveText('Shot 1 of 3');
+  await expect(screen.getByRole('tablist', 'Tab Bar', { exact: true, visible: true })).toHaveCount(0);
+  await expect(tip).toHaveText('Ready');
+  await expect(cameraControl(screen, 'count')).toHaveCount(1);
+  await app.screenshot('camera-ready-count');
+  await expect(cameraControl(screen, 'stop')).toBeVisible();
+  await app.screenshot('camera-recording');
+
+  const keep = cameraControl(screen, 'keep');
+  await expect(keep).toBeVisible({ timeout: 45_000 });
+  await expect(cameraControl(screen, 'framingVerdict')).toHaveText('You stayed in frame.');
+  await expect(cameraControl(screen, 'wordsVerdict')).toHaveText('Mira could not check the words.');
+  await expect(cameraControl(screen, 'pick')).toBeVisible();
+  await app.screenshot('camera-take-review');
+  await keep.tap();
+  await expect(cameraControl(screen, 'shot')).toHaveText('Shot 2 of 3');
+  await app.screenshot('camera-next-shot');
+
+  await launchMira(app, screen, device);
+  await expect(screen.getByText('Shot 2 of 3', { exact: true })).toHaveCount(1);
+  await expect(screen.getByText('1 filmed by you', { exact: true })).toBeVisible();
+  const back = screen.getByTestId('BackButton', { visible: true });
+  await expect(back).toHaveCount(1);
+  await back.tap();
+  await tap(screen, screen.getByRole('button', 'Add your clips', { exact: true }));
+  const clip = screen.getByTestId('mira.delivery.clip.1');
+  await scrollToControl(screen, clip);
+  await expect(clip).toHaveText('Shot 1 · Mira');
+  await expect(clip).toBeVisible();
+  await expect(screen.getByTestId(/^mira\.delivery\.clip\.[23]$/)).toHaveCount(0);
+  await expect(screen.getByText('This clip is too short. Choose a longer clip.', { exact: true })).toHaveCount(0);
+  await app.screenshot('camera-kept-clip-after-relaunch');
+});
+
+test('Camera offers shot help and keeps earlier takes available after Try again', { tags: ['@camera'] }, async ({ app, screen, device }) => {
+  await openSampleCamera(app, screen, device, 'video');
+  const help = cameraControl(screen, 'help');
+  await expect(help).toHaveCount(1);
+  await help.tap();
+  const moreHelp = cameraControl(screen, 'moreHelp');
+  await expect(moreHelp).toHaveCount(1);
+  await expect(moreHelp).toBeVisible();
+  await expect(screen.getByText('One arm’s length', { exact: true })).toBeVisible();
+  await expect(screen.getByText('Sit at a table with the phone supported by heavy books.', { exact: true })).toBeVisible();
+  await app.screenshot('camera-more-help');
+  const done = screen.getByRole('button', 'Done', { exact: true, visible: true });
+  await expect(done).toHaveCount(1);
+  await done.tap();
+
+  const record = cameraControl(screen, 'record');
+  await expect(record).toBeEnabled();
+  await record.tap();
+  const tryAgain = cameraControl(screen, 'retake');
+  await expect(tryAgain).toBeVisible({ timeout: 45_000 });
+  await expect(tryAgain).toHaveAccessibleName('Try again');
+  await tryAgain.tap();
+  await expect(cameraControl(screen, 'shot')).toHaveText('Shot 1 of 3');
+  await expect(cameraControl(screen, 'keep')).toBeVisible({ timeout: 45_000 });
+
+  const selected = cameraControl(screen, 'selectedTake');
+  await expect(selected).toHaveText(/^Take [12]$/);
+  const otherTake = await selected.textContent() === 'Take 1' ? 2 : 1;
+  for (const take of [1, 2]) {
+    await expect(cameraControl(screen, `take.${take}`)).toHaveCount(1);
+  }
+  await expect(cameraControl(screen, 'pick')).toBeVisible();
+  await cameraControl(screen, `take.${otherTake}`).tap();
+  await expect(selected).toHaveText(`Take ${otherTake}`);
+  await app.screenshot('camera-retake-selection');
+});
+
+test('Camera denial offers the external filming checklist and clip import', { tags: ['@camera'] }, async ({ app, screen, device }) => {
+  await openSampleCamera(app, screen, device, 'denied');
+  await expect(cameraControl(screen, 'permission')).toHaveText('Camera access is off');
+  await expect(cameraControl(screen, 'record')).toHaveCount(0);
+  const fallback = cameraControl(screen, 'fallback');
+  await expect(fallback).toHaveAccessibleName('Film with your camera');
+  await app.screenshot('camera-permission-denied');
+  await fallback.tap();
+  await expect(screen.getByText('Shot 1 of 3', { exact: true })).toBeVisible();
+  await tap(screen, screen.getByRole('button', 'Mark filmed', { exact: true }));
+  await expect(screen.getByRole('button', 'Mark not filmed', { exact: true })).toHaveCount(1);
+  await app.screenshot('camera-external-filming');
+
+  const back = screen.getByTestId('BackButton', { visible: true });
+  await expect(back).toHaveCount(1);
+  await back.tap();
+  await tap(screen, screen.getByRole('button', 'Add your clips', { exact: true }));
+  const addClips = screen.getByTestId('mira.delivery.add');
+  await expect(addClips).toHaveCount(1);
+  await expect(addClips).toBeVisible();
+});
+
+test("Camera voice can be switched off in Profile and stays off after relaunch", { tags: ['@camera'] }, async ({ app, screen, device }) => {
+  const profile = screen.getByTestId('mira.fixture.profile', { visible: true });
+  const voice = screen.getByTestId('mira.profile.cameraVoice');
+  await launchMira(app, screen, device);
+  await expect(profile).toHaveCount(1);
+  await profile.tap();
+  await scrollToControl(screen, voice);
+  await expect(voice).toHaveAccessibleName("Mira's voice");
+  await expect(voice).toBeChecked();
+  const native = voice.getByRole('switch', /^[01]$/);
+  await (await native.count() === 1 ? native : voice).tap();
+  await expect(voice).not.toBeChecked();
+  await app.screenshot('camera-voice-off');
+
+  const done = screen.getByRole('button', 'Done', { exact: true, visible: true });
+  await expect(done).toHaveCount(1);
+  await done.tap();
+  await launchMira(app, screen, device);
+  await expect(profile).toHaveCount(1);
+  await profile.tap();
+  await scrollToControl(screen, voice);
+  await expect(voice).toHaveCount(1);
+  await expect(voice).not.toBeChecked();
+});
