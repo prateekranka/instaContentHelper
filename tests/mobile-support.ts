@@ -72,6 +72,21 @@ export async function tapMenuItem(screen: Screen, name: string | RegExp) {
   await (await item.count() ? item : button).tap();
 }
 
+export async function dismissPopover(screen: Screen, sheet: Locator) {
+  const dimmed = screen.getByTestId('PopoverDismissRegion', { visible: true });
+  await expect(dimmed).toHaveCount(1);
+  const [region, content] = await Promise.all([dimmed.boundingBox(), sheet.boundingBox()]);
+  if (!region || !content) throw new Error('The share sheet or its dimmed area has no bounds.');
+  const top = Math.max(region.y, content.y + content.height);
+  const bottom = region.y + region.height;
+  expect(bottom).toBeGreaterThan(top);
+  await screen.tapAt({
+    x: region.x + region.width / 2,
+    y: (top + bottom) / 2,
+  });
+  await expect.poll(() => sheet.count(), { timeout: 30_000, interval: 1_000 }).toBe(0);
+}
+
 export async function mobileKeyboard(screen: Screen) {
   const preview = screen.getByTestId('UIKeyboardLayoutStar Preview', { visible: true });
   return await preview.isVisible() ? preview

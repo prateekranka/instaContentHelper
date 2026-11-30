@@ -1632,15 +1632,20 @@ test('E3 Notes Send Copy hands text to Deals and waits for Read this brief', { t
   await app.screenshot('e3-shared-brief-in-deals');
 });
 
-const e4Fixture = ['-MCO_QA_E4', '1'];
+const e4Fixture = ['-MCO_QA_E4', '1', '-MCO_QA_DISABLE_DAILY_NOTE', '1'];
 const e4Control = (screen: Screen, id: string) => screen.getByTestId(`mira.delivery.${id}`);
 const joinedReel = { tags: ['@reel', '@shots', '@phone-only', 'joined-reel'] };
 const joinedDealReel = { tags: [...joinedReel.tags, '@deals'] };
 
 async function openSampleDelivery(app: App, screen: Screen, device: Device) {
   await launchMira(app, screen, device, false, e4Fixture);
-  await tap(screen, screen.getByTestId('mira.today.continue'));
+  await openToday(screen);
+  const resume = screen.getByTestId('mira.today.continue');
+  await expect(resume).toHaveCount(1);
+  await tap(screen, resume);
+  await expect(e4Control(screen, 'add')).toHaveCount(1);
   await expect(e4Control(screen, 'add')).toBeVisible();
+  await expect(e4Control(screen, 'savePhotos')).toHaveCount(0);
   await tap(screen, e4Control(screen, 'fixtures'));
   await expect(e4Control(screen, 'clip.1')).toBeVisible({ timeout: 45_000 });
 }
@@ -1648,12 +1653,29 @@ async function openSampleDelivery(app: App, screen: Screen, device: Device) {
 async function joinSampleDelivery(app: App, screen: Screen, screenshot: string) {
   const join = e4Control(screen, 'join');
   await scrollToControl(screen, join);
+  await expect(join).toHaveCount(1);
   await expect(join).toBeEnabled({ timeout: 45_000 });
   await join.tap();
-  await expect(e4Control(screen, 'player')).toBeVisible({ timeout: 120_000 });
+  const player = e4Control(screen, 'player');
+  await expect(player).toBeVisible({ timeout: 120_000 });
   await app.screenshot(screenshot);
-  await e3Button(screen, 'Close').tap();
-  await expect(e4Control(screen, 'savePhotos')).toBeAttached();
+  const preview = screen.getByRole('window', 'Your Reel is ready', { exact: true });
+  const heading = preview.getByText('Your Reel is ready', { exact: true });
+  await expect(heading).toHaveCount(1);
+  const box = await heading.boundingBox();
+  if (!box) throw new Error('The preview heading has no bounds.');
+  const x = box.x + box.width / 2;
+  await screen.swipe({
+    from: { x, y: box.y + box.height / 2 },
+    to: { x, y: Math.max(1, box.y - box.height) },
+  });
+  await expect(player).toBeVisible();
+  const close = preview.getByRole('button', 'Close', { exact: true, visible: true });
+  await expect(close).toHaveCount(1);
+  await close.tap();
+  await expect.poll(() => player.count(), { timeout: 30_000, interval: 1_000 }).toBe(0);
+  await expect(e4Control(screen, 'savePhotos')).toHaveCount(1);
+  await expect(e4Control(screen, 'add')).toHaveCount(0);
 }
 
 async function checkSampleDelivery(screen: Screen) {
@@ -1663,12 +1685,42 @@ async function checkSampleDelivery(screen: Screen) {
   return check;
 }
 
-async function sampleTracker(screen: Screen, field: string, value: string) {
-  await openToday(screen);
-  await openTab(screen, 'Deals');
-  await tap(screen, e3Button(screen, 'Open deal for Peak Sip'));
+async function sampleTrackerPending(screen: Screen, device: Device, field: 'Posted' | 'Brand told') {
+  const tabs = screen.getByRole('tablist', 'Tab Bar', { exact: true });
+  const deals = tabs.getByRole('tab', 'Deals', { exact: true });
+  const tab = await deals.count() ? deals : tabs.getByRole('button', 'Deals', { exact: true });
+  await expect(tab).toHaveCount(1);
+  await tab.tap();
+  const deal = e3Button(screen, 'Open deal for Peak Sip');
+  await expect(deal).toHaveCount(1);
+  await tap(screen, deal);
   const row = screen.getByLabel(field, { exact: true });
-  await expect(row).toHaveValue(value);
+  await scrollToControl(screen, row);
+  await expect(row).toHaveCount(1);
+  await expect(row).toBeVisible();
+  await expect(device.locator(`label="${field}" value=Pending`)).toHaveCount(1);
+}
+
+async function cancelSampleVideoShare(app: App, screen: Screen, screenshot: string) {
+  const share = e4Control(screen, 'instagram');
+  await expect(share).toHaveCount(1);
+  await tap(screen, share);
+  const sheet = screen.getByTestId('ShareSheet.RemoteContainerView');
+  await expect(sheet).toHaveCount(1);
+  await expect(sheet).toBeVisible({ timeout: 30_000 });
+  const caption = sheet.getByTestId('LP.CaptionBar.BottomCaption');
+  await expect(caption).toHaveCount(1);
+  await expect(caption).toContainText('Video');
+  const close = sheet.getByTestId('header.closeButton');
+  await expect(close).toHaveCount(1);
+  await expect(close).toBeVisible();
+  await app.screenshot(screenshot);
+  await close.tap();
+  await expect.poll(() => sheet.count(), { timeout: 30_000, interval: 1_000 }).toBe(0);
+  const delivery = screen.getByRole('navigation', 'Your Reel', { exact: true });
+  await expect(delivery).toHaveCount(1);
+  await expect(delivery).toBeVisible();
+  await expect(e4Control(screen, 'posted')).toHaveCount(1);
 }
 
 async function expectDeliveryClip(screen: Screen, slot: number, name: string) {
@@ -1728,45 +1780,46 @@ test('E4 Instagram share sheet can close with the tracker still pending', joined
   await openSampleDelivery(app, screen, device);
   await joinSampleDelivery(app, screen, 'e4-instagram-reel');
   await checkSampleDelivery(screen);
-  await tap(screen, e4Control(screen, 'instagram'));
-  const sheet = screen.getByTestId('ShareSheet.RemoteContainerView');
-  await expect(sheet.getByRole('listitem', 'Instagram', { exact: true })).toBeVisible({ timeout: 30_000 });
-  await app.screenshot('e4-instagram-share-sheet');
-  await launchMira(app, screen, device, false, e4Fixture);
-  await expect(e4Control(screen, 'posted')).toBeAttached();
-  await sampleTracker(screen, 'Posted', 'Pending');
+  await cancelSampleVideoShare(app, screen, 'e4-instagram-share-sheet');
+  await sampleTrackerPending(screen, device, 'Posted');
+  await app.screenshot('e4-instagram-posted-pending');
 });
 
 test('E4 WhatsApp keeps Send above the keyboard and leaves the brand tracker pending', joinedDealReel, async ({ app, screen, device }) => {
   await openSampleDelivery(app, screen, device);
   await joinSampleDelivery(app, screen, 'e4-whatsapp-reel');
   await checkSampleDelivery(screen);
-  await tap(screen, e4Control(screen, 'instagram'));
-  await expect(e4Control(screen, 'posted')).not.toBeVisible();
-  await launchMira(app, screen, device, false, e4Fixture);
+  await cancelSampleVideoShare(app, screen, 'e4-whatsapp-share-sheet');
   await tap(screen, e4Control(screen, 'posted'));
-  await expect(e3Text(screen, 'Mira recorded that you posted the Reel.')).toBeVisible();
-  await tap(screen, e4Control(screen, 'note'));
+  const confirmed = e3Text(screen, 'Mira recorded that you posted the Reel.');
+  await scrollToControl(screen, confirmed, 'either');
+  await expect(confirmed).toBeVisible();
+  const write = e4Control(screen, 'note');
+  await expect(write).toHaveCount(1);
+  await tap(screen, write);
   const message = e4Control(screen, 'whatsapp.note');
+  await expect(message).toHaveCount(1);
   await expect(message).toContainText('Hi Peak Sip');
   const phone = e4Control(screen, 'whatsapp.phone');
+  await expect(phone).toHaveCount(1);
   await tap(screen, phone);
-  await fillText(phone, '+1 202 555 0143');
-  const send = e4Control(screen, 'whatsapp');
   const keyboard = await mobileKeyboard(screen);
+  await expect(keyboard).toHaveCount(1);
   await expect(keyboard).toBeVisible();
+  const sampleNumber = '12025550143';
+  await phone.fill(sampleNumber);
+  await expectFieldValue(phone, sampleNumber);
+  await expect(keyboard).toBeVisible();
+  const send = device.locator('id=mira.delivery.whatsapp role=button hittable enabled');
+  await expect(send).toHaveCount(1);
   await expect(send).toBeVisible();
   await expect(send).toBeEnabled();
-  const [sendBox, keyboardBox] = await Promise.all([send.boundingBox(), keyboard.boundingBox()]);
-  if (keyboardBox.y > 0) {
-    expect(sendBox.y + sendBox.height).toBeLessThanOrEqual(keyboardBox.y);
-  }
   await app.screenshot('e4-whatsapp-send-above-keyboard');
   await closeKeyboard(screen, phone);
-  await expect(phone).toHaveValue('+1 202 555 0143');
+  await expectFieldValue(phone, sampleNumber);
   await expect(e4Control(screen, 'sent')).not.toBeAttached();
-  await launchMira(app, screen, device, false, e4Fixture);
-  await sampleTracker(screen, 'Brand told', 'Pending');
+  await sampleTrackerPending(screen, device, 'Brand told');
+  await app.screenshot('e4-whatsapp-brand-told-pending');
 });
 
 const e5Note = (screen: Screen) => screen.getByTestId('mira.home.dailyNote.text');

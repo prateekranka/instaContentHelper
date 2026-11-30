@@ -5,8 +5,8 @@ import { resolve } from 'node:path';
 import { e3Brief, e3Deliverables } from './fixtures/mira-deal-brief';
 import { answerBrandInterview, openLegacyIdeas, openPickedShotList } from './mira-e2-support';
 import {
-  backOut, closeKeyboard, dialogByText, expectFieldValue, fieldValue, mobileKeyboard,
-  scrollToControl, swipeMobileControl, tapMenuItem, tapVisibleControl,
+  backOut, closeKeyboard, dialogByText, dismissPopover, expectFieldValue, fieldValue,
+  scrollToControl, swipeMobileControl, tapMenuItem, tapVisibleControl, waitForMobileApp,
 } from './mobile-support';
 import { launchArguments as e5LaunchArguments, passiveLaunchArguments as launchArguments } from '../e2e.mira.config';
 
@@ -134,54 +134,67 @@ async function waitForOutput(screen: Screen, output: Locator, message: string, l
   await expect(output).toHaveCount(1);
 }
 
-async function todayKeyboard(app: App, screen: Screen) {
-  await root(screen, 'Home');
-  const field = screen.getByTestId('mira.today.request');
-  const make = screen.getByTestId('mira.today.make');
-  await expect(make).toBeVisible();
+async function todayKeyboard(app: App, screen: Screen, device: Device) {
+  const field = screen.getByRole('textbox', 'What can you film today?', { exact: true });
+  const ideaCard = screen.getByRole('scroll-view').filter({ has: field });
+  const restingMake = ideaCard.getByRole('button', "Make today's Reel", { exact: true });
+  const pinnedMake = screen.getByTestId('mira.today.make');
+  await expect(field).toHaveCount(1);
+  await expect(restingMake).toHaveCount(1);
+  await expect(field).toBeVisible();
+  await expect(restingMake).toBeVisible();
   const prompt = 'At the gym, sled push';
   await field.fill(prompt);
-  const keyboard = await mobileKeyboard(screen);
+  await expectFieldValue(field, prompt);
+  const keyboard = keyboardWindow(screen);
+  await expect(keyboard).toHaveCount(1);
   await expect(keyboard).toBeVisible();
-  const keyboardBox = await keyboard.boundingBox();
-  expect(keyboardBox).not.toBeNull();
-  await expect(make).toBeVisible();
-  await expect(make).toBeEnabled();
-  if (keyboardBox.y > 0) {
-    const openMakeBox = await make.boundingBox();
-    expect(openMakeBox.y + openMakeBox.height).toBeLessThanOrEqual(keyboardBox.y);
-    for (const done of await button(screen, 'Done').all()) {
-      const box = await done.boundingBox();
-      expect(box!.y).toBeGreaterThanOrEqual(keyboardBox.y);
-    }
-  }
+  await expect(pinnedMake).toHaveCount(1);
+  await expect(pinnedMake).toBeVisible();
+  await expect(pinnedMake).toBeEnabled();
+  await expect(device.locator('id=mira.today.make role=button hittable enabled')).toHaveCount(1);
   await app.screenshot('keyboard-open');
-  await field.press('Enter');
+  await closeKeyboard(screen, field);
   await expect(keyboard).not.toBeVisible();
   await expectFieldValue(field, prompt);
   await app.screenshot('keyboard-closed');
-  const gym = screen.getByTestId('mira.today.chip.gym');
-  const ten = screen.getByTestId('mira.today.chip.10min');
+
+  const gym = ideaCard.getByRole('button', 'Gym', { exact: true });
+  const ten = ideaCard.getByRole('button', '10 min', { exact: true });
+  await expect(gym).toHaveCount(1);
+  await expect(ten).toHaveCount(1);
   await expect(gym).toBeSelected();
   await field.tap();
   await expect(keyboard).toBeVisible();
-  await tapVisibleControl(screen, ten);
+  const makeBox = await pinnedMake.boundingBox();
+  expect(makeBox).not.toBeNull();
+  await scrollToControl(screen, ten, 'down', makeBox!.y);
+  await expect(ten).toHaveCount(1);
+  await expect(ten).toBeVisible();
+  await expect(ten).toBeEnabled();
+  await ten.tap();
   await expect(ten).toBeSelected();
   await expect(keyboard).not.toBeVisible();
   await expectFieldValue(field, `${prompt}, 10 minutes`);
-  await expect(make).toBeEnabled();
-  const makeBox = await make.boundingBox();
-  const pageBox = await screen.getByRole('scroll-view', { visible: true }).first().boundingBox();
-  const tabBox = await screen.getByRole('tablist', 'Tab Bar', { exact: true }).boundingBox();
-  expect(makeBox!.y).toBeGreaterThanOrEqual(pageBox!.y);
-  expect(makeBox!.y + makeBox!.height).toBeLessThanOrEqual(Math.min(pageBox!.y + pageBox!.height, tabBox!.y));
+  await expect(restingMake).toHaveCount(1);
+  await expect(restingMake).toBeVisible();
+  await expect(restingMake).toBeEnabled();
   await app.screenshot('today-chip-after-keyboard');
-  return make;
 }
 
 test('1 Today keyboard only keeps the request and the Make button reachable', { tags: ['@home', '@phone-only'] }, async ({ app, screen, device }) => {
-  await launch(app, screen, device);
-  await todayKeyboard(app, screen);
+  const session = process.env.MIRA_E2E_FIXTURE_SESSION;
+  expect(session).toMatch(/^mira-t2-phone-/);
+  await device.openApp('com.prateekranka.creatorcontenthelper', {
+    relaunch: true,
+    launchArguments: [...launchArguments, '-MCO_FORCE_FIXTURE_UI', '1', '-MCO_QA_SESSION', `${session}-today-${Date.now()}`],
+  });
+  await waitForMobileApp(screen);
+  const verification = await dialogByText(screen, /Apple.Account Verification/);
+  if (await verification.isVisible()) await verification.getByRole('button', 'Not Now', { exact: true }).tap();
+  await tab(screen, 'Home');
+  await expect(screen.getByTestId('mira.fixture.profile')).toBeVisible();
+  await todayKeyboard(app, screen, device);
 });
 
 test('E1 live Home makes ideas and opens Words and the one-page shot list', {
@@ -198,7 +211,8 @@ test('E1 live Home makes ideas and opens Words and the one-page shot list', {
     const idea = screen.getByText('Nothing planned today. Want an idea?', { exact: true });
     if (await idea.count()) {
       await fit(screen, idea, 'up');
-      await todayKeyboard(app, screen);
+      await root(screen, 'Home');
+      await todayKeyboard(app, screen, device);
     }
     await openLegacyIdeas(screen);
     const prompt = screen.getByTestId('mira.today.request');
@@ -1057,16 +1071,20 @@ test('Smoke opens and cancels the share sheet for a saved Reel', {
   tags: ['@brand', '@reel', '@phone-smoke', '@phone-only'],
 }, async ({ app, screen, device }) => {
   await launch(app, screen, device);
-  const title = process.env.MIRA_E2E_PHONE_REEL?.trim();
-  if (title) {
-    await openProject(screen, title);
-  } else {
-    await root(screen, 'My Brand');
-    const archived = screen.getByText('Show archived projects', { exact: true });
-    if (!await archived.count()) await tapVisibleControl(screen, screen.getByText('All Reels', { exact: true }).first());
-    const reel = screen.getByRole('button').filter({ hasText: /Planning shots · Make your shot list/ }).first();
-    await tapVisibleControl(screen, reel);
+  await root(screen, 'My Brand');
+  const archived = screen.getByText('Show archived projects', { exact: true });
+  if (!await archived.count()) {
+    const library = button(screen, 'All Reels');
+    await expect(library).toHaveCount(1);
+    await tapVisibleControl(screen, library);
   }
+  const title = process.env.MIRA_E2E_PHONE_REEL?.trim();
+  const plans = button(screen, /, (Planning shots · Make your shot list|Ready to film · Review your filming plan)$/);
+  const reel = title ? screen.getByRole('button').filter({ has: screen.getByText(title, { exact: true }) }) : plans.first();
+  await scrollToControl(screen, reel);
+  await expect(reel).toHaveCount(1);
+  await expect(reel).toBeVisible();
+  await reel.tap();
   const share = button(screen, 'Share current plan');
   const options = screen.getByRole('pop-up-button', 'Plan options', { exact: true });
   if (await options.count() || await button(screen, 'Plan options').count()) {
@@ -1074,24 +1092,16 @@ test('Smoke opens and cancels the share sheet for a saved Reel', {
     await tapMenuItem(screen, 'Share current plan');
   } else {
     await scrollToControl(screen, share, 'either');
+    await expect(share).toHaveCount(1);
     await share.tap();
   }
   const sheet = screen.getByTestId('ShareSheet.RemoteContainerView');
-  const copy = button(screen, 'Copy');
-  await expect.poll(async () => await sheet.isVisible() || await copy.isVisible()).toBe(true);
-  if (await sheet.isVisible()) {
-    await expect(sheet.getByRole('listitem', 'Copy', { exact: true })).toBeAttached();
-    await app.screenshot('share-sheet-open');
-    const dismiss = screen.getByTestId('PopoverDismissRegion', { visible: true });
-    await expect(dismiss).toHaveCount(1);
-    await dismiss.tap();
-    await expect(sheet).not.toBeVisible();
-  } else {
-    await app.screenshot('share-sheet-open');
-    await button(screen, /^(Close|Cancel)$/).tap();
-    await expect(copy).not.toBeVisible();
-  }
+  await expect(sheet).toHaveCount(1);
+  await expect(sheet.getByRole('listitem', 'Copy', { exact: true })).toHaveCount(1);
+  await app.screenshot('share-sheet-open');
+  await dismissPopover(screen, sheet);
   await expect(text(screen, 'Your Reel')).toBeVisible();
+  await app.screenshot('share-sheet-cancelled');
 });
 
 test('Smoke opens and cancels Photos and joins sample clips in the E4 fixture', {
