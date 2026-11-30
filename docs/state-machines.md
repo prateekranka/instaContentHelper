@@ -899,9 +899,11 @@ request the right to change the current server step.
 | `complete` | Wait until the next daily or approved weekly refresh is due. | Go to `posts` or `niche`. |
 
 A separate consent decision controls eligibility. A worker claims only an allowed
-job with current history consent. Before OpenAI dispatch it checks the lease,
-the consent, the member, and the Instagram connection again. A withdrawal
-invalidates the lease. A reserved call can remain spent if the worker stops
+job with current history consent. The server binds each consent, edit and pool approval to the connection the creator saw.
+Pool approval records exactly the displayed handles. Before OpenAI dispatch the worker
+checks the lease, the consent, the member's active creator role, the creator's status
+and the Instagram connection again. Each reservation checks current server limits. A withdrawal
+invalidates the lease and the phone ticket. A reserved call can remain spent if the worker stops
 before it saves a result. A connection error delays the same step until a later
 attempt or a reconnect. A creator who allowed the earlier disclosure must
 approve the current disclosure to continue.
@@ -917,6 +919,6 @@ A denied or unavailable speech request yields pictures only.
 
 The server accepts a repeat submission for an already processed position in
 the same run without another OpenAI call. The next position remains unavailable
-while the current note holds its lease. The bounded
+while the current note holds its lease. Ideas and words use the saved summary only when the generation request carries the creator’s separate permission to use Instagram results. The bounded
 [MiraHistory model](../specs/tla/MiraHistory.tla) checks consent, claim loss,
 and reservations for one run.

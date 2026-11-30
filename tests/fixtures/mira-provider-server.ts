@@ -69,7 +69,7 @@ const tables: Record<string, Row[]> = {
     { id: 'other-installation', workspace_id: workspaceID, member_id: otherMember, token_hash: otherTokenHash, revoked_at: null },
   ],
   members: [memberID, otherMember].map(id => ({ id, workspace_id: workspaceID, role: 'creator', status: 'active' })),
-  creators: [creatorID, '10000000-0000-4000-8000-000000000005'].map(id => ({ id, workspace_id: workspaceID })),
+  creators: [creatorID, '10000000-0000-4000-8000-000000000005'].map(id => ({ id, workspace_id: workspaceID, status: 'active' })),
 };
 
 class Query {
@@ -232,7 +232,7 @@ Deno.serve({ hostname: '127.0.0.1', port: Number(Deno.env.get('MIRA_FIXTURE_PORT
       account_type: 'business', revoked_at: null,
     }];
     extraRows.mira_history_jobs = [{
-      ...scoped, id: 'fixture-history', instagram_id: '1',
+      ...scoped, id: 'fixture-history', instagram_id: '1', member_id: memberID,
       decision: mode === 'e-history-declined' ? 'declined' : 'allowed',
       consent_version: mode === 'e-history-declined' ? null : 2,
     }];

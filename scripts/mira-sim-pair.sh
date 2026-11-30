@@ -130,7 +130,10 @@ trap 'exit 143' TERM
 unset AGENT_DEVICE_DAEMON_BASE_URL AGENT_DEVICE_DAEMON_AUTH_TOKEN
 unset AGENT_DEVICE_IOS_PROVISIONING_PROFILE AGENT_DEVICE_IOS_SIGNING_IDENTITY AGENT_DEVICE_IOS_TEAM_ID
 unset MIRA_E2E_INSTALL MIRA_E2E_CONSENT_FIXTURE MIRA_E2E_D2_ENDPOINT MIRA_D2_FIXTURE_CONTROL
-"${e2e[@]}" list "${selection[@]}" >"$run/selection.txt" 2>&1 || fail "Test selection failed. See $run/selection.txt."
+"${e2e[@]}" list "${selection[@]}" --reporter json >"$run/selection.json" 2>"$run/selection.err" \
+  || fail "Test selection failed. See $run/selection.err."
+jq -er '.pairs[] | "\(.file) › \(.title) [\(.target)] \(.tags | map("#" + .) | join(" "))"' \
+  "$run/selection.json" >"$run/selection.txt" || fail "No tests were collected."
 mkdir -p "$lease_root"
 "$guard" preflight >"$run/sim-guard.log" 2>&1 || fail "Sim Guard preflight failed. See $run/sim-guard.log."
 for index in "${!devices[@]}"; do
@@ -176,7 +179,9 @@ if [[ -z "$app" ]]; then
     xcodebuild -quiet -project CreatorContentOS.xcodeproj -scheme CreatorContentOS \
       -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$derived" \
       -resultBundlePath "$result_bundle" CODE_SIGNING_ALLOWED=NO \
-      PRODUCT_BUNDLE_IDENTIFIER=com.prateekranka.creatorcontenthelper.codexverify build \
+      'PRODUCT_BUNDLE_IDENTIFIER=$(MIRA_VERIFY_ID_$(TARGET_NAME))' \
+      MIRA_VERIFY_ID_CreatorContentOS=com.prateekranka.creatorcontenthelper.codexverify \
+      MIRA_VERIFY_ID_MiraShareExtension=com.prateekranka.creatorcontenthelper.codexverify.MiraShare build \
     || fail "The simulator build failed. See $run/build.stderr.log."
   app="$derived/Build/Products/Debug-iphonesimulator/ContentHelper.app"
 elif [[ "$app" != /* ]]; then
@@ -246,6 +251,7 @@ for index in "${!workers[@]}"; do
 done
 workers=()
 python3 - "$run" "$((SECONDS - started))" "${slots[@]}" <<'PY'
+from collections import Counter
 import json
 from pathlib import Path
 import sys
@@ -254,6 +260,11 @@ root = Path(sys.argv[1])
 summary = {"wallSeconds": int(sys.argv[2]), "shards": [], "scenarios": []}
 lines = ["# Mira simulator results", "", f"Wall time: {summary['wallSeconds']} s.", "",
          "| iPhone | Scenario | Result | Error code | Seconds |", "| --- | --- | --- | --- | --- |"]
+pairs = json.loads((root / "selection.json").read_text())["pairs"]
+expected = Counter((pair["file"], tuple(pair["titlePath"])) for pair in pairs)
+required = {(pair["file"], tuple(pair["titlePath"])) for pair in pairs
+            if {"@history", "@core"}.intersection(pair["tags"])}
+observed = Counter()
 failed = False
 for slot in sys.argv[3:]:
     directory = root / f"iphone-{slot}"
@@ -266,6 +277,8 @@ for slot in sys.argv[3:]:
         for result in report["results"]:
             if result.get("selected") is False:
                 continue
+            key = (result["file"], tuple(result["titlePath"]))
+            observed[key] += 1
             attempts = result.get("attempts", [])
             error = result.get("error") or (attempts[-1].get("error") if attempts else None) or {}
             elapsed = result.get("durationMs") or sum(attempt.get("durationMs", 0) for attempt in attempts)
@@ -275,11 +288,16 @@ for slot in sys.argv[3:]:
             title = row["title"].replace("|", r"\|")
             lines.append(f"| {slot} | {title} | {row['result']} | {row['errorCode'] or ''} | {elapsed / 1000:.1f} |")
             failed |= row["result"] in {"failed", "timed-out", "interrupted"}
+            failed |= key in required and row["result"] != "passed"
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         shard["errors"].append("REPORT_UNAVAILABLE")
     failed |= bool(shard["exitCode"] or shard["errors"])
     if shard["exitCode"] or shard["errors"]:
         lines.append(f"| {slot} | Shard | failed | {', '.join(filter(None, shard['errors'])) or shard['exitCode']} | |")
+for label, difference in [("Missing", expected - observed), ("Unexpected", observed - expected)]:
+    for (filename, title), count in difference.items():
+        failed = True
+        lines.append(f"| — | {label} result ({count}) for {filename} › {' › '.join(title)} | failed | | |")
 if not summary["scenarios"]:
     failed = True
     lines.extend(["", "No scenarios ran."])

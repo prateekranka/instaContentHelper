@@ -10,6 +10,7 @@ export type HistoryInsights = {
   likes: number | null;
   saves: number | null;
   averageWatchMS: number | null;
+  durationSeconds?: number | null;
   skipRate: number | null;
 };
 
@@ -80,8 +81,13 @@ class GraphError extends Error {
     super(`history_graph:${status}:${code ?? "unknown"}`);
   }
 
+  get missingMedia(): boolean {
+    return this.status === 404 || this.subcode === 33 || this.code === 9005;
+  }
+
   get missingPermission(): boolean {
-    return this.status === 403 || this.code === 3 || this.code === 10 ||
+    return (this.code === undefined && this.status === 403) ||
+      this.code === 3 || this.code === 10 ||
       (this.code !== undefined && this.code >= 200 && this.code < 300);
   }
 }
@@ -104,7 +110,10 @@ async function graph<T>(
     const body = await response.json().catch(() => null) as {
       error?: { code?: number; error_subcode?: number };
     } | null;
-    if (body?.error?.code === 190 || response.status === 401) {
+    if (
+      body?.error?.code === 190 || body?.error?.code === 102 ||
+      response.status === 401
+    ) {
       throw new InstagramPermissionError("history_instagram_reconnect");
     }
     throw new GraphError(
@@ -157,25 +166,57 @@ export async function fetchHistoryPosts(
   token: string,
   after?: string | null,
   signal?: AbortSignal,
+  window?: { sinceMS: number; untilMS: number },
 ): Promise<{ posts: HistoryPost[]; after: string | null }> {
   const query: Record<string, string> = {
     fields:
       "id,caption,media_type,media_product_type,timestamp,permalink,like_count,comments_count",
     limit: "50",
   };
-  if (after) query.after = after;
+  if (window) {
+    query.since = String(Math.floor(window.sinceMS / 1000));
+    query.until = String(Math.floor(window.untilMS / 1000));
+  }
+  if (after?.startsWith("time:")) {
+    const params = new URLSearchParams(after.slice(5));
+    const until = params.get("until");
+    if (!until || !/^\d+$/.test(until)) {
+      throw new HistoryCursorExpired("history_invalid_time_cursor");
+    }
+    query.until = until;
+    const pagingToken = params.get("__paging_token");
+    if (pagingToken) query.__paging_token = pagingToken;
+  } else if (after) {
+    query.after = after;
+  }
   const page = await graph<GraphPage<GraphMedia>>(
     edgePath(igUserID, "media"),
     token,
     query,
     signal,
   ).catch((error) => {
+    if (error instanceof GraphError && error.missingPermission) {
+      throw new InstagramPermissionError("history_instagram_reconnect");
+    }
     if (after && error instanceof GraphError && error.code === 100) {
       throw new HistoryCursorExpired("history_media_cursor_expired");
     }
     throw error;
   });
-  const next = nextCursor(page);
+  let next = nextCursor(page);
+  if (!next && page.paging?.next) {
+    const params = new URL(page.paging.next).searchParams;
+    const until = params.get("until");
+    if (!until || !/^\d+$/.test(until)) {
+      throw new HistoryCursorExpired("history_invalid_time_cursor");
+    }
+    if (!window || Number(until) >= Math.floor(window.sinceMS / 1000)) {
+      const cursor = new URLSearchParams({ until });
+      const pagingToken = params.get("__paging_token");
+      if (pagingToken) cursor.set("__paging_token", pagingToken);
+      next = `time:${cursor}`;
+    }
+  }
   if (next && next === after) {
     throw new HistoryCursorExpired("history_media_cursor_repeated");
   }
@@ -216,7 +257,7 @@ export async function fetchHistoryMediaURL(
   } catch (error) {
     if (
       error instanceof GraphError &&
-      (error.missingPermission || error.subcode === 33 || error.status === 404)
+      (error.missingPermission || error.missingMedia)
     ) {
       return null;
     }
@@ -240,7 +281,9 @@ async function insightGroup(
     return page.data ?? [];
   } catch (error) {
     if (!(error instanceof GraphError)) throw error;
-    if (error.missingPermission || error.subcode === 33) return [];
+    if (
+      error.missingPermission || error.missingMedia
+    ) return [];
     if (error.code !== 100) throw error;
     if (metrics.length === 1) return [];
     const middle = Math.ceil(metrics.length / 2);
@@ -260,6 +303,110 @@ async function insightGroup(
   }
 }
 
+async function movieHeaderDuration(
+  url: string,
+  signal: AbortSignal,
+): Promise<number | null> {
+  let fileSize: number | null = null;
+  let parentEnd = Number.MAX_SAFE_INTEGER;
+  let validator: string | null = null;
+  let requests = 0;
+
+  async function read(start: number, length: number): Promise<DataView | null> {
+    const end = start + length - 1;
+    if (++requests > 16 || end >= parentEnd) return null;
+    const response = await fetch(url, {
+      headers: {
+        Range: `bytes=${start}-${end}`,
+        "Accept-Encoding": "identity",
+        ...(validator ? { "If-Range": validator } : {}),
+      },
+      redirect: "error",
+      signal,
+    });
+    const range = /^bytes (\d+)-(\d+)\/(\d+)$/i.exec(
+      response.headers.get("content-range") ?? "",
+    );
+    const size = Number(range?.[3]);
+    const encoding = response.headers.get("content-encoding");
+    if (
+      !response.body || response.status !== 206 || !range ||
+      Number(range[1]) !== start || Number(range[2]) !== end ||
+      !Number.isSafeInteger(size) || size <= end ||
+      (fileSize !== null && size !== fileSize) ||
+      (encoding && encoding !== "identity")
+    ) {
+      await response.body?.cancel();
+      return null;
+    }
+    fileSize = size;
+    parentEnd = Math.min(parentEnd, size);
+    const etag = response.headers.get("etag");
+    validator ??= etag && !etag.startsWith("W/")
+      ? etag
+      : response.headers.get("last-modified");
+    const reader = response.body.getReader();
+    const data = new Uint8Array(length);
+    let offset = 0;
+    try {
+      while (offset < length) {
+        const { value, done } = await reader.read();
+        if (done || value.length > length - offset) return null;
+        data.set(value, offset);
+        offset += value.length;
+      }
+      return new DataView(data.buffer);
+    } finally {
+      await reader.cancel();
+    }
+  }
+
+  let inMovie = false;
+  let position = 0;
+  while (position + 8 <= parentEnd) {
+    const header = await read(position, 8);
+    if (!header) return null;
+    const type = String.fromCharCode(...new Uint8Array(header.buffer, 4, 4));
+    let length = header.getUint32(0);
+    let payload = position + 8;
+    if (length === 1) {
+      const extended = await read(payload, 8);
+      if (!extended) return null;
+      length = Number(extended.getBigUint64(0));
+      payload += 8;
+    } else if (!length) {
+      length = parentEnd - position;
+    }
+    const end = position + length;
+    if (!Number.isSafeInteger(end) || end > parentEnd || end < payload) {
+      return null;
+    }
+    if (!inMovie && type === "moov") {
+      inMovie = true;
+      parentEnd = end;
+      position = payload;
+    } else if (inMovie && type === "mvhd") {
+      const count = Math.min(end - payload, 32);
+      if (count < 20) return null;
+      const fields = await read(payload, count);
+      if (!fields) return null;
+      const version = fields.getUint8(0);
+      if (version > 1 || (version === 1 && count < 32)) return null;
+      const scale = fields.getUint32(version === 1 ? 20 : 12);
+      const ticks = version === 1
+        ? Number(fields.getBigUint64(24))
+        : fields.getUint32(16);
+      return scale && ticks > 0 && Number.isSafeInteger(ticks) &&
+          (version !== 0 || ticks !== 0xffffffff)
+        ? ticks / scale
+        : null;
+    } else {
+      position = end;
+    }
+  }
+  return null;
+}
+
 export async function fetchHistoryInsights(
   post: HistoryPost,
   token: string,
@@ -273,13 +420,33 @@ export async function fetchHistoryInsights(
     entry.name,
     numberOrNull(entry.total_value?.value ?? entry.values?.at(-1)?.value),
   ]));
+  const averageWatchMS = values.get("ig_reels_avg_watch_time") ?? null;
+  let durationSeconds = post.durationSeconds;
+  if (
+    post.type === "REELS" && averageWatchMS !== null && !durationSeconds &&
+    Date.parse(post.timestamp) <= Date.now() - 7 * dayMS
+  ) {
+    const link = await fetchHistoryMediaURL(post.id, token, signal);
+    if (link) {
+      const deadline = AbortSignal.timeout(6_000);
+      durationSeconds = await movieHeaderDuration(
+        link,
+        signal ? AbortSignal.any([signal, deadline]) : deadline,
+      )
+        .catch(() => {
+          signal?.throwIfAborted();
+          return null;
+        });
+    }
+  }
   return {
     views: values.get("views") ?? null,
     reach: values.get("reach") ?? null,
     shares: values.get("shares") ?? null,
     likes: values.get("likes") ?? post.likeCount,
     saves: values.get("saved") ?? null,
-    averageWatchMS: values.get("ig_reels_avg_watch_time") ?? null,
+    averageWatchMS,
+    durationSeconds,
     skipRate: values.get("reels_skip_rate") ?? null,
   };
 }
@@ -308,7 +475,7 @@ export async function fetchHistoryComments(
   } catch (error) {
     if (
       error instanceof GraphError &&
-      (error.missingPermission || error.subcode === 33)
+      (error.missingPermission || error.missingMedia)
     ) {
       return { texts: [], after: null, missing: error.missingPermission };
     }
@@ -355,7 +522,7 @@ export function rankHistoryReels(
     post,
     watch: ratio(
       post.insights?.averageWatchMS,
-      post.durationSeconds && post.durationSeconds * 1000,
+      (post.durationSeconds ?? post.insights?.durationSeconds ?? 0) * 1000,
     ),
     shares: ratio(post.insights?.shares, post.insights?.reach),
     likes: ratio(post.insights?.likes ?? post.likeCount, post.insights?.reach),
@@ -482,7 +649,7 @@ export async function fetchNicheAccount(
     ) {
       break;
     }
-    const cursor = account.media?.paging?.cursors?.after;
+    const cursor = account.media ? nextCursor(account.media) : null;
     if (
       !cursor || cursor === after || !/^[a-z0-9_+/=-]{1,512}$/i.test(cursor)
     ) break;
@@ -526,7 +693,15 @@ export function topNicheAccountReels(
   account: NicheAccount,
   nowMS = Date.now(),
 ): NicheReel[] {
-  return recentReels(account, nowMS).sort((a, b) =>
+  const recent = recentReels(account, nowMS);
+  const counts = new Map<string, number>();
+  for (const { timestamp } of recent) {
+    counts.set(timestamp, (counts.get(timestamp) ?? 0) + 1);
+  }
+  return recent.filter(({ timestamp }) => counts.get(timestamp) === 1).sort((
+    a,
+    b,
+  ) =>
     b.views - a.views ||
     (ratio(b.likes, b.views) ?? -1) - (ratio(a.likes, a.views) ?? -1) ||
     Date.parse(b.timestamp) - Date.parse(a.timestamp)

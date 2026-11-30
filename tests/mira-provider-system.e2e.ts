@@ -46,14 +46,14 @@ afterAll(async () => { if (server && server.exitCode === null) server.kill('SIGT
 async function call(
   id: string, action: 'start' | 'status' | 'cancel', provider: string,
   mode = 'ok', consent = true, token: boolean | string = true, jobInput: object = input,
-  pictures?: boolean, creator = creatorID,
+  pictures?: boolean, creator = creatorID, useHistoryGuidance?: boolean,
 ) {
   const response = await fetch(`${base}/mira-generation`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-fixture-provider': provider, 'x-fixture-mode': mode, 'x-fixture-job': id,
       ...(token ? { 'x-mco-device-token': typeof token === 'string' ? token : 'fixture-device-token' } : {}) },
     body: JSON.stringify({ action, id, creatorID: creator, pictures, ...(action === 'start' ? {
-      inputRevision: 1, input: jobInput, ...(consent ? { consentVersion: 1 } : {}),
+      inputRevision: 1, input: jobInput, useHistoryGuidance, ...(consent ? { consentVersion: 1 } : {}),
     } : {}) }),
   });
   return { status: response.status, body: await response.json(), headers: response.headers };
@@ -660,15 +660,17 @@ test('history guidance reaches ideas and words only for the allowed Instagram ac
     },
   };
   const requests = [
-    ['e-history-allowed', pickInput, true],
-    ['e-history-allowed', words, true],
-    ['e-history-declined', pickInput, false],
-    ['e-history-switched', pickInput, false],
+    ['e-history-allowed', pickInput, true, true],
+    ['e-history-allowed', pickInput, undefined, false],
+    ['e-history-allowed', pickInput, false, false],
+    ['e-history-allowed', words, true, true],
+    ['e-history-declined', pickInput, true, false],
+    ['e-history-switched', pickInput, true, false],
   ] as const;
-  for (const [mode, payload, allowed] of requests) {
+  for (const [mode, payload, useHistoryGuidance, allowed] of requests) {
     const id = crypto.randomUUID();
     const before = (await observations()).calls.length;
-    expect((await call(id, 'start', 'openai', mode, true, true, payload)).status).toBe(200);
+    expect((await call(id, 'start', 'openai', mode, true, true, payload, undefined, creatorID, useHistoryGuidance)).status).toBe(200);
     expect((await call(id, 'status', 'openai', mode)).body.job.state).toBe('succeeded');
     const dispatched = (await observations()).calls.slice(before);
     expect(dispatched).toHaveLength(1);

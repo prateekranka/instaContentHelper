@@ -1,4 +1,5 @@
 import { type SupabaseClient } from "jsr:@supabase/supabase-js@2";
+import { CONTENT_CREATOR_ROLES } from "../_shared/device-auth.ts";
 import type { InstagramAccountType } from "../_shared/instagram.ts";
 import type { HistoryPost, NicheEvidence } from "./sources.ts";
 
@@ -53,6 +54,7 @@ export type Job = {
   comments_missing: boolean;
   comments_checked_at: string | null;
   watch_count: number;
+  watch_ticket: string;
   watch_processed: number;
   watch_total: number;
   watch_pending: boolean;
@@ -166,9 +168,15 @@ export async function activeHistoryMember(admin: Admin, job: Job) {
         "status",
         "active",
       )
+      .in("role", [...CONTENT_CREATOR_ROLES]).maybeSingle(),
+  );
+  if (!member) return false;
+  const creator = checked(
+    await admin.from("creators").select("id").eq("id", job.creator_id)
+      .eq("workspace_id", job.workspace_id).eq("status", "active")
       .maybeSingle(),
   );
-  return !!member;
+  return !!creator;
 }
 
 export async function dueJobs(admin: Admin) {

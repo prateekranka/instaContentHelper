@@ -25,6 +25,7 @@ import {
 } from "./worker.ts";
 
 const creator = { creatorID: z.uuid() };
+const connectionVersion = z.string().min(1).max(64);
 const maxFrameEncodedBytes = 200_000;
 const maxBodyBytes = 1_230_000;
 const frame = z.string().max(maxFrameEncodedBytes).refine(isSmallJPEG);
@@ -33,12 +34,19 @@ const actions = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("allow"),
     consentVersion: z.literal(historyConsentVersion),
+    connectionVersion,
     niche: z.string().trim().max(500).optional(),
     ...creator,
   }).strict(),
-  z.object({ action: z.literal("decline"), ...creator }).strict(),
+  z.object({ action: z.literal("decline"), connectionVersion, ...creator })
+    .strict(),
   z.object({ action: z.literal("pause"), ...creator }).strict(),
-  z.object({ action: z.literal("approvePool"), ...creator }).strict(),
+  z.object({
+    action: z.literal("approvePool"),
+    connectionVersion,
+    handles: z.array(z.string().regex(/^[a-z0-9_.]{1,30}$/)).min(1).max(30),
+    ...creator,
+  }).strict(),
   z.object({ action: z.literal("nextReel"), ...creator }).strict(),
   z.object({
     action: z.literal("submitReel"),
@@ -50,6 +58,7 @@ const actions = z.discriminatedUnion("action", [
   }).strict(),
   z.object({
     action: z.literal("change"),
+    connectionVersion,
     ...creator,
     index: z.number().int().min(0).max(5),
     revision: z.number().int().positive(),
@@ -120,6 +129,12 @@ export async function handleHistory(request: Request, env = Deno.env) {
     const denied = await assertCreator(admin, session, input.creatorID);
     if (denied) return denied;
     const conn = await connection(admin, session.workspaceID, input.creatorID);
+    if (
+      "connectionVersion" in input &&
+      (!ready(conn) || conn?.connected_at !== input.connectionVersion)
+    ) {
+      return privateResponse({ error: "history_connection_changed" }, 409);
+    }
     if (input.action === "pause") {
       checked(
         await admin.rpc("mira_history_pause", {
@@ -153,19 +168,51 @@ export async function handleHistory(request: Request, env = Deno.env) {
 
     const target = () =>
       historyJob(admin, session.workspaceID, input.creatorID, conn.ig_user_id);
-    if (input.action === "allow" || input.action === "decline") {
-      checked(
-        await admin.rpc("mira_history_decide_v2", {
+    let job = await target();
+    if ("connectionVersion" in input) {
+      if (input.action === "change" || input.action === "approvePool") {
+        if (
+          job?.decision !== "allowed" ||
+          job.consent_version !== historyConsentVersion
+        ) {
+          return privateResponse({ error: "history_consent_required" }, 409);
+        }
+        if (input.action === "approvePool") {
+          const current = await poolSuggestions(admin, job, conn.username);
+          if (
+            current.length !== input.handles.length ||
+            !current.every((handle, index) => handle === input.handles[index])
+          ) {
+            return privateResponse({ error: "history_pool_changed" }, 409);
+          }
+        }
+      }
+      const text = input.action === "change"
+        ? cleanHistoryText(input.text, 240)
+        : null;
+      if (input.action === "change" && !text) {
+        return privateResponse({ error: "invalid_input" }, 400);
+      }
+      const applied = checked(
+        await admin.rpc("mira_history_apply_choice", {
           p_workspace: session.workspaceID,
           p_creator: input.creatorID,
           p_member: session.memberID,
           p_instagram: conn.ig_user_id,
-          p_decision: input.action === "allow" ? "allowed" : "declined",
+          p_version: input.connectionVersion,
+          p_action: input.action,
           p_niche: input.action === "allow" ? input.niche ?? "" : "",
+          p_handles: input.action === "approvePool" ? input.handles : null,
+          p_revision: input.action === "change" ? input.revision : null,
+          p_index: input.action === "change" ? input.index : null,
+          p_text: text,
         }),
       );
+      if (!applied) {
+        return privateResponse({ error: "history_revision_changed" }, 409);
+      }
+      job = await target();
     }
-    let job = await target();
     if (input.action === "nextReel") {
       return privateResponse({
         item: job ? await nextHistoryReel(admin, job) : null,
@@ -185,39 +232,6 @@ export async function handleHistory(request: Request, env = Deno.env) {
       if (submission.completion) await deferHistory(submission.completion);
       return privateResponse({});
     }
-    if (input.action === "change" || input.action === "approvePool") {
-      if (job?.decision !== "allowed") {
-        return privateResponse({ error: "history_consent_required" }, 409);
-      }
-      if (input.action === "change") {
-        const text = cleanHistoryText(input.text, 240);
-        if (!text) return privateResponse({ error: "invalid_input" }, 400);
-        const updated = checked(
-          await admin.rpc("mira_history_edit_summary", {
-            p_id: job.id,
-            p_index: input.index,
-            p_revision: input.revision,
-            p_text: text,
-          }),
-        );
-        if (!updated) {
-          return privateResponse({ error: "history_revision_changed" }, 409);
-        }
-      } else if (!job.pool_approved_at) {
-        const handles = await poolSuggestions(admin, job, conn.username);
-        if (!handles.length) {
-          return privateResponse({ error: "history_pool_empty" }, 409);
-        }
-        checked(
-          await admin.rpc("mira_history_approve_pool", {
-            p_id: job.id,
-            p_handles: handles,
-          }),
-        );
-      }
-      job = await target();
-    }
-
     const allowed = job?.decision === "allowed" &&
       job.consent_version === historyConsentVersion;
     const candidates =
@@ -234,6 +248,7 @@ export async function handleHistory(request: Request, env = Deno.env) {
     }
     return privateResponse({
       available: true,
+      connectionVersion: conn.connected_at,
       decision: job?.decision === "allowed" && !allowed
         ? "pending"
         : job?.decision ?? "pending",

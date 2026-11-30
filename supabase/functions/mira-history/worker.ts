@@ -184,13 +184,16 @@ async function collectPosts(
   conn: Connection,
   signal: AbortSignal,
 ) {
+  const last = job.last_daily_at ? Date.parse(job.last_daily_at) : null;
   const page = await fetchHistoryPosts(
     job.instagram_id,
     conn.access_token,
     job.work.after,
     signal,
+    job.run_kind === "daily" && last !== null
+      ? { sinceMS: last - 7 * day, untilMS: Date.parse(job.run_started_at) }
+      : undefined,
   );
-  const last = job.last_daily_at ? Date.parse(job.last_daily_at) : null;
   const mature = Date.parse(job.run_started_at) - 7 * day;
   const posts = job.run_kind === "daily" && last !== null
     ? page.posts.filter((post) => {
@@ -200,28 +203,17 @@ async function collectPosts(
     })
     : page.posts;
   if (posts.length) {
-    const previous = checked(
-      await admin.from("mira_history_posts").select("post")
-        .eq("job_id", job.id).in("post_id", posts.map(({ id }) => id)),
-    ) as Pick<PostRow, "post">[];
-    const knownLengths = new Map(
-      previous.map(({ post }) => [post.id, post.durationSeconds]),
-    );
     checked(
-      await admin.from("mira_history_posts").upsert(
-        posts.map((post) => ({
-          job_id: job.id,
-          post_id: post.id,
-          posted_at: post.timestamp,
-          discovered_run: job.run_id,
-          post: {
-            ...post,
-            caption: post.caption?.slice(0, 2_200) ?? null,
-            durationSeconds: knownLengths.get(post.id) ?? post.durationSeconds,
-          },
+      await admin.rpc("mira_history_store_posts", {
+        p_id: job.id,
+        p_lease: job.lease_id,
+        p_run: job.run_id,
+        p_stage: "posts",
+        p_posts: posts.map((post) => ({
+          ...post,
+          caption: post.caption?.slice(0, 2_200) ?? null,
         })),
-        { onConflict: "job_id,post_id" },
-      ),
+      }),
     );
   }
   const { count, error } = await admin.from("mira_history_posts").select(
@@ -276,17 +268,20 @@ async function collectInsights(
         ),
       })),
     );
-    for (const { post, post_id, insights } of batch) {
-      checked(
-        await admin.from("mira_history_posts").update({
-          post: { ...post, insights },
-          insights_run: job.run_id,
-        }).eq("job_id", job.id).eq("post_id", post_id).eq(
-          "discovered_run",
-          job.run_id,
-        ),
-      );
-    }
+    checked(
+      await admin.rpc("mira_history_store_posts", {
+        p_id: job.id,
+        p_lease: job.lease_id,
+        p_run: job.run_id,
+        p_stage: "insights",
+        p_posts: batch.map(({ post, insights }) => ({
+          ...post,
+          durationSeconds: post.durationSeconds ?? insights.durationSeconds ??
+            null,
+          insights,
+        })),
+      }),
+    );
   }
   const { count, error } = await admin.from("mira_history_posts").select(
     "post_id",
@@ -586,7 +581,7 @@ export async function nextHistoryReel(admin: Admin, job: Job) {
     return null;
   }
   return {
-    runID: job.run_id,
+    runID: job.watch_ticket,
     index: job.watch_processed,
     mediaURL,
     frameLimit,
@@ -676,7 +671,7 @@ export async function submitHistoryReel(
   input: PhoneReel,
   env: Env,
 ) {
-  if (job.run_id !== input.runID) return { accepted: false };
+  if (job.watch_ticket !== input.runID) return { accepted: false };
   if (job.watch_processed > input.index) return { accepted: true };
   if (!isReadyToWatch(job) || job.watch_processed !== input.index) {
     return { accepted: false };
@@ -686,9 +681,9 @@ export async function submitHistoryReel(
   const caps = await historyCaps(admin);
   if (input.frames.length > caps.frame_limit) return { accepted: false };
   const rows = checked(
-    await admin.rpc("mira_history_claim_reel", {
+    await admin.rpc("mira_history_claim_phone_reel", {
       p_id: job.id,
-      p_run: input.runID,
+      p_ticket: input.runID,
       p_index: input.index,
     }),
   ) as Job[];
@@ -725,6 +720,7 @@ export async function submitHistoryReel(
         p_run: claimed.run_id,
         p_index: claimed.watch_processed,
         p_spend: !!evidence,
+        p_frames: input.frames.length,
         p_comments_missing: own?.commentsMissing ?? null,
       }),
     );
@@ -770,7 +766,7 @@ async function summarize(
     await complete(
       admin,
       job,
-      !existing && job.summary_count > 0 ? "summary_unavailable" : null,
+      !existing ? "summary_unavailable" : null,
     );
     return;
   }
@@ -821,10 +817,17 @@ async function summarize(
   const nicheNotes = checked(await nicheQuery) as { note: ReelNote }[];
   signal.throwIfAborted();
   const reserved = checked(
-    await leaseUpdate(admin, job, { summary_count: 1 })
-      .eq("summary_count", 0).select("id").maybeSingle(),
+    await admin.rpc("mira_history_reserve_summary", {
+      p_id: job.id,
+      p_lease: job.lease_id,
+      p_run: job.run_id,
+    }),
   );
-  if (!reserved || !await activeLease(admin, job)) return;
+  if (!reserved) {
+    await complete(admin, job, existing ? null : "summary_unavailable");
+    return;
+  }
+  if (!await activeLease(admin, job)) return;
   try {
     const providerSignal = AbortSignal.any([
       signal,

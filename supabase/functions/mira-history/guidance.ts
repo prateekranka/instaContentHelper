@@ -1,4 +1,5 @@
 import {
+  activeHistoryMember,
   type Admin,
   connection,
   historyConsentVersion,
@@ -23,7 +24,8 @@ export async function readHistoryGuidance(
     const job = await historyJob(admin, workspace, creator, current.ig_user_id);
     if (
       !job || job.decision !== "allowed" ||
-      job.consent_version !== historyConsentVersion
+      job.consent_version !== historyConsentVersion ||
+      !await activeHistoryMember(admin, job)
     ) {
       return undefined;
     }

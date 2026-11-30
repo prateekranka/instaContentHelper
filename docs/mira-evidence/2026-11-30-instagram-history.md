@@ -2,7 +2,7 @@
 
 Mira reads a creator's Instagram history after separate consent. The creator
 can review and edit **What works for you**. Mira uses the saved points for
-ideas and words under the current AI permission.
+ideas and words when the creator also permits AI use of her Instagram results.
 
 ## Server and phone
 
@@ -11,7 +11,7 @@ ideas and words under the current AI permission.
   and offers **Reconnect Instagram**.
 - The ranker excludes Reels younger than seven days. It compares average watch
   time divided by Reel length, shares per reach, and likes per reach against
-  the creator's medians in that order. For Reels without a known length, the
+  the creator's medians in that order. For her mature Reels with watch-time insights, the server reads the movie container’s duration using bounded byte ranges. A server that returns the whole file is rejected. For Reels without a known length, the
   ranker uses the available engagement signals. The first watch list has up
   to 10 top and 10 bottom Reels with duplicates removed.
 - The creator can approve suggested niche accounts. The editable starter list
@@ -33,7 +33,7 @@ ideas and words under the current AI permission.
   server, and the app never shows it.
 - Home and Profile show the current Reel count. The server records each
   accepted position. After the app closes, an unsubmitted position is
-  available again on the next launch. A failed download advances the count.
+  available again on the next launch. A missing or oversized download advances the count. A temporary outage keeps the same position.
   An own Reel can still yield a text-only note. A niche Reel with no evidence
   is skipped.
 
@@ -101,3 +101,25 @@ iPhone round covers actual on-device speech recognition, Wi-Fi and cellular
 behavior, and temporary media cleanup across interruption and launch. Live
 Meta permissions, Business Discovery, scheduling and OpenAI dispatch also
 remain to be verified.
+
+## Independent review on 30 November
+
+The original review head was `e5d9e8f`. Choosing Allow or editing a point now checks the Instagram connection displayed on the phone. The database rejects choices for a connection that has changed. Pool approval uses the exact list that the creator reviewed. Refusal opens Home immediately and retries when connected. A revision conflict keeps her draft. The summary has one main Ask Mira button.
+
+The database checks the current creator, member role, consent and job lease. It reserves against the current settings. A new consent decision invalidates outstanding phone submissions. Instagram connection changes and history permission changes commit together. A daily refresh requests only newly published or newly eligible posts. Live releases need the additional `20261130190000_mira_history_review.sql` migration.
+
+Before the review, a normal generation request could receive history guidance even after the creator declined AI use of her Instagram results. After the fix, an ideas or words request needs both permissions. The history watcher still sends only the consented pictures, spoken words and accompanying text and metrics to OpenAI. It sends zero video or audio files. The default limits remain 45 Reel note attempts, six pictures per Reel and one summary attempt.
+
+Three TesterArmy system cases drove the production history route, authentication and SQL through PostgREST on isolated PostgreSQL. Synthetic Graph, CDN and provider replies supplied the external data. The cases verified retention ranking, the seven-day filter, missing comment permission, removal of author fields, approved niche selection, stale consent tickets, saved edits and replay costs. With the watch and summary limits each set to one, replaying a submission left both counters at one. The note accepted one JPEG and rejected three at a configured two-picture limit. One further TesterArmy case inspected actual generation payloads for six combinations of account, operation and permission. All four cases passed.
+
+The repository SQL check passed on isolated PostgreSQL 17. The backend type check passed. All eight source-rule groups passed, and all 19 historical violations were rejected. All 26 Swift state enums matched the 137 documented cases. TLC passed seven positive models and fourteen expected violations.
+
+The simulator report checker now compares the selected cases with those reported by the shards. In a replay of a genuine result, the old checker accepted a skipped, missing or duplicated case. The revised checker rejected each altered report and accepted the unaltered one.
+
+`tests/fixtures/run-mira-history-system.sh` reproduces the three database-backed cases with local PostgreSQL and PostgREST. Their dedicated report is `work/evidence/mira-history-system.lLDYdU/report/report.json`. Hosted backend checks without that local setup skip those cases.
+
+The simulator recording shows the creator selecting a point, entering new words and finding the correction after reopening the app. The checked excerpt is 17.4 seconds at 720 × 1566 pixels.
+
+Two lower-severity issues remain. An unanswered account list can delay the creator’s own summary by up to 24 hours. If the app terminates before she saves a correction, the unfinished sentence is lost.
+
+The Debug build passed from 21:36:46 to 21:39:02 IST. The independent simulator run passed 18 of 18 selected scenarios from 21:39:46 to 21:51:21 IST. Eleven covered history. Seven covered the existing Reel flow. The suite reported zero skips. Sim Guard released iPhone 2 after the run. The report is `work/evidence/mira-sim-pair/20261130T160946Z.6RQSyq/summary.json`.

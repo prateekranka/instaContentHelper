@@ -96,7 +96,7 @@ actor MiraHistoryWatcher {
         configuration.allowsCellularAccess = true
         configuration.allowsConstrainedNetworkAccess = false
         configuration.timeoutIntervalForRequest = 15
-        configuration.timeoutIntervalForResource = 60
+        configuration.timeoutIntervalForResource = 600
         guard FileManager.default.createFile(
             atPath: destination.path, contents: nil, attributes: [.protectionKey: FileProtectionType.complete]
         ) else { throw CocoaError(.fileWriteUnknown) }
@@ -186,7 +186,7 @@ private final class MiraHistoryDownload: NSObject, URLSessionDataDelegate {
     private let origin: MiraHistoryMediaOrigin
     private let file: FileHandle
     private let completion: CheckedContinuation<Bool, any Error>
-    private let state = Mutex<(bytes: Int, fileError: (any Error)?)>((0, nil))
+    private let state = Mutex<(bytes: Int, retryError: (any Error)?)>((0, nil))
 
     init(origin: MiraHistoryMediaOrigin, file: FileHandle, completion: CheckedContinuation<Bool, any Error>) {
         self.origin = origin
@@ -205,6 +205,12 @@ private final class MiraHistoryDownload: NSObject, URLSessionDataDelegate {
         _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
         completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void
     ) {
+        if let http = response as? HTTPURLResponse,
+            [408, 425, 429].contains(http.statusCode) || (500..<600).contains(http.statusCode) {
+            state.withLock { $0.retryError = URLError(.resourceUnavailable) }
+            completionHandler(.cancel)
+            return
+        }
         guard let http = response as? HTTPURLResponse, http.statusCode == 200,
             let url = http.url, origin.permits(url), http.expectedContentLength <= Self.maximumBytes
         else {
@@ -216,13 +222,13 @@ private final class MiraHistoryDownload: NSObject, URLSessionDataDelegate {
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         let shouldContinue = state.withLock { state in
-            guard state.fileError == nil, data.count <= Self.maximumBytes - state.bytes else { return false }
+            guard state.retryError == nil, data.count <= Self.maximumBytes - state.bytes else { return false }
             do {
                 try file.write(contentsOf: data)
                 state.bytes += data.count
                 return true
             } catch {
-                state.fileError = error
+                state.retryError = error
                 return false
             }
         }
@@ -234,13 +240,17 @@ private final class MiraHistoryDownload: NSObject, URLSessionDataDelegate {
         do {
             try file.close()
             let written = state.withLock { $0 }
-            if let fileError = written.fileError { throw fileError }
+            if let retryError = written.retryError { throw retryError }
             if let error {
                 let failure = error as NSError
                 if failure.domain == NSURLErrorDomain {
                     let network = URLError(.init(rawValue: failure.code), userInfo: failure.userInfo)
-                    if network.code == .notConnectedToInternet || network.code == .dataNotAllowed
-                        || network.networkUnavailableReason != nil {
+                    let transient: [URLError.Code] = [
+                        .networkConnectionLost, .timedOut, .cannotFindHost, .cannotConnectToHost,
+                        .dnsLookupFailed, .notConnectedToInternet, .internationalRoamingOff,
+                        .callIsActive, .dataNotAllowed, .resourceUnavailable,
+                    ]
+                    if transient.contains(network.code) || network.networkUnavailableReason != nil {
                         throw error
                     }
                 }

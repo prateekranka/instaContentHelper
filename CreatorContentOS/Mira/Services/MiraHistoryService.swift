@@ -13,7 +13,8 @@ struct MiraHistoryStatus: Decodable, Equatable {
     }
 
     let available: Bool
-    let decision: Decision
+    var decision: Decision
+    let connectionVersion: String?
     let stage: String?
     let processed: Int
     let total: Int
@@ -49,7 +50,7 @@ struct MiraHistoryService {
     let session: PairedDeviceSession
 
     enum Action {
-        case status, allow(String), decline, pause, approvePool
+        case status, allow(String), decline, pause, approvePool([String])
         case change(index: Int, text: String, revision: Int)
     }
 
@@ -67,6 +68,8 @@ struct MiraHistoryService {
     private struct Request: Encodable {
         let creatorID: UUID
         let action: String
+        var connectionVersion: String?
+        var handles: [String]?
         var consentVersion: Int?
         var niche: String?
         var index: Int?
@@ -83,25 +86,25 @@ struct MiraHistoryService {
         var errorDescription: String? {
             switch self {
             case .unavailable: "Mira couldn’t save this. Try again in a moment."
-            case .changed: "This page changed. Choose the point again."
+            case .changed: "This page changed. Review it again."
             }
         }
     }
 
-    func send(_ action: Action) async throws -> MiraHistoryStatus {
+    func send(_ action: Action, connectionVersion: String? = nil) async throws -> MiraHistoryStatus {
         let body: Request = switch action {
         case .status:
             Request(creatorID: session.creatorID, action: "status")
         case .allow(let niche):
-            Request(creatorID: session.creatorID, action: "allow", consentVersion: 2, niche: niche.nilIfBlank)
+            Request(creatorID: session.creatorID, action: "allow", connectionVersion: connectionVersion, consentVersion: 2, niche: niche.nilIfBlank)
         case .decline:
-            Request(creatorID: session.creatorID, action: "decline")
+            Request(creatorID: session.creatorID, action: "decline", connectionVersion: connectionVersion)
         case .pause:
             Request(creatorID: session.creatorID, action: "pause")
-        case .approvePool:
-            Request(creatorID: session.creatorID, action: "approvePool")
+        case .approvePool(let handles):
+            Request(creatorID: session.creatorID, action: "approvePool", connectionVersion: connectionVersion, handles: handles)
         case .change(let index, let text, let revision):
-            Request(creatorID: session.creatorID, action: "change", index: index, text: text, revision: revision)
+            Request(creatorID: session.creatorID, action: "change", connectionVersion: connectionVersion, index: index, text: text, revision: revision)
         }
         return try JSONDecoder().decode(MiraHistoryStatus.self, from: await post(body, timeout: 15))
     }
@@ -157,7 +160,13 @@ struct MiraHistoryService {
 @MainActor @Observable
 final class MiraHistoryModel {
     private(set) var session: PairedDeviceSession?
-    private(set) var status: MiraHistoryStatus?
+    private var receivedStatus: MiraHistoryStatus?
+    private var pendingDecline: String?
+    var status: MiraHistoryStatus? {
+        guard var receivedStatus else { return nil }
+        if let pendingDecline, pendingDecline == receivedStatus.connectionVersion { receivedStatus.decision = .declined }
+        return receivedStatus
+    }
     private(set) var isSaving = false
     private var requestID = UUID()
 
@@ -165,29 +174,70 @@ final class MiraHistoryModel {
         guard self.session != session else { return }
         requestID = UUID()
         self.session = session
-        status = nil
+        receivedStatus = nil
+        pendingDecline = session.flatMap { defaults.string(forKey: declineKey($0)) }
         isSaving = false
+    }
+
+    private var defaults: UserDefaults {
+        DebugLaunchFlags.forceFixtureUI ? DebugLaunchConfiguration.fixtureDefaults : .standard
+    }
+
+    private func declineKey(_ session: PairedDeviceSession) -> String {
+        "mira.history.pendingDecline.\(session.workspaceID).\(session.creatorID)"
+    }
+
+    func decline(for session: PairedDeviceSession, version: String) {
+        guard self.session == session, !isSaving, status?.connectionVersion == version else { return }
+        requestID = UUID()
+        pendingDecline = version
+        defaults.set(version, forKey: declineKey(session))
+        Task { await refresh(for: session) }
+    }
+
+    private func clearDecline(for session: PairedDeviceSession) {
+        pendingDecline = nil
+        defaults.removeObject(forKey: declineKey(session))
     }
 
     func refresh(for session: PairedDeviceSession) async {
         guard self.session == session, !isSaving, !Task.isCancelled else { return }
+        let service = MiraHistoryService(session: session)
         let id = UUID()
         requestID = id
+        if let pendingDecline {
+            isSaving = true
+            do {
+                let received = try await service.send(.decline, connectionVersion: pendingDecline)
+                guard requestID == id else { return }
+                isSaving = false
+                receivedStatus = received
+                clearDecline(for: session)
+                return
+            } catch {
+                guard requestID == id else { return }
+                isSaving = false
+                guard case MiraHistoryService.Failure.changed = error else { return }
+                clearDecline(for: session)
+            }
+        }
         do {
-            let received = try await MiraHistoryService(session: session).send(.status)
-            if requestID == id, !Task.isCancelled { status = received }
+            let received = try await service.send(.status)
+            if requestID == id, !Task.isCancelled { receivedStatus = received }
         } catch {}
     }
 
-    func save(_ action: MiraHistoryService.Action, for session: PairedDeviceSession) async throws -> Bool {
+    func save(_ action: MiraHistoryService.Action, for session: PairedDeviceSession, version: String) async throws -> Bool {
         guard self.session == session, !isSaving, !Task.isCancelled else { return false }
+        guard status?.connectionVersion == version else { throw MiraHistoryService.Failure.changed }
         let id = UUID()
         requestID = id
         isSaving = true
         do {
-            let received = try await MiraHistoryService(session: session).send(action)
+            let received = try await MiraHistoryService(session: session).send(action, connectionVersion: version)
             guard requestID == id else { return false }
-            status = received
+            receivedStatus = received
+            if case .allow = action { clearDecline(for: session) }
             isSaving = false
             return true
         } catch {

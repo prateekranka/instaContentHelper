@@ -13,8 +13,8 @@ struct MiraHistoryAccess {
 
     var isSaving: Bool { model.isSaving }
 
-    func save(_ action: MiraHistoryService.Action) async throws -> Bool {
-        try await model.save(action, for: session)
+    func save(_ action: MiraHistoryService.Action, version: String) async throws -> Bool {
+        try await model.save(action, for: session, version: version)
     }
 
     func refresh() async { await model.refresh(for: session) }
@@ -58,9 +58,9 @@ struct MiraHistoryScope: ViewModifier {
         return MiraHistoryAccess(model: model, session: session, niche: niche, language: language)
     }
 
-    private var shouldPrompt: Bool {
-        guard canPrompt, load.active, let status = access?.status else { return false }
-        return status.available && status.decision == .pending
+    private var promptVersion: String? {
+        guard canPrompt, load.active, let status = access?.status, status.available, status.decision == .pending else { return nil }
+        return status.connectionVersion
     }
 
     @ViewBuilder func body(content: Content) -> some View {
@@ -71,8 +71,8 @@ struct MiraHistoryScope: ViewModifier {
                 .environment(\.miraHistory, access)
                 .task(id: load) { await sync(load) }
                 .onChange(of: access?.session) { _, _ in showConsent = false }
-                .onChange(of: shouldPrompt, initial: true) { _, prompt in
-                    if prompt { showConsent = true }
+                .onChange(of: promptVersion, initial: true) { _, version in
+                    if version != nil { showConsent = true }
                 }
                 .fullScreenCover(isPresented: $showConsent) {
                     if let access {
@@ -186,6 +186,13 @@ private struct MiraHistoryConsentView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var error: String?
 
+    @State private var version: String?
+
+    init(access: MiraHistoryAccess) {
+        self.access = access
+        _version = State(initialValue: access.status?.connectionVersion)
+    }
+
     var body: some View {
         MiraPage {
             Text("Let Mira read your posts?")
@@ -206,20 +213,27 @@ private struct MiraHistoryConsentView: View {
                 Button("Allow") { choose(.allow(access.niche)) }
                     .buttonStyle(MiraPrimaryStyle())
                     .accessibilityIdentifier("mira.history.allow")
-                Button("Not now") { choose(.decline) }
+                Button("Not now") {
+                    if let version { access.model.decline(for: access.session, version: version) }
+                    dismiss()
+                }
                     .buttonStyle(.bordered).controlSize(.large)
                     .tint(MiraTheme.ink)
                     .accessibilityIdentifier("mira.history.notNow")
             }
             .disabled(access.isSaving)
         }
+        .onChange(of: access.status?.connectionVersion) { _, current in
+            if current != version { dismiss() }
+        }
     }
 
     private func choose(_ action: MiraHistoryService.Action) {
+        guard let version else { return }
         error = nil
         Task {
             do {
-                if try await access.save(action) { dismiss() }
+                if try await access.save(action, version: version) { dismiss() }
             } catch {
                 self.error = error.localizedDescription
             }
@@ -232,6 +246,15 @@ private struct MiraHistoryPoolView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var error: String?
 
+    @State private var version: String?
+    @State private var handles: [String]
+
+    init(access: MiraHistoryAccess) {
+        self.access = access
+        _version = State(initialValue: access.status?.connectionVersion)
+        _handles = State(initialValue: access.status?.candidates ?? [])
+    }
+
     var body: some View {
         MiraPage {
             Text("Accounts Mira can learn from")
@@ -239,25 +262,32 @@ private struct MiraHistoryPoolView: View {
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("mira.history.pool.title")
             Text("Mira looks at recent Reels from some of these accounts to spot patterns for your next idea.")
-            ForEach(access.status?.candidates ?? [], id: \.self) { account in
+            ForEach(handles, id: \.self) { account in
                 Text("@\(account)").font(.title3)
             }
             if let error { Text(error) }
         }
         .miraBottomAction {
             Button("Approve this list") {
+                guard let version else { return }
                 error = nil
                 Task {
                     do {
-                        if try await access.save(.approvePool) { dismiss() }
+                        if try await access.save(.approvePool(handles), version: version) { dismiss() }
                     } catch {
+                        if case MiraHistoryService.Failure.changed = error {
+                            handles = access.status?.candidates ?? []
+                        }
                         self.error = error.localizedDescription
                     }
                 }
             }
             .buttonStyle(MiraPrimaryStyle())
-            .disabled(access.isSaving || access.status?.poolPending != true)
+            .disabled(access.isSaving || handles.isEmpty || access.status?.poolPending != true)
             .accessibilityIdentifier("mira.history.pool.approve")
+        }
+        .onChange(of: access.status?.connectionVersion) { _, current in
+            if current != version { dismiss() }
         }
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -276,25 +306,35 @@ private struct MiraHistorySummaryView: View {
     @State private var proposed: String?
     @State private var error: String?
 
+    @Environment(\.dismiss) private var dismiss
+    @State private var version: String?
+    @State private var choosing = false
+
+    init(access: MiraHistoryAccess) {
+        self.access = access
+        _version = State(initialValue: access.status?.connectionVersion)
+    }
+
     var body: some View {
         MiraPage {
-            Text("What works for you")
+            Text(choosing && edit == nil ? "Which point would you like to change?" : "What works for you")
                 .font(.largeTitle.bold())
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("mira.history.summary")
             if let edit {
                 editContent(edit)
-            } else if let status = access.status {
+            } else if let status = access.status, status.decision == .allowed {
                 ForEach(status.points.indices, id: \.self) { index in
                     let point = status.points[index]
-                    MiraFeedCard {
-                        pointContent(point, index: index)
-                        Button("Change this") {
+                    if choosing {
+                        Button(point.text) {
                             error = nil
                             edit = Edit(index: index, revision: status.revision, point: point)
                         }
-                        .buttonStyle(.bordered).controlSize(.large)
+                        .font(.title3).buttonStyle(.bordered).controlSize(.large)
                         .accessibilityIdentifier("mira.history.change.\(index + 1)")
+                    } else {
+                        MiraFeedCard { pointContent(point, index: index) }
                     }
                 }
             }
@@ -315,11 +355,29 @@ private struct MiraHistorySummaryView: View {
                         identifier: "mira.history.ask", language: access.language, draft: $draft,
                         onSend: review)
                 }
+            } else if !choosing, access.status?.points.isEmpty == false {
+                Button("Ask Mira to change a point") { choosing = true }
+                    .buttonStyle(MiraPrimaryStyle())
+                    .accessibilityIdentifier("mira.history.chooseChange")
+                    .padding(.horizontal, 24).padding(.vertical, 12)
+                    .background(MiraTheme.paper)
+            }
+        }
+        .onChange(of: access.status?.connectionVersion) { _, current in
+            if current != version {
+                clearEdit()
+                dismiss()
+            }
+        }
+        .onChange(of: access.status?.decision) { _, current in
+            if current != .allowed {
+                clearEdit()
+                dismiss()
             }
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if edit != nil {
+            if choosing {
                 Button("Cancel", action: clearEdit)
                     .disabled(access.isSaving)
             }
@@ -370,20 +428,28 @@ private struct MiraHistorySummaryView: View {
     }
 
     private func save(_ edit: Edit, text: String) {
+        guard let version else { return }
         error = nil
         Task {
             do {
-                if try await access.save(.change(index: edit.index, text: text, revision: edit.revision)) {
+                if try await access.save(.change(index: edit.index, text: text, revision: edit.revision), version: version) {
                     clearEdit()
                 }
             } catch {
-                if case MiraHistoryService.Failure.changed = error { clearEdit() }
+                if case MiraHistoryService.Failure.changed = error {
+                    self.edit = nil
+                    proposed = nil
+                    draft = text
+                    self.error = "This page changed. Choose a point again. Your words are here."
+                    return
+                }
                 self.error = error.localizedDescription
             }
         }
     }
 
     private func clearEdit() {
+        choosing = false
         edit = nil
         draft = ""
         proposed = nil

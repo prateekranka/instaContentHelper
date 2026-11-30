@@ -96,32 +96,16 @@ export async function handleInstagramConnectRequest(
     return jsonResponse({ error: "instagram_connect_failed" }, 502);
   }
 
-  const { error: upsertError } = await admin
-    .from("creator_instagram_connections")
-    .upsert({
-      workspace_id: session.workspaceID,
-      creator_id: creatorID,
-      ig_user_id: tokens.igUserID,
-      username: tokens.username,
-      account_type: tokens.accountType,
-      access_token: tokens.accessToken,
-      token_expires_at: tokens.expiresAt,
-      scopes: "instagram_basic,instagram_manage_insights",
-      connected_at: new Date().toISOString(),
-      revoked_at: null,
-    }, { onConflict: "workspace_id,creator_id" });
-
-  if (upsertError) {
-    return jsonResponse({ error: "connection_store_failed" }, 500);
-  }
-
-  await admin.from("mira_history_jobs").update({
-    comments_checked_at: null,
-    next_step_at: new Date().toISOString(),
-    issue: null,
-  }).eq("workspace_id", session.workspaceID).eq("creator_id", creatorID)
-    .eq("instagram_id", tokens.igUserID).eq("decision", "allowed")
-    .or("comments_missing.eq.true,issue.eq.instagram_reconnect");
+  const { error } = await admin.rpc("mira_history_connect", {
+    p_workspace: session.workspaceID,
+    p_creator: creatorID,
+    p_instagram: tokens.igUserID,
+    p_username: tokens.username,
+    p_account_type: tokens.accountType,
+    p_access_token: tokens.accessToken,
+    p_expires: tokens.expiresAt,
+  });
+  if (error) return jsonResponse({ error: "connection_store_failed" }, 500);
 
   return jsonResponse({
     connected: true,

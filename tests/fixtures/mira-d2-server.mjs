@@ -105,11 +105,12 @@ function historyControl(body, response) {
     for (const pending of heldHistoryDownloads.keys()) pending.destroy();
     history = {
       state: {
-        available: true, decision: 'pending', stage: null, processed: 0, total: 0,
+        available: true, connectionVersion: '2026-11-30T00:00:00Z', decision: 'pending', stage: null, processed: 0, total: 0,
         commentsMissing: false, points: [], revision: 0, candidates: [], poolPending: false, issue: null,
       },
       missingComments: body.missingComments === true,
       suggestPool: body.suggestPool === true,
+      declineUnavailable: body.declineUnavailable === true,
       requests: [],
       runStarts: 0,
       providerBatches: 0,
@@ -118,6 +119,7 @@ function historyControl(body, response) {
         runID: randomUUID(),
         total: body.watch.total,
         failIndex: body.watch.failIndex,
+        retryIndex: body.watch.retryIndex,
         holdIndex: body.watch.holdIndex,
         released: false,
         next: [],
@@ -130,6 +132,11 @@ function historyControl(body, response) {
     };
   }
   if (!history) return json(response, {}, 404);
+  if (body.restoreDecline) history.declineUnavailable = false;
+  if (body.concurrentEdit) {
+    history.state.points[0].text = 'Show how to set up the sled.';
+    history.state.revision += 1;
+  }
   if (body.suggest) {
     if (!history.suggestPool || history.state.stage !== 'insights') return json(response, {}, 409);
     Object.assign(history.state, {
@@ -174,11 +181,11 @@ function historySubmission(body, response) {
   const frames = Array.isArray(body.frames) ? body.frames : [];
   const distinct = new Set();
   const validFrames = frames.filter(encoded => {
-    if (typeof encoded !== 'string') return false;
+    if (typeof encoded !== 'string' || encoded.length > 200_000) return false;
     const bytes = Buffer.from(encoded, 'base64');
     const size = jpegSize(bytes);
     if (bytes.toString('base64') !== encoded || !size
-      || size.width < 1 || size.height < 1 || Math.max(size.width, size.height) > 512) return false;
+      || size.width < 1 || size.height < 1 || Math.max(size.width, size.height) > 480) return false;
     distinct.add(createHash('sha256').update(bytes).digest('hex'));
     return true;
   }).length;
@@ -201,6 +208,9 @@ function historyDownload(response, runID, position) {
     || index !== history.state.watchProcessed || history.state.stage !== 'watch') return json(response, {}, 404);
   watch.downloads.push(index);
   if (watch.failIndex === index) return json(response, {}, 404);
+  if (watch.retryIndex === index && watch.downloads.filter(item => item === index).length === 1) {
+    return json(response, {}, 503);
+  }
   watch.inFlight += 1;
   watch.maxInFlight = Math.max(watch.maxInFlight, watch.inFlight);
   response.once('close', () => {
@@ -234,6 +244,9 @@ function historyRequest(body, response) {
   if (body.action === 'submitReel') return historySubmission(body, response);
   history.requests.push(body);
   const { state, watch } = history;
+  if (['allow', 'decline', 'change', 'approvePool'].includes(body.action)
+    && body.connectionVersion !== state.connectionVersion) return json(response, {}, 409);
+  if (body.action === 'decline' && history.declineUnavailable) return json(response, {}, 503);
   if (body.action === 'allow' && state.decision !== 'allowed') {
     if (body.consentVersion !== 2) return json(response, { error: 'invalid_consent_version' }, 409);
     Object.assign(state, { decision: 'allowed', stage: 'insights', processed: 40, total: 212 });
@@ -249,6 +262,7 @@ function historyRequest(body, response) {
   } else if (body.action === 'decline' && state.decision === 'pending') {
     state.decision = 'declined';
   } else if (body.action === 'approvePool' && state.poolPending) {
+    if (JSON.stringify(body.handles) !== JSON.stringify(state.candidates)) return json(response, {}, 409);
     state.poolPending = false;
   } else if (body.action === 'change') {
     const point = state.points[body.index];
