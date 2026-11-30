@@ -18,9 +18,9 @@ struct MiraStoryboardView: View {
                     reel: MiraGhostReel(project: project, board: board, store: store, media: dependencies.reelMedia),
                     placement: .shots)
                     .id(board.id)
-                Text(
-                    "About \(board.shots.reduce(0){$0+$1.editedSeconds}) seconds edited · \(board.shots.count) shots"
-                ).font(.headline)
+                let shotCount = board.shots.count == 1 ? "1 shot" : "\(board.shots.count) shots"
+                Text("About \(board.shots.reduce(0) { $0 + $1.editedSeconds }) seconds edited · \(shotCount)")
+                    .font(.headline)
                 let locations = details(board.shots.map(\.location))
                 let props = details(board.shots.map(\.props))
                 MiraShotRow(title: "Where", icon: "location", value: locations.isEmpty ? project.constraints.location : locations)

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { PNG } from 'pngjs';
 import { test, type Device } from '@e2e-dev/mobile';
 import { expect, type App, type Locator, type Screen } from 'e2e';
-import { answerBrandInterview, denySpeechPermission, openLegacyIdeas, openPickedShotList } from './mira-e2-support';
+import { answerBrandInterview, denySpeechPermission, openLegacyIdeas, openPickedShotList, miraTabControl } from './mira-e2-support';
 import miraConfig, { d2FixtureArguments, fixtureSessionArguments } from '../e2e.mira.config';
 import { e3Brief, e3Deliverables } from './fixtures/mira-deal-brief';
 import { appIsRunning, backOut, closeKeyboard, dialogByText, expectFieldValue, fieldValue, mobileKeyboard, scrollToControl, swipeMobileControl, tapMenuItem, tapVisibleControl, waitForMobileApp } from './mobile-support';
@@ -36,17 +36,10 @@ async function launchMira(app: App, screen: Screen, device: Device, install = fa
   await dismissSystemVerification(screen);
 }
 
-async function tabControl(screen: Screen, name: string) {
-  const tabs = screen.getByRole('tablist', 'Tab Bar', { exact: true, visible: true });
-  const tab = tabs.getByRole('tab', name, { exact: true });
-  if (await tab.count() > 0) return tab;
-  return tabs.getByRole('button', name, { exact: true });
-}
-
 async function openTab(screen: Screen, name: string) {
   const tabs = screen.getByRole('tablist', 'Tab Bar', { exact: true, visible: true });
   if (!await tabs.isVisible()) await backOut(screen);
-  const tab = await tabControl(screen, name);
+  const tab = await miraTabControl(screen, name);
   await expect(tab).toHaveCount(1);
   await tab.tap();
 }
@@ -252,7 +245,7 @@ test("Home sends today's request from the bottom box while a Reel is in progress
 test('E1 tabs show the Home request and My Brand keeps archived Reels reachable', { tags: ['@home', '@deals', '@brand', '@reel', '@core'] }, async ({ app, screen, device }) => {
   await launchMira(app, screen, device);
   await openToday(screen);
-  for (const name of ['Home', 'Deals', 'My Brand']) await expect(await tabControl(screen, name)).toBeVisible();
+  for (const name of ['Home', 'Deals', 'My Brand']) await expect(await miraTabControl(screen, name)).toBeVisible();
   await openTab(screen, 'Deals');
   const help = screen.getByText('Share a brand brief to Mira', { exact: true });
   await bottomAboveTabs(app, screen, help, 'mira.ask.deals', 'e1-deals-ask-clearance');

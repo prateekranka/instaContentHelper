@@ -3,7 +3,7 @@ import { expect, type App, type Locator, type Screen } from 'e2e';
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { e3Brief, e3Deliverables } from './fixtures/mira-deal-brief';
-import { answerBrandInterview, openLegacyIdeas, openPickedShotList } from './mira-e2-support';
+import { answerBrandInterview, openLegacyIdeas, openPickedShotList, miraTabControl } from './mira-e2-support';
 import {
   backOut, closeKeyboard, dialogByText, dismissPopover, expectFieldValue, fieldValue,
   scrollToControl, swipeMobileControl, tapMenuItem, tapVisibleControl, waitForMobileApp,
@@ -90,8 +90,7 @@ async function launch(app: App, screen: Screen, device: Device) {
 async function tab(screen: Screen, name: string) {
   const tabs = screen.getByRole('tablist', 'Tab Bar', { exact: true });
   if (!await tabs.isVisible()) await backOut(screen);
-  const control = tabs.getByRole('tab', name, { exact: true });
-  await (await control.count() ? control : tabs.getByRole('button', name, { exact: true })).tap();
+  await (await miraTabControl(screen, name)).tap();
 }
 
 async function root(screen: Screen, name: string) {

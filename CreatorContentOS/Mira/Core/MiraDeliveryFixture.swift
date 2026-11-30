@@ -45,10 +45,11 @@ struct MiraDeliveryFixture: MiraDeliveryService {
             fit: "", filmingMinutes: 10, setup: "")
         let script = MiraScript(hook: idea.hook, spoken: "", caption: "A small reset #ad.",
             durationSeconds: singleShot ? 5 : 15, language: "English")
+        let openingShot = singleShot ? 1 : 0
         let sampleShots = [4, 5, 6].enumerated().map { index, duration in
             MiraShot(purpose: ["Show the glass", "Pour water", "Take a sip"][index],
                 editedSeconds: duration, recordingSeconds: duration, location: "Kitchen", props: "Glass",
-                placement: "At eye level", action: "Film the glass", words: index == 0 ? script.hook : "", voiceover: false,
+                placement: "At eye level", action: "Film the glass", words: index == openingShot ? script.hook : "", voiceover: false,
                 onScreenText: "", simplerAlternative: "")
         }
         let shots = singleShot ? [sampleShots[1]] : sampleShots
