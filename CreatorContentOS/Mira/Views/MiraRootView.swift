@@ -214,9 +214,10 @@ struct MiraRootView: View {
     }
 
     private func makeToday(_ text: String) {
-        let words = text.lowercased().split { !$0.isLetter }.joined(separator: " ")
-        if case .ready = store.pickState,
-           ["another idea", "show another idea", "show me another idea", "a different idea", "try another idea"].contains(words) {
+        let words = text.lowercased().split { !$0.isLetter }.filter { $0 != "please" }
+        let asksForAnother = ["another", "different"].contains(words.last ?? "")
+            || (["idea", "one"].contains(words.last ?? "") && ["another", "different"].contains(words.dropLast().last ?? ""))
+        if case .ready = store.pickState, asksForAnother {
             beginE2(.pick(""))
         } else {
             beginE2(.pick(text))
