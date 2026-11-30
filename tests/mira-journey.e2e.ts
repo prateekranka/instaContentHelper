@@ -2024,18 +2024,27 @@ async function openSampleCamera(app: App, screen: Screen, device: Device, mode: 
   await launchCamera(app, screen, device, mode);
   await chooseTodayCard(screen, 1, 'A quick movement break');
   await tap(screen, screen.getByTestId('mira.words.approve'));
+  await expect(screen.getByText('Your filming plan', { exact: true })).toBeVisible({ timeout: 45_000 });
   const film = screen.getByTestId('mira.shots.film');
-  await expect(film).toHaveCount(1, { timeout: 45_000 });
-  await tapVisibleControl(screen, film, { momentum: 'fast' });
+  await scrollToControl(screen, film, 'down', undefined, { momentum: 'fast' });
+  await expect(film).toHaveCount(1);
+  await film.tap();
 }
 
 async function leaveCameraForClips(screen: Screen) {
   const close = cameraControl(screen, 'close');
   await expect(close).toHaveCount(1);
   await close.tap();
+  await expect(close).not.toBeAttached();
+  const plan = screen.getByTestId('Your Reel', { visible: true });
   const back = screen.getByTestId('BackButton', { visible: true });
+  const checklistAction = screen.getByRole('button', 'Film with Mira', { exact: true });
+  await scrollToControl(screen, checklistAction, 'up');
+  await expect(checklistAction).toHaveCount(1);
   await expect(back).toHaveCount(1);
+  await expect(back).toHaveAccessibleName('Your Reel');
   await back.tap();
+  await expect(plan).toBeVisible();
   await tap(screen, screen.getByRole('button', 'Add your clips', { exact: true }));
 }
 
