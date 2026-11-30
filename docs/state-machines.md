@@ -882,9 +882,10 @@ The shared TLA+ suite covers bounded S1 and D2 behavior. [Phase E evidence](mira
 
 ## Instagram history job
 
-The server holds one job for each creator and connected Instagram account. A job
-can advance while the app is closed. A scheduled request checks for due work.
-A short lease gives one worker the right to change the current step.
+The server holds one job for each creator and connected Instagram account.
+Scheduled requests advance the reading and summary steps while Mira is closed.
+The Reel watch step needs Mira open in the foreground. A short lease gives one
+request the right to change the current server step.
 
 | State | Event and result | Next step |
 | --- | --- | --- |
@@ -893,7 +894,7 @@ A short lease gives one worker the right to change the current step.
 | `comments` | Read a text sample for each current post. Record a skip if Instagram denies comment access. | Go to `rank`. |
 | `rank` | Rank eligible Reels and save their identifiers. | Go to `niche` for the first run or `watch` for a daily run. |
 | `niche` | Wait for approval when there are suggestions. Score approved accounts in small groups. | Repeat or go to `watch`. |
-| `watch` | Reserve a Reel attempt before dispatch. Save the note or advance after an interrupted attempt. | Repeat or go to `summary`. |
+| `watch` | Issue the media link for the next position on request. Accept evidence for that position and reserve the cursor and any OpenAI attempt before dispatch. | Repeat or go to `summary` after the last position. |
 | `summary` | Reserve the summary call. Publish valid points with the creator's examples. Keep creator corrections. | Go to `complete`. |
 | `complete` | Wait until the next daily or approved weekly refresh is due. | Go to `posts` or `niche`. |
 
@@ -902,5 +903,20 @@ job with current history consent. Before OpenAI dispatch it checks the lease,
 the consent, the member, and the Instagram connection again. A withdrawal
 invalidates the lease. A reserved call can remain spent if the worker stops
 before it saves a result. A connection error delays the same step until a later
-attempt or a reconnect. The bounded [MiraHistory model](../specs/tla/MiraHistory.tla)
-checks consent, claim loss, and reservations for one run.
+attempt or a reconnect. A creator who allowed the earlier disclosure must
+approve the current disclosure to continue.
+
+The foreground watcher uses the server's processed and total counts on Home
+and Profile. It requests one position at a time. Each link is freshly fetched
+from Meta and used for that position in memory. The watcher downloads the Reel,
+extracts pictures and optional words, and deletes its temporary files before
+submission. Cancellation before submission leaves the position available.
+Reopening Mira retries that position. A download failure advances with an
+empty submission. If iOS blocks data access, the position stays available.
+A denied or unavailable speech request yields pictures only.
+
+The server accepts a repeat submission for an already processed position in
+the same run without another OpenAI call. The next position remains unavailable
+while the current note holds its lease. The bounded
+[MiraHistory model](../specs/tla/MiraHistory.tla) checks consent, claim loss,
+and reservations for one run.

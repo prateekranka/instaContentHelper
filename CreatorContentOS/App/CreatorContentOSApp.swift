@@ -34,6 +34,7 @@ struct CreatorContentOSApp: App {
     private let problemReports = MiraProblemReports()
 
     init() {
+        MiraHistoryWatcher.cleanAtLaunch()
         problemReports.start()
         #if DEBUG
         if let value = DebugLaunchConfiguration.value(for: "MCO_APPEARANCE"),

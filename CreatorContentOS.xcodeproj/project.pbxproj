@@ -16,6 +16,7 @@
 		13528AA57FB91E514E27AA5E /* InstagramInsights.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA0B3AC449900FDAE5F7CA14 /* InstagramInsights.swift */; };
 		138FD29F319D7DBFCEF48761 /* MiraDeliveryFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = F53105764375F127EC73D236 /* MiraDeliveryFixture.swift */; };
 		13C0D699606A416FFA3715BD /* MiraBrandDocumentState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 911F6744E93000C0F455C241 /* MiraBrandDocumentState.swift */; };
+		1741A6B69185F95D13296A27 /* MiraHistoryWatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = D624D582FF0F4A986B458EAA /* MiraHistoryWatcher.swift */; };
 		19F5DD375DB072EDD8B0CC75 /* PrivacyPolicyLinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FC7B20936E6FBC72BF0B5C8 /* PrivacyPolicyLinks.swift */; };
 		1B295CE482DAC51020BC9D24 /* MiraLibraryState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6949CD9052CA0033F0F63734 /* MiraLibraryState.swift */; };
 		1B9825EB665C2368825C5FC1 /* DebugLaunchConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBB256238D1CEBE7FAF50927 /* DebugLaunchConfiguration.swift */; };
@@ -186,6 +187,7 @@
 		D17CFE14527BF2FBE32130DE /* MiraProjectView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraProjectView.swift; sourceTree = "<group>"; };
 		D408E06E2730A2D09D8AD0FF /* MiraGenerationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraGenerationService.swift; sourceTree = "<group>"; };
 		D54E107AF78B3000D2A9C264 /* CreatorContentOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CreatorContentOSApp.swift; sourceTree = "<group>"; };
+		D624D582FF0F4A986B458EAA /* MiraHistoryWatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraHistoryWatcher.swift; sourceTree = "<group>"; };
 		D931E536E28A64E599AE6FD0 /* MiraAIRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraAIRequest.swift; sourceTree = "<group>"; };
 		E0888BA31D3AE960F14EA280 /* MiraModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraModels.swift; sourceTree = "<group>"; };
 		E1CADAD758348458CD99C838 /* MiraReelJoinState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraReelJoinState.swift; sourceTree = "<group>"; };
@@ -246,6 +248,7 @@
 			children = (
 				D408E06E2730A2D09D8AD0FF /* MiraGenerationService.swift */,
 				FE7B660A4985E22E1607FD97 /* MiraHistoryService.swift */,
+				D624D582FF0F4A986B458EAA /* MiraHistoryWatcher.swift */,
 				C890F77F3C3184AB506E9C68 /* MiraInsightsService.swift */,
 				F1877A114EB8B1BED0B2E289 /* MiraReelMedia.swift */,
 				E29B9891DB234F20D667E9D1 /* MiraSpeechInput.swift */,
@@ -647,6 +650,7 @@
 				D81B0CA7DC6FB17219C029E6 /* MiraGenerationService.swift in Sources */,
 				B1AF2137671A6EF328BC6635 /* MiraHistoryService.swift in Sources */,
 				5B0B12CB43D16B083A3667B0 /* MiraHistoryViews.swift in Sources */,
+				1741A6B69185F95D13296A27 /* MiraHistoryWatcher.swift in Sources */,
 				E77ADB8E67277DF6BFACB1B4 /* MiraHomeFeed.swift in Sources */,
 				FEA7AA59080A9A720B9555AC /* MiraHomeInsightsCards.swift in Sources */,
 				F99D01B09375638C85A4A55B /* MiraHomeInsightsState.swift in Sources */,

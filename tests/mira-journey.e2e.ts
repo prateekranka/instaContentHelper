@@ -2015,12 +2015,14 @@ test('E5 What worked asks before sharing a post and declining leaves Home withou
 const historyControl = (screen: Screen, id: string) => screen.getByTestId(`mira.history.${id}`);
 const historyTags = ['@history', '@core'];
 const historyLaunchArguments = ['-MCO_QA_HISTORY', '1'];
+const historyWatchArguments = [...historyLaunchArguments, '-MCO_QA_HISTORY_SPEECH_DENIED', '1'];
 const historyCreatorID = 'E6000000-0000-4000-8000-000000000001';
 const firstHistoryPoint = 'Show the full exercise in the first shot.';
 const revisedHistoryPoint = 'Start with one close-up of the movement.';
 
 async function historyFixture(update: {
-  begin?: boolean; missingComments?: boolean; suggestPool?: boolean; suggest?: boolean; finish?: boolean;
+  begin?: boolean; missingComments?: boolean; suggestPool?: boolean; suggest?: boolean; finish?: boolean; release?: boolean;
+  watch?: { total: number; failIndex?: number; holdIndex?: number };
 } = {}) {
   const address = process.env.MIRA_D2_FIXTURE_CONTROL;
   test.skip(!address || !process.env.MIRA_E2E_D2_ENDPOINT, 'Set both D2 fixture endpoints for E6.');
@@ -2029,9 +2031,17 @@ async function historyFixture(update: {
   });
   expect(response.ok).toBe(true);
   return await response.json() as {
-    state: { decision: string; stage: string | null; commentsMissing: boolean; revision: number; poolPending: boolean };
+    state: {
+      decision: string; stage: string | null; commentsMissing: boolean; revision: number; poolPending: boolean;
+      watchProcessed?: number; watchTotal?: number;
+    };
     requests: { action: string; index?: number; text?: string; revision?: number }[];
     runStarts: number; providerBatches: number; commentReads: number;
+    watch: null | {
+      next: number[]; downloads: number[]; interrupted: number[]; inFlight: number; maxInFlight: number;
+      submissions: { index: number; frameCount: number; validFrames: number; distinctFrames: number;
+        hasTranscript: boolean; shapeValid: boolean }[];
+    };
   };
 }
 
@@ -2060,8 +2070,9 @@ test('E6 allows post history, shows progress in both places and opens the finish
   await launchMira(app, screen, device, false, historyLaunchArguments);
   await expect(historyControl(screen, 'allow')).toBeVisible();
   await expect(historyControl(screen, 'disclosure')).toHaveText(
-    'Mira sends your captions, comment text, a few pictures from Reels, and the words spoken in them to OpenAI.',
+    'Mira sends captions, comment text, numbers, a few pictures from Reels, and the words spoken in them to OpenAI.',
   );
+  await expect(historyControl(screen, 'localMedia')).toHaveText('The video and sound stay on your phone.');
   expect(await historyFixture()).toMatchObject({ runStarts: 0, providerBatches: 0 });
   await app.screenshot('e6-history-consent');
   await allowHistory(screen);
@@ -2191,4 +2202,69 @@ test('E6 approves the suggested accounts with one tap before checking their Reel
     { action: 'approvePool', creatorID: historyCreatorID },
   ]);
   expect(result).toMatchObject({ state: { stage: 'complete' }, providerBatches: 1 });
+});
+
+test('E6 phone watcher resumes the interrupted Reel after Mira closes', { tags: historyTags, video: 'on' }, async ({ app, screen, device }) => {
+  await historyFixture({ begin: true, watch: { total: 3, holdIndex: 1 } });
+  await launchMira(app, screen, device, false, historyWatchArguments);
+  await allowHistory(screen);
+  await expect(historyControl(screen, 'consent')).not.toBeAttached();
+  await expect.poll(async () => (await historyFixture()).watch).toMatchObject({
+    downloads: [0, 1], inFlight: 1, submissions: [{ index: 0, validFrames: 6 }],
+  });
+  const homeProgress = historyControl(screen, 'home.progress');
+  await expect(homeProgress).toHaveCount(1);
+  await scrollToControl(screen, homeProgress);
+  await expect(homeProgress).toHaveText('Mira is watching your Reels… 1 of 3');
+  await app.screenshot('e6-history-watching-home');
+  await openHistoryProfile(screen);
+  await expect(historyControl(screen, 'profile.progress')).toHaveText('Mira is watching your Reels… 1 of 3');
+  await app.screenshot('e6-history-watching-profile');
+
+  await device.closeApp();
+  await expect.poll(async () => (await historyFixture()).watch).toMatchObject({
+    interrupted: [1], inFlight: 0, submissions: [{ index: 0 }],
+  });
+  expect((await historyFixture()).state.watchProcessed).toBe(1);
+  await launchMira(app, screen, device, false, historyWatchArguments);
+  await expect.poll(async () => (await historyFixture()).watch).toMatchObject({
+    next: [0, 1, 1], downloads: [0, 1, 1], inFlight: 1, submissions: [{ index: 0 }],
+  });
+  await historyFixture({ release: true });
+  await expect.poll(async () => (await historyFixture()).state.stage).toBe('complete');
+  const result = await historyFixture();
+  expect(result).toMatchObject({ runStarts: 1, providerBatches: 1, state: { watchProcessed: 3 } });
+  expect(result.watch).toMatchObject({ next: [0, 1, 1, 2], downloads: [0, 1, 1, 2], maxInFlight: 1 });
+  expect(result.watch?.submissions.map(item => item.index)).toEqual([0, 1, 2]);
+  await openHistoryProfile(screen);
+  await openHistorySummary(screen);
+  await expect(historyControl(screen, 'point.1')).toHaveText(firstHistoryPoint);
+});
+
+test('E6 phone watcher advances to the next Reel after a failed download', { tags: historyTags }, async ({ app, screen, device }) => {
+  await historyFixture({ begin: true, watch: { total: 2, failIndex: 0 } });
+  await launchMira(app, screen, device, false, historyWatchArguments);
+  await allowHistory(screen);
+  await expect(historyControl(screen, 'consent')).not.toBeAttached();
+  await expect.poll(async () => (await historyFixture()).state.stage).toBe('complete');
+  const result = await historyFixture();
+  expect(result.state.watchProcessed).toBe(2);
+  expect(result.watch).toMatchObject({ next: [0, 1], downloads: [0, 1], maxInFlight: 1 });
+  expect(result.watch?.submissions).toMatchObject([
+    { index: 0, frameCount: 0, hasTranscript: false, shapeValid: true },
+    { index: 1, frameCount: 6, validFrames: 6, shapeValid: true },
+  ]);
+});
+
+test('E6 phone watcher sends only small JPEGs when speech recognition is denied', { tags: historyTags }, async ({ app, screen, device }) => {
+  await historyFixture({ begin: true, watch: { total: 1 } });
+  await launchMira(app, screen, device, false, historyWatchArguments);
+  await allowHistory(screen);
+  await expect(historyControl(screen, 'consent')).not.toBeAttached();
+  await expect.poll(async () => (await historyFixture()).state.stage).toBe('complete');
+  const result = await historyFixture();
+  expect(result.watch).toMatchObject({ next: [0], downloads: [0], maxInFlight: 1 });
+  expect(result.watch?.submissions).toEqual([
+    { index: 0, frameCount: 6, validFrames: 6, distinctFrames: 6, hasTranscript: false, shapeValid: true },
+  ]);
 });

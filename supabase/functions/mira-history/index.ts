@@ -12,24 +12,42 @@ import {
   checked,
   connection,
   dueJobs,
+  historyConsentVersion,
   historyJob,
   ready,
   summary,
 } from "./storage.ts";
-import { poolSuggestions, runHistory } from "./worker.ts";
+import {
+  nextHistoryReel,
+  poolSuggestions,
+  runHistory,
+  submitHistoryReel,
+} from "./worker.ts";
 
 const creator = { creatorID: z.uuid() };
+const maxFrameEncodedBytes = 200_000;
+const maxBodyBytes = 1_230_000;
+const frame = z.string().max(maxFrameEncodedBytes).refine(isSmallJPEG);
 const actions = z.discriminatedUnion("action", [
   z.object({ action: z.literal("status"), ...creator }).strict(),
   z.object({
     action: z.literal("allow"),
-    consentVersion: z.literal(1),
+    consentVersion: z.literal(historyConsentVersion),
     niche: z.string().trim().max(500).optional(),
     ...creator,
   }).strict(),
   z.object({ action: z.literal("decline"), ...creator }).strict(),
   z.object({ action: z.literal("pause"), ...creator }).strict(),
   z.object({ action: z.literal("approvePool"), ...creator }).strict(),
+  z.object({ action: z.literal("nextReel"), ...creator }).strict(),
+  z.object({
+    action: z.literal("submitReel"),
+    ...creator,
+    runID: z.uuid().transform((value) => value.toLowerCase()),
+    index: z.number().int().min(0).max(44),
+    frames: z.array(frame).max(6),
+    transcript: z.string().max(3_500).optional(),
+  }).strict(),
   z.object({
     action: z.literal("change"),
     ...creator,
@@ -61,12 +79,15 @@ export async function handleHistory(request: Request, env = Deno.env) {
   if (request.method !== "POST") {
     return privateResponse({ error: "method_not_allowed" }, 405);
   }
-  const body = await request.text();
-  if (body.length > 8_000) {
+  const body = await readBody(request);
+  if (body === null) {
     return privateResponse({ error: "input_too_large" }, 413);
   }
   const parsed = actions.safeParse(parseJSON(body));
   if (!parsed.success) return privateResponse({ error: "invalid_input" }, 400);
+  if (parsed.data.action !== "submitReel" && body.length > 8_000) {
+    return privateResponse({ error: "input_too_large" }, 413);
+  }
   const url = env.get("SUPABASE_URL");
   const key = env.get("SUPABASE_SERVICE_ROLE_KEY");
   if (!url || !key) {
@@ -108,6 +129,10 @@ export async function handleHistory(request: Request, env = Deno.env) {
       );
     }
     if (!conn || !ready(conn)) {
+      if (input.action === "nextReel") return privateResponse({ item: null });
+      if (input.action === "submitReel") {
+        return privateResponse({ error: "history_reel_changed" }, 409);
+      }
       return privateResponse({
         available: false,
         decision: "pending",
@@ -130,7 +155,7 @@ export async function handleHistory(request: Request, env = Deno.env) {
       historyJob(admin, session.workspaceID, input.creatorID, conn.ig_user_id);
     if (input.action === "allow" || input.action === "decline") {
       checked(
-        await admin.rpc("mira_history_decide", {
+        await admin.rpc("mira_history_decide_v2", {
           p_workspace: session.workspaceID,
           p_creator: input.creatorID,
           p_member: session.memberID,
@@ -141,6 +166,25 @@ export async function handleHistory(request: Request, env = Deno.env) {
       );
     }
     let job = await target();
+    if (input.action === "nextReel") {
+      return privateResponse({
+        item: job ? await nextHistoryReel(admin, job) : null,
+      });
+    }
+    if (input.action === "submitReel") {
+      if (
+        job?.decision !== "allowed" ||
+        job.consent_version !== historyConsentVersion
+      ) {
+        return privateResponse({ error: "history_consent_required" }, 409);
+      }
+      const submission = await submitHistoryReel(admin, job, input, env);
+      if (!submission.accepted) {
+        return privateResponse({ error: "history_reel_changed" }, 409);
+      }
+      if (submission.completion) await deferHistory(submission.completion);
+      return privateResponse({});
+    }
     if (input.action === "change" || input.action === "approvePool") {
       if (job?.decision !== "allowed") {
         return privateResponse({ error: "history_consent_required" }, 409);
@@ -174,7 +218,8 @@ export async function handleHistory(request: Request, env = Deno.env) {
       job = await target();
     }
 
-    const allowed = job?.decision === "allowed";
+    const allowed = job?.decision === "allowed" &&
+      job.consent_version === historyConsentVersion;
     const candidates =
       job && allowed && !job.pool_approved_at && job.stage !== "posts" &&
         job.stage !== "insights"
@@ -182,18 +227,22 @@ export async function handleHistory(request: Request, env = Deno.env) {
         : [];
     const saved = job && allowed ? await summary(admin, job.id) : null;
     if (
-      job && allowed && input.action !== "pause" &&
+      job && allowed && !job.watch_pending && input.action !== "pause" &&
       Date.parse(job.next_step_at) <= Date.now()
     ) {
       await deferHistory(runHistory(admin, job.id, env));
     }
     return privateResponse({
       available: true,
-      decision: job?.decision ?? "pending",
+      decision: job?.decision === "allowed" && !allowed
+        ? "pending"
+        : job?.decision ?? "pending",
       stage: allowed ? job?.stage : null,
       processed: allowed ? job?.processed : 0,
       total: allowed ? job?.total : 0,
-      commentsMissing: allowed && job?.comments_missing,
+      commentsMissing: !!(allowed && job?.comments_missing),
+      watchProcessed: allowed ? job?.watch_processed : 0,
+      watchTotal: allowed ? job?.watch_total : 0,
       points: saved?.points ?? [],
       revision: saved?.revision ?? 0,
       candidates,
@@ -211,6 +260,63 @@ function parseJSON(text: string): unknown {
   } catch {
     return null;
   }
+}
+
+async function readBody(request: Request): Promise<string | null> {
+  if (Number(request.headers.get("content-length")) > maxBodyBytes) return null;
+  const reader = request.body?.getReader();
+  if (!reader) return "";
+  const decoder = new TextDecoder();
+  let body = "";
+  let size = 0;
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) return body + decoder.decode();
+      size += chunk.value.byteLength;
+      if (size > maxBodyBytes) {
+        await reader.cancel();
+        return null;
+      }
+      body += decoder.decode(chunk.value, { stream: true });
+    }
+  } catch {
+    return null;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function isSmallJPEG(encoded: string): boolean {
+  if (
+    encoded.length > maxFrameEncodedBytes || encoded.length % 4 !== 0 ||
+    !/^\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(encoded)
+  ) return false;
+  const bytes = atob(encoded);
+  const byte = (offset: number) => bytes.charCodeAt(offset);
+  const word = (offset: number) => byte(offset) * 256 + byte(offset + 1);
+  if (word(bytes.length - 2) !== 0xffd9) return false;
+  let sizeFound = false;
+  for (let offset = 2; offset + 4 < bytes.length;) {
+    if (byte(offset) !== 0xff) return false;
+    const marker = byte(offset + 1);
+    if (marker === 0xff) {
+      offset++;
+      continue;
+    }
+    const length = word(offset + 2);
+    if (length < 2 || offset + 2 + length >= bytes.length) return false;
+    if (marker === 0xda) return sizeFound;
+    if (marker === 0xc0 || marker === 0xc2) {
+      if (length < 8 || sizeFound || byte(offset + 4) !== 8) return false;
+      const height = word(offset + 5);
+      const width = word(offset + 7);
+      if (height < 1 || width < 1 || height > 480 || width > 480) return false;
+      sizeFound = true;
+    }
+    offset += 2 + length;
+  }
+  return false;
 }
 
 declare const EdgeRuntime: undefined | {

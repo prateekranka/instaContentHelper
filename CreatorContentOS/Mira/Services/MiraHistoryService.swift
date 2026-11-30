@@ -17,6 +17,8 @@ struct MiraHistoryStatus: Decodable, Equatable {
     let stage: String?
     let processed: Int
     let total: Int
+    let watchProcessed: Int?
+    let watchTotal: Int?
     let commentsMissing: Bool
     let points: [Point]
     let revision: Int
@@ -28,7 +30,16 @@ struct MiraHistoryStatus: Decodable, Equatable {
         available && decision == .allowed && stage != nil && stage != "complete" && issue != "instagram_reconnect"
     }
 
+    var isWatching: Bool { isReading && stage == "watch" }
+
     var progressText: String {
+        if isWatching {
+            if let watchProcessed, let watchTotal {
+                return "Mira is watching your Reels… \(watchProcessed) of \(watchTotal)"
+            }
+            return "Mira is watching your Reels…"
+        }
+        if stage == "summary" { return "Mira is writing what works for you…" }
         if total > 0 { return "Mira is reading your posts… \(processed) of \(total)" }
         return "Mira is reading your posts…"
     }
@@ -42,6 +53,17 @@ struct MiraHistoryService {
         case change(index: Int, text: String, revision: Int)
     }
 
+    struct Reel: Decodable {
+        let runID: UUID
+        let index: Int
+        let mediaURL: URL?
+        let frameLimit: Int
+    }
+
+    private struct NextReel: Decodable {
+        let item: Reel?
+    }
+
     private struct Request: Encodable {
         let creatorID: UUID
         let action: String
@@ -50,6 +72,9 @@ struct MiraHistoryService {
         var index: Int?
         var text: String?
         var revision: Int?
+        var runID: UUID?
+        var frames: [String]?
+        var transcript: String?
     }
 
     enum Failure: LocalizedError {
@@ -68,7 +93,7 @@ struct MiraHistoryService {
         case .status:
             Request(creatorID: session.creatorID, action: "status")
         case .allow(let niche):
-            Request(creatorID: session.creatorID, action: "allow", consentVersion: 1, niche: niche.nilIfBlank)
+            Request(creatorID: session.creatorID, action: "allow", consentVersion: 2, niche: niche.nilIfBlank)
         case .decline:
             Request(creatorID: session.creatorID, action: "decline")
         case .pause:
@@ -78,21 +103,40 @@ struct MiraHistoryService {
         case .change(let index, let text, let revision):
             Request(creatorID: session.creatorID, action: "change", index: index, text: text, revision: revision)
         }
+        return try JSONDecoder().decode(MiraHistoryStatus.self, from: await post(body, timeout: 15))
+    }
+
+    func nextReel() async throws -> Reel? {
+        let body = Request(creatorID: session.creatorID, action: "nextReel")
+        return try JSONDecoder().decode(NextReel.self, from: await post(body, timeout: 20)).item
+    }
+
+    func submit(_ reel: Reel, frames: [String], transcript: String?) async throws {
+        let body = Request(
+            creatorID: session.creatorID, action: "submitReel", index: reel.index,
+            runID: reel.runID, frames: frames, transcript: transcript)
+        _ = try await post(body, timeout: 60)
+    }
+
+    private func post(_ body: Request, timeout: TimeInterval) async throws -> Data {
         let url = session.projectURL.appendingPathComponent("functions/v1/mira-history")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 15
+        request.timeoutInterval = timeout
         request.setValue(session.publishableKey, forHTTPHeaderField: "apikey")
         request.setValue("Bearer \(session.publishableKey)", forHTTPHeaderField: "Authorization")
         request.setValue(session.deviceToken, forHTTPHeaderField: "x-mco-device-token")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(body)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        request.httpBody = try encoder.encode(body)
 
+        try Task.checkCancellation()
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw Failure.unavailable }
         if http.statusCode == 409 { throw Failure.changed }
         guard (200...299).contains(http.statusCode) else { throw Failure.unavailable }
-        return try JSONDecoder().decode(MiraHistoryStatus.self, from: data)
+        return data
     }
 
     #if DEBUG

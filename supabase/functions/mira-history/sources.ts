@@ -21,17 +21,18 @@ export type HistoryPost = {
   permalink: string | null;
   likeCount: number | null;
   commentCount: number | null;
-  mediaURL: string | null;
-  coverURL: string | null;
   durationSeconds: number | null;
   insights: HistoryInsights | null;
 };
 
-export type NicheReel = {
+export type NicheEvidence = {
   timestamp: string;
   views: number;
   likes: number | null;
   comments: number | null;
+};
+
+export type NicheReel = NicheEvidence & {
   mediaURL: string | null;
 };
 
@@ -51,7 +52,6 @@ type GraphMedia = {
   comments_count?: number;
   view_count?: number;
   media_url?: string;
-  thumbnail_url?: string;
 };
 
 type GraphPage<T> = {
@@ -160,7 +160,7 @@ export async function fetchHistoryPosts(
 ): Promise<{ posts: HistoryPost[]; after: string | null }> {
   const query: Record<string, string> = {
     fields:
-      "id,caption,media_type,media_product_type,timestamp,permalink,like_count,comments_count,media_url,thumbnail_url",
+      "id,caption,media_type,media_product_type,timestamp,permalink,like_count,comments_count",
     limit: "50",
   };
   if (after) query.after = after;
@@ -188,7 +188,6 @@ export async function fetchHistoryPosts(
       continue;
     }
     const isReel = item.media_product_type === "REELS";
-    const mediaURL = historyVideoURL(item.media_url);
     posts.push({
       id: item.id,
       caption: item.caption ?? null,
@@ -197,9 +196,6 @@ export async function fetchHistoryPosts(
       permalink: postLink(item.permalink),
       likeCount: numberOrNull(item.like_count),
       commentCount: numberOrNull(item.comments_count),
-      mediaURL: isReel || item.media_type === "VIDEO" ? mediaURL : null,
-      coverURL: historyVideoURL(item.thumbnail_url) ??
-        (item.media_type === "IMAGE" ? mediaURL : null),
       durationSeconds: null,
       insights: null,
     });
@@ -424,11 +420,12 @@ export async function fetchNicheAccount(
   token: string,
   candidate: string,
   signal?: AbortSignal,
+  mediaTimestamp?: string,
 ): Promise<NicheAccount | null> {
   const handle = normalizeHistoryHandle(candidate);
   if (!handle) return null;
   let after: string | null = null;
-  let includeVideo = true;
+  let includeVideo = mediaTimestamp !== undefined;
   let followers: number | null = null;
   const reels: NicheReel[] = [];
   for (let pageIndex = 0; pageIndex < 3; pageIndex++) {
@@ -474,8 +471,16 @@ export async function fetchNicheAccount(
         views,
         likes: numberOrNull(item.like_count),
         comments: numberOrNull(item.comments_count),
-        mediaURL: historyVideoURL(item.media_url),
+        mediaURL: item.timestamp === mediaTimestamp
+          ? historyVideoURL(item.media_url)
+          : null,
       });
+    }
+    if (
+      mediaTimestamp &&
+      reels.some(({ timestamp }) => timestamp === mediaTimestamp)
+    ) {
+      break;
     }
     const cursor = account.media?.paging?.cursors?.after;
     if (

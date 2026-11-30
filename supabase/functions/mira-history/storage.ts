@@ -1,9 +1,6 @@
 import { type SupabaseClient } from "jsr:@supabase/supabase-js@2";
-import {
-  type InstagramAccountType,
-  isProfessional,
-} from "../_shared/instagram.ts";
-import type { HistoryPost } from "./sources.ts";
+import type { InstagramAccountType } from "../_shared/instagram.ts";
+import type { HistoryPost, NicheEvidence } from "./sources.ts";
 
 export type Admin = Pick<SupabaseClient, "from" | "rpc">;
 export type Env = { get(name: string): string | undefined };
@@ -24,10 +21,9 @@ export type Work = {
     position: number;
     score: number;
     likesPerView: number;
-    timestamps: string[];
+    reels: NicheEvidence[];
   }[];
   poolPosition?: number;
-  watchIndex?: number;
   waitedForPool?: boolean;
 };
 
@@ -39,6 +35,7 @@ export type Job = {
   instagram_id: string;
   decision: Decision;
   consent_version: number | null;
+  consented_at: string | null;
   pool_approved_at: string | null;
   niche: string;
   stage: Stage;
@@ -56,6 +53,9 @@ export type Job = {
   comments_missing: boolean;
   comments_checked_at: string | null;
   watch_count: number;
+  watch_processed: number;
+  watch_total: number;
+  watch_pending: boolean;
   summary_count: number;
   work: Work;
   issue: string | null;
@@ -79,6 +79,7 @@ export type Summary = {
 export type PostRow = { post: HistoryPost; post_id: string; posted_at: string };
 
 export const day = 86_400_000;
+export const historyConsentVersion = 2;
 export const iso = (time = Date.now()) => new Date(time).toISOString();
 
 export function checked<T>(result: { data: T; error: unknown }): T {
@@ -150,9 +151,15 @@ export async function activeLease(admin: Admin, job: Job) {
         "decision",
         "allowed",
       )
-      .eq("consent_version", 1).gt("lease_until", iso()).maybeSingle(),
+      .eq("consent_version", historyConsentVersion).eq("run_id", job.run_id)
+      .gt("lease_until", iso()).maybeSingle(),
   );
   if (!row) return false;
+  return await activeHistoryMember(admin, job) &&
+    !!await sameAccount(admin, job);
+}
+
+export async function activeHistoryMember(admin: Admin, job: Job) {
   const member = checked(
     await admin.from("members").select("id")
       .eq("id", job.member_id).eq("workspace_id", job.workspace_id).eq(
@@ -161,14 +168,15 @@ export async function activeLease(admin: Admin, job: Job) {
       )
       .maybeSingle(),
   );
-  return !!member && !!await sameAccount(admin, job);
+  return !!member;
 }
 
 export async function dueJobs(admin: Admin) {
   const now = iso();
   return checked(
     await admin.from("mira_history_jobs").select("id")
-      .eq("decision", "allowed").lte("next_step_at", now)
+      .eq("decision", "allowed").eq("consent_version", historyConsentVersion)
+      .eq("watch_pending", false).lte("next_step_at", now)
       .or(`lease_until.is.null,lease_until.lte.${now}`)
       .order("next_step_at").limit(8),
   ) as { id: string }[];

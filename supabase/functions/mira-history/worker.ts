@@ -1,5 +1,4 @@
 import { InstagramPermissionError } from "../_shared/instagram.ts";
-import { extractHistoryMedia } from "./media.ts";
 import {
   cleanHistoryText,
   historyPoints,
@@ -21,12 +20,15 @@ import {
   topNicheAccountReels,
 } from "./sources.ts";
 import {
+  activeHistoryMember,
   activeLease,
   type Admin,
   checked,
   type Connection,
   day,
   type Env,
+  historyConsentVersion,
+  historyJob,
   iso,
   type Job,
   leaseUpdate,
@@ -105,6 +107,8 @@ function nextSchedule(job: Job) {
     processed: 0,
     total: 0,
     watch_count: 0,
+    watch_processed: 0,
+    watch_total: 0,
     summary_count: 0,
     work: {},
     issue: null,
@@ -196,6 +200,13 @@ async function collectPosts(
     })
     : page.posts;
   if (posts.length) {
+    const previous = checked(
+      await admin.from("mira_history_posts").select("post")
+        .eq("job_id", job.id).in("post_id", posts.map(({ id }) => id)),
+    ) as Pick<PostRow, "post">[];
+    const knownLengths = new Map(
+      previous.map(({ post }) => [post.id, post.durationSeconds]),
+    );
     checked(
       await admin.from("mira_history_posts").upsert(
         posts.map((post) => ({
@@ -203,7 +214,11 @@ async function collectPosts(
           post_id: post.id,
           posted_at: post.timestamp,
           discovered_run: job.run_id,
-          post: { ...post, caption: post.caption?.slice(0, 2_200) ?? null },
+          post: {
+            ...post,
+            caption: post.caption?.slice(0, 2_200) ?? null,
+            durationSeconds: knownLengths.get(post.id) ?? post.durationSeconds,
+          },
         })),
         { onConflict: "job_id,post_id" },
       ),
@@ -233,7 +248,6 @@ async function collectInsights(
   admin: Admin,
   job: Job,
   conn: Connection,
-  env: Env,
   signal: AbortSignal,
 ) {
   const rows = checked(
@@ -263,23 +277,9 @@ async function collectInsights(
       })),
     );
     for (const { post, post_id, insights } of batch) {
-      const older =
-        Date.parse(post.timestamp) <= Date.parse(job.run_started_at) - 7 * day;
-      let durationSeconds = post.durationSeconds;
-      if (
-        post.type === "REELS" && older && insights.averageWatchMS != null &&
-        !durationSeconds
-      ) {
-        const media = post.mediaURL ??
-          await fetchHistoryMediaURL(post.id, conn.access_token, signal);
-        if (media) {
-          durationSeconds =
-            (await extractHistoryMedia(env, media, 0, signal)).durationSeconds;
-        }
-      }
       checked(
         await admin.from("mira_history_posts").update({
-          post: { ...post, insights, durationSeconds, mediaURL: null },
+          post: { ...post, insights },
           insights_run: job.run_id,
         }).eq("job_id", job.id).eq("post_id", post_id).eq(
           "discovered_run",
@@ -400,20 +400,42 @@ async function recheckComments(
   });
 }
 
-async function rank(admin: Admin, job: Job) {
+function watchSelections(work: Job["work"]) {
+  const own = (work.own ?? []).map((id) => ({ source: "own" as const, id }));
+  const niche = (work.niche ?? []).flatMap(({ position, reels }) =>
+    reels.map((reel) => ({ ...reel, source: "niche" as const, position }))
+  );
+  return [...own, ...niche];
+}
+
+function beginWatch(work: Job["work"], caps: Caps): Partial<Job> {
+  return {
+    stage: "watch",
+    work,
+    watch_total: Math.min(watchSelections(work).length, caps.watch_limit),
+    watch_processed: 0,
+  };
+}
+
+async function rank(admin: Admin, job: Job, caps: Caps) {
   const { top, bottom } = await loadRankedPosts(admin, job);
   const own = Array.from(new Set([...top, ...bottom].map(({ id }) => id)));
   await cleanComments(admin, job, own);
-  await finish(admin, job, {
-    stage: job.run_kind === "initial" ? "niche" : "watch",
-    work: { own },
-  });
+  const work = { own };
+  await finish(
+    admin,
+    job,
+    job.run_kind === "initial"
+      ? { stage: "niche", work }
+      : beginWatch(work, caps),
+  );
 }
 
 async function scanNiche(
   admin: Admin,
   job: Job,
   conn: Connection,
+  caps: Caps,
   signal: AbortSignal,
 ) {
   if (!job.pool_approved_at) {
@@ -426,7 +448,7 @@ async function scanNiche(
         next_step_at: iso(Date.now() + day),
       });
     } else {
-      await finish(admin, job, { stage: "watch" });
+      await finish(admin, job, beginWatch(job.work, caps));
     }
     return;
   }
@@ -442,147 +464,184 @@ async function scanNiche(
     );
     const metrics = account && scoreNicheAccount(account, now);
     if (!metrics) return [];
-    const timestamps = topNicheAccountReels(account, now).map(({ timestamp }) =>
-      timestamp
-    );
-    return [{ position: entry.position, ...metrics, timestamps }];
+    const reels = topNicheAccountReels(account, now).map((
+      { timestamp, views, likes, comments },
+    ) => ({ timestamp, views, likes, comments }));
+    return [{ position: entry.position, ...metrics, reels }];
   }));
   const niche = [...(job.work.niche ?? []), ...scores.flat()].sort((a, b) =>
     b.score - a.score || b.likesPerView - a.likesPerView ||
     a.position - b.position
   ).slice(0, 5);
-  await finish(admin, job, {
-    work: { ...job.work, niche, poolPosition: start + pool.length },
-    stage: pool.length < poolLimit ? "watch" : "niche",
-  });
+  const work = { ...job.work, niche, poolPosition: start + pool.length };
+  await finish(
+    admin,
+    job,
+    pool.length < poolLimit ? beginWatch(work, caps) : { work },
+  );
 }
 
-async function watch(
+async function historyCaps(admin: Admin) {
+  return checked(
+    await admin.from("mira_history_settings")
+      .select("watch_limit,frame_limit,summary_limit").eq("singleton", true)
+      .single(),
+  ) as Caps;
+}
+
+function isReadyToWatch(job: Job) {
+  return job.decision === "allowed" &&
+    job.consent_version === historyConsentVersion &&
+    job.stage === "watch" && job.watch_processed < job.watch_total &&
+    job.issue !== "instagram_reconnect" &&
+    (!job.lease_until || Date.parse(job.lease_until) <= Date.now());
+}
+
+type Selection = ReturnType<typeof watchSelections>[number];
+
+function noteKey(job: Job, selected: Selection) {
+  return selected.source === "own"
+    ? `own:${selected.id}`
+    : `niche:${job.run_id}:${job.watch_processed}`;
+}
+
+async function hasNote(admin: Admin, job: Job, key: string) {
+  const row = checked(
+    await admin.from("mira_history_notes").select("reel_key")
+      .eq("job_id", job.id).eq("reel_key", key).maybeSingle(),
+  );
+  return !!row;
+}
+
+async function selectedMediaURL(
   admin: Admin,
   job: Job,
   conn: Connection,
-  env: Env,
-  caps: Caps,
+  selected: Selection,
   signal: AbortSignal,
 ) {
-  const index = job.work.watchIndex ?? 0;
-  const own = job.work.own ?? [];
-  const niche = (job.work.niche ?? []).flatMap((account) =>
-    account.timestamps.map((timestamp) => ({
-      position: account.position,
-      timestamp,
-    }))
+  if (selected.source === "own") {
+    return await fetchHistoryMediaURL(selected.id, conn.access_token, signal);
+  }
+  const handle = (await loadPool(admin, job.id)).find(({ position }) =>
+    position === selected.position
+  )?.handle;
+  if (!handle) return null;
+  const account = await fetchNicheAccount(
+    job.instagram_id,
+    conn.access_token,
+    handle,
+    signal,
+    selected.timestamp,
   );
+  return account?.reels.find(({ timestamp }) =>
+    timestamp === selected.timestamp
+  )?.mediaURL ?? null;
+}
+
+export async function nextHistoryReel(admin: Admin, job: Job) {
+  if (!isReadyToWatch(job)) return null;
+  const selected = watchSelections(job.work)[job.watch_processed];
+  if (!selected) return null;
+  const conn = await sameAccount(admin, job);
+  if (!conn || !await activeHistoryMember(admin, job)) return null;
+  const caps = await historyCaps(admin);
+  const frameLimit = job.watch_count < caps.watch_limit ? caps.frame_limit : 0;
+  let mediaURL: string | null = null;
+  if (frameLimit && !await hasNote(admin, job, noteKey(job, selected))) {
+    try {
+      mediaURL = await selectedMediaURL(
+        admin,
+        job,
+        conn,
+        selected,
+        AbortSignal.timeout(9_000),
+      );
+    } catch (error) {
+      if (!(error instanceof InstagramPermissionError)) throw error;
+      checked(
+        await admin.from("mira_history_jobs").update({
+          issue: "instagram_reconnect",
+        })
+          .eq("id", job.id).eq("run_id", job.run_id)
+          .eq("decision", "allowed").eq("stage", "watch"),
+      );
+      return null;
+    }
+  }
+  const current = await historyJob(
+    admin,
+    job.workspace_id,
+    job.creator_id,
+    job.instagram_id,
+  );
+  const currentConnection = await sameAccount(admin, job);
   if (
-    job.watch_count >= caps.watch_limit || index >= own.length + niche.length
+    !current || !isReadyToWatch(current) || current.run_id !== job.run_id ||
+    current.watch_processed !== job.watch_processed ||
+    current.consented_at !== job.consented_at ||
+    currentConnection?.connected_at !== conn.connected_at ||
+    !await activeHistoryMember(admin, current)
   ) {
-    await cleanComments(admin, job);
-    await finish(admin, job, { stage: "summary" });
-    return;
+    return null;
   }
+  return {
+    runID: job.run_id,
+    index: job.watch_processed,
+    mediaURL,
+    frameLimit,
+  };
+}
 
-  const ownID = own[index];
-  const next = { ...job.work, watchIndex: index + 1 };
-  const source = ownID ? "own" : "niche";
-  const reelKey = ownID ? `own:${ownID}` : `niche:${job.run_id}:${index}`;
-  const exists = checked(
-    await admin.from("mira_history_notes").select("reel_key")
-      .eq("job_id", job.id).eq("reel_key", reelKey).maybeSingle(),
-  );
-  if (exists) {
-    await finish(admin, job, { work: next });
-    return;
-  }
+type PhoneReel = {
+  runID: string;
+  index: number;
+  frames: string[];
+  transcript?: string;
+};
 
-  let inputs: Parameters<typeof noteFromReel>[1];
-  let mediaURL: string | null;
-  let commentsMissing = job.comments_missing;
-  if (ownID) {
-    const row = checked(
-      await admin.from("mira_history_posts").select("post,comments")
-        .eq("job_id", job.id).eq("post_id", ownID).maybeSingle(),
-    ) as { post: HistoryPost; comments: string[] } | null;
-    if (!row) {
-      await finish(admin, job, { work: next });
-      return;
-    }
-    const { post } = row;
-    let comments = commentsMissing ? [] : row.comments;
-    if (!commentsMissing && !comments.length) {
-      const sample = await fetchHistoryComments(
-        ownID,
-        conn.access_token,
-        null,
-        signal,
+async function ownReelEvidence(admin: Admin, job: Job, id: string) {
+  const row = checked(
+    await admin.from("mira_history_posts").select("post,comments")
+      .eq("job_id", job.id).eq("post_id", id).maybeSingle(),
+  ) as { post: HistoryPost; comments: string[] } | null;
+  if (!row) return null;
+  let comments = job.comments_missing ? [] : row.comments;
+  let commentsMissing: boolean | null = null;
+  if (!comments.length && (!job.comments_missing || !job.comments_checked_at)) {
+    const conn = await sameAccount(admin, job);
+    if (!conn) return null;
+    const sample = await fetchHistoryComments(id, conn.access_token, null);
+    comments = commentSample(sample.texts);
+    commentsMissing = sample.missing;
+    if (commentsMissing) {
+      console.info(
+        `mira_history_comments_skipped ${job.id} missing_permission`,
       );
-      comments = commentSample(sample.texts);
-      commentsMissing = sample.missing;
-      if (commentsMissing) {
-        console.info(
-          `mira_history_comments_skipped ${job.id} missing_permission`,
-        );
-      }
     }
-    inputs = {
-      source,
-      caption: cleanHistoryText(post.caption ?? "", 1_200),
+  }
+  return {
+    evidence: {
+      source: "own" as const,
+      caption: cleanHistoryText(row.post.caption ?? "", 1_200),
       comments,
-      numbers: post.insights,
-      durationSeconds: post.durationSeconds,
-    };
-    mediaURL = caps.frame_limit > 0
-      ? await fetchHistoryMediaURL(ownID, conn.access_token, signal)
-      : null;
-  } else {
-    const selected = niche[index - own.length];
-    const handle = (await loadPool(admin, job.id)).find(({ position }) =>
-      position === selected.position
-    )?.handle;
-    const account = handle &&
-      await fetchNicheAccount(
-        job.instagram_id,
-        conn.access_token,
-        handle,
-        signal,
-      );
-    const reel = account
-      ? account.reels.find(({ timestamp }) => timestamp === selected.timestamp)
-      : null;
-    if (!reel?.mediaURL || caps.frame_limit === 0) {
-      await finish(admin, job, { work: next });
-      return;
-    }
-    inputs = {
-      source,
-      numbers: {
-        views: reel.views,
-        likes: reel.likes,
-        comments: reel.comments,
-      },
-    };
-    mediaURL = reel.mediaURL;
-  }
+      numbers: row.post.insights,
+      durationSeconds: row.post.durationSeconds,
+    },
+    commentsMissing,
+  };
+}
 
-  const media = mediaURL
-    ? await extractHistoryMedia(env, mediaURL, caps.frame_limit, signal)
-    : null;
-  if (source === "niche" && !media?.frames.length && !media?.transcript) {
-    await finish(admin, job, { work: next });
-    return;
-  }
-  signal.throwIfAborted();
-  const reserved = checked(
-    await leaseUpdate(admin, job, {
-      watch_count: job.watch_count + 1,
-      comments_missing: commentsMissing,
-      work: next,
-    }).eq("watch_count", job.watch_count).select("id").maybeSingle(),
-  );
-  if (!reserved || !await activeLease(admin, job)) return;
-  const providerSignal = AbortSignal.any([signal, AbortSignal.timeout(45_000)]);
+async function analyzePhoneReel(
+  admin: Admin,
+  job: Job,
+  env: Env,
+  key: string,
+  evidence: Parameters<typeof noteFromReel>[1],
+  frames: string[],
+) {
   try {
-    providerSignal.throwIfAborted();
-    const frames = media?.frames.slice(0, caps.frame_limit) ?? [];
+    if (!await activeLease(admin, job)) return;
     console.info(
       `mira_history_note_dispatch ${job.id} ${job.run_id} ${
         job.watch_count + 1
@@ -590,28 +649,113 @@ async function watch(
     );
     const note = await noteFromReel(
       env,
-      {
-        ...inputs,
-        transcript: cleanHistoryText(media?.transcript ?? "", 3_500),
-        durationSeconds: media?.durationSeconds ?? inputs.durationSeconds,
-      },
+      evidence,
       frames,
-      providerSignal,
+      AbortSignal.timeout(45_000),
     );
     checked(
       await admin.rpc("mira_history_save_note", {
         p_id: job.id,
         p_lease: job.lease_id,
         p_run: job.run_id,
-        p_key: reelKey,
-        p_source: source,
+        p_key: key,
+        p_source: evidence.source,
         p_note: note,
       }),
     );
   } catch {
     console.info(`mira_history_note_skipped ${job.id} provider_or_save_failed`);
+  } finally {
+    await finish(admin, job, {});
   }
-  await finish(admin, job, {});
+}
+
+export async function submitHistoryReel(
+  admin: Admin,
+  job: Job,
+  input: PhoneReel,
+  env: Env,
+) {
+  if (job.run_id !== input.runID) return { accepted: false };
+  if (job.watch_processed > input.index) return { accepted: true };
+  if (!isReadyToWatch(job) || job.watch_processed !== input.index) {
+    return { accepted: false };
+  }
+  const selected = watchSelections(job.work)[input.index];
+  if (!selected) return { accepted: false };
+  const caps = await historyCaps(admin);
+  if (input.frames.length > caps.frame_limit) return { accepted: false };
+  const rows = checked(
+    await admin.rpc("mira_history_claim_reel", {
+      p_id: job.id,
+      p_run: input.runID,
+      p_index: input.index,
+    }),
+  ) as Job[];
+  const claimed = rows[0];
+  if (!claimed) return { accepted: false };
+
+  try {
+    if (!await activeLease(admin, claimed)) {
+      await finish(admin, claimed, {});
+      return { accepted: false };
+    }
+    const transcript = cleanHistoryText(input.transcript ?? "", 3_500);
+    const key = noteKey(claimed, selected);
+    const eligible = claimed.watch_count < caps.watch_limit &&
+      !await hasNote(admin, claimed, key);
+    const own = eligible && selected.source === "own"
+      ? await ownReelEvidence(admin, claimed, selected.id)
+      : null;
+    const evidence = eligible && selected.source === "niche" &&
+        (input.frames.length || transcript)
+      ? {
+        source: "niche" as const,
+        numbers: {
+          views: selected.views,
+          likes: selected.likes,
+          comments: selected.comments,
+        },
+      }
+      : own?.evidence;
+    const reserved = checked(
+      await admin.rpc("mira_history_reserve_reel", {
+        p_id: claimed.id,
+        p_lease: claimed.lease_id,
+        p_run: claimed.run_id,
+        p_index: claimed.watch_processed,
+        p_spend: !!evidence,
+        p_comments_missing: own?.commentsMissing ?? null,
+      }),
+    );
+    if (!reserved || !evidence) {
+      await finish(admin, claimed, {});
+      return { accepted: reserved };
+    }
+    return {
+      accepted: true,
+      completion: analyzePhoneReel(
+        admin,
+        claimed,
+        env,
+        key,
+        { ...evidence, transcript: transcript || undefined },
+        input.frames,
+      ),
+    };
+  } catch (error) {
+    if (error instanceof InstagramPermissionError) {
+      await finish(admin, claimed, { issue: "instagram_reconnect" });
+      return { accepted: false };
+    }
+    await finish(admin, claimed, {});
+    throw error;
+  }
+}
+
+async function finishWatch(admin: Admin, job: Job) {
+  await cleanComments(admin, job);
+  await finish(admin, job, { stage: "summary" });
 }
 
 async function summarize(
@@ -735,15 +879,15 @@ async function runStep(
     case "posts":
       return await collectPosts(admin, job, conn, signal);
     case "insights":
-      return await collectInsights(admin, job, conn, env, signal);
+      return await collectInsights(admin, job, conn, signal);
     case "comments":
       return await checkComments(admin, job, conn, signal);
     case "rank":
-      return await rank(admin, job);
+      return await rank(admin, job, caps);
     case "niche":
-      return await scanNiche(admin, job, conn, signal);
+      return await scanNiche(admin, job, conn, caps, signal);
     case "watch":
-      return await watch(admin, job, conn, env, caps, signal);
+      return await finishWatch(admin, job);
     case "summary":
       return await summarize(admin, job, env, caps, signal);
     case "complete":
@@ -752,11 +896,7 @@ async function runStep(
 }
 
 export async function runHistory(admin: Admin, id: string, env: Env) {
-  const caps = checked(
-    await admin.from("mira_history_settings")
-      .select("watch_limit,frame_limit,summary_limit").eq("singleton", true)
-      .single(),
-  ) as Caps;
+  const caps = await historyCaps(admin);
   const started = Date.now();
   const deadline = started + 55_000;
   while (Date.now() < deadline) {
@@ -774,12 +914,7 @@ export async function runHistory(admin: Admin, id: string, env: Env) {
         });
         return;
       }
-      const member = checked(
-        await admin.from("members").select("id").eq("id", job.member_id)
-          .eq("workspace_id", job.workspace_id).eq("status", "active")
-          .maybeSingle(),
-      );
-      if (!member) {
+      if (!await activeHistoryMember(admin, job)) {
         await finish(admin, job, { next_step_at: pausedUntil() });
         return;
       }

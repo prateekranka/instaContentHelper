@@ -90,6 +90,10 @@ struct MiraHistoryScope: ViewModifier {
         case .allowed:
             while !Task.isCancelled {
                 await model.refresh(for: session)
+                if model.status?.isWatching == true,
+                    await MiraHistoryWatcher.shared.watchNext(using: MiraHistoryService(session: session), language: language) {
+                    continue
+                }
                 let interval = model.status?.isReading == true ? 3 : 15
                 try? await Task.sleep(for: .seconds(interval))
             }
@@ -127,7 +131,10 @@ struct MiraHistoryRows: View {
                                 .buttonStyle(.bordered).controlSize(.large)
                                 .accessibilityIdentifier("mira.history.home.pool")
                         }
-                    } else {
+                    } else if status.isWatching {
+                        Text("Mira will pick up where she left off when you return.")
+                            .foregroundStyle(MiraTheme.secondaryInk)
+                    } else if status.stage != "summary" {
                         Text("Mira keeps reading when you close the app.")
                             .foregroundStyle(MiraTheme.secondaryInk)
                     }
@@ -185,11 +192,13 @@ private struct MiraHistoryConsentView: View {
                 .font(.largeTitle.bold())
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("mira.history.consent")
-            Text("Mira sends your captions, comment text, a few pictures from Reels, and the words spoken in them to OpenAI.")
+            Text("Mira sends captions, comment text, numbers, a few pictures from Reels, and the words spoken in them to OpenAI.")
                 .font(.title3)
                 .accessibilityIdentifier("mira.history.disclosure")
+            Text("The video and sound stay on your phone.")
+                .accessibilityIdentifier("mira.history.localMedia")
             Text("Mira uses this to learn what works and suggest ideas and words for your next Reel.")
-            Text("Mira can also look at Reels from accounts you approve. Mira deletes the downloaded videos after it reads them.")
+            Text("Mira can also look at Reels from accounts you approve. She deletes each download after watching.")
             if let error { Text(error) }
         }
         .miraBottomAction {

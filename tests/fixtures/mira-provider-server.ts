@@ -234,7 +234,7 @@ Deno.serve({ hostname: '127.0.0.1', port: Number(Deno.env.get('MIRA_FIXTURE_PORT
     extraRows.mira_history_jobs = [{
       ...scoped, id: 'fixture-history', instagram_id: '1',
       decision: mode === 'e-history-declined' ? 'declined' : 'allowed',
-      consent_version: mode === 'e-history-declined' ? null : 1,
+      consent_version: mode === 'e-history-declined' ? null : 2,
     }];
     extraRows.mira_history_brand_summaries = [{
       job_id: 'fixture-history', revision: 2, points: [{
