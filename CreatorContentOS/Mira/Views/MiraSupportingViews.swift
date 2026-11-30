@@ -535,13 +535,16 @@ struct MiraAskBar: View {
     let identifier: String
     let language: MiraLanguage
     var enabled = true
+    var draft: Binding<String>?
     let onSend: (String) -> Void
     @Environment(MiraDependencies.self) private var dependencies
     @Environment(\.scenePhase) private var scenePhase
     @State private var speech: (any MiraSpeechInputService)?
-    @State private var text = ""
+    @State private var localText = ""
     @State private var spokenBase = ""
     @Environment(\.miraInputFocus) private var focus
+
+    private var text: Binding<String> { draft ?? $localText }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -549,7 +552,8 @@ struct MiraAskBar: View {
                 Text(message).font(.footnote).accessibilityAddTraits(.updatesFrequently)
             }
             HStack(spacing: 8) {
-                MiraTextInput(title: placeholder, text: $text)
+                MiraTextInput(title: placeholder, text: text)
+                    .accessibilityLabel(placeholder)
                     .accessibilityIdentifier(identifier)
                 if let speech {
                     MiraVoiceButton(
@@ -557,10 +561,10 @@ struct MiraAskBar: View {
                         compact: true, diameter: 44
                     ) {
                         focus?.wrappedValue = nil
-                        spokenBase = text
+                        spokenBase = text.wrappedValue
                     }.buttonStyle(.plain)
                 }
-                if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if !text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Button {
                         send()
                     } label: {
@@ -580,7 +584,7 @@ struct MiraAskBar: View {
         .onDisappear { speech?.stop() }
         .onChange(of: speech?.transcript ?? "") { _, transcript in
             guard !transcript.isEmpty else { return }
-            text = spokenBase.isEmpty ? transcript : "\(spokenBase) \(transcript)"
+            text.wrappedValue = spokenBase.isEmpty ? transcript : "\(spokenBase) \(transcript)"
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
@@ -595,10 +599,10 @@ struct MiraAskBar: View {
     }
 
     private func send() {
-        let request = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let request = text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard enabled, !request.isEmpty, speech?.state.isRecording != true else { return }
         focus?.wrappedValue = nil
-        text = ""
+        if draft == nil { localText = "" }
         onSend(request)
     }
 }

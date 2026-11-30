@@ -201,14 +201,22 @@ struct MiraRootView: View {
         Binding(get: { store.location.path(tab) }, set: { store.navigate(.setPath(tab, $0)) })
     }
 
-    private func askBar(_ placeholder: String, identifier: String, enabled: Bool = true, send: @escaping (String) -> Void) -> some View {
-        MiraAskBar(placeholder: placeholder, identifier: identifier, language: store.document.profile.language, enabled: enabled, onSend: send)
+    private func askBar(
+        _ placeholder: String, identifier: String, enabled: Bool = true, draft: Binding<String>? = nil,
+        send: @escaping (String) -> Void
+    ) -> some View {
+        MiraAskBar(placeholder: placeholder, identifier: identifier, language: store.document.profile.language,
+                   enabled: enabled, draft: draft, onSend: send)
+    }
+
+    private func makeToday(_ text: String) {
+        beginE2(.pick(text))
     }
 
     private func startFromAsk(_ text: String) {
         store.navigate(.open(.home, []))
         todayRequest = text
-        beginE2(.pick(text))
+        makeToday(text)
     }
 
     @ViewBuilder private var profileButton: some View {
@@ -227,13 +235,14 @@ struct MiraRootView: View {
         MiraTodayHome(
             store: store, request: $todayRequest,
             blockedConsent: todayNeedsAIConsent && services.isLiveSupabaseRuntime ? services.aiConsent : nil,
-            onMake: { beginE2(.pick(todayRequest)) },
+            onMake: { makeToday(todayRequest) },
             onReviewAIConsent: { services.setAIConsentSheetPresented(true) },
             onContinue: { store.continueReel($0) },
             onOpenDeal: { openHomeDeal($0) },
             onMakePick: { store.makePick() },
             onAnother: { beginE2(.pick("")) },
             checkingInstagram: e2EntryTask != nil,
+            showsTodayForm: showsTodayForm,
             insights: MiraHomeInsightsCards(state: store.homeInsightsState, scope: homeLoad.scope,
                                             canPick: canPickFromHome, onPost: { usePostPattern($0) }),
             dailyNote: homeLoad.allowsNote ? MiraDailyNoteCard(
@@ -244,9 +253,17 @@ struct MiraRootView: View {
         .navigationTitle("Home").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarTrailing) { profileButton } }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            askBar("Ask Mira for a Reel idea", identifier: "mira.ask.home", send: { startFromAsk($0) })
+            if !showsTodayForm {
+                askBar("What can you shoot for today's Reel?", identifier: "mira.ask.home",
+                       enabled: canPickFromHome, draft: $todayRequest, send: { makeToday($0) })
+            }
         }
         .modifier(MiraInputScope())
+    }
+
+    private var showsTodayForm: Bool {
+        if case .empty = store.homeFeed { return store.pickState == .idle }
+        return false
     }
 
     private struct HomeLoad: Equatable {
@@ -968,6 +985,7 @@ struct MiraTodayHome: View {
     var onMakePick: () -> Void = {}
     var onAnother: () -> Void = {}
     var checkingInstagram = false
+    var showsTodayForm = false
     var legacyEntry = false
     var insights: MiraHomeInsightsCards?
     var dailyNote: MiraDailyNoteCard?
@@ -994,7 +1012,7 @@ struct MiraTodayHome: View {
         }.miraBottomAction(whileEditing: true) {
             if legacyEntry {
                 makeButton
-            } else if case .empty = store.homeFeed, store.pickState == .idle {
+            } else if showsTodayForm {
                 makeButton
             }
         }
@@ -1024,7 +1042,7 @@ struct MiraTodayHome: View {
         dailyNote
         switch store.homeFeed {
         case .empty:
-            if store.pickState == .idle {
+            if showsTodayForm {
                 Text("Nothing planned today.").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
                 MiraFeedCard {
                     MiraSectionTitle(text: "Nothing planned today. Want an idea?")
