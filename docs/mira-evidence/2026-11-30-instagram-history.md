@@ -53,14 +53,41 @@ progress on both screens, completion on relaunch, **Not now**, missing comments,
 Ask Mira corrections, and pool approval. The existing reconnect scenario also
 passed. The fixture advanced the simulated read while the app was closed.
 
-The six blocked core cases report `ENGINE_FAILURE` when XCTest handles
-**Make today's Reel**. Their failure screens show **Today's ideas**. The point
-tap and the scoped presentation did not clear the runner error. The core gate
-remains blocked after both recovery attempts. The checked-in core tap is the
-original locator action.
+In part 1, six core cases reported `ENGINE_FAILURE` after XCTest tapped
+**Make today's Reel**. Each failure screen showed **Today's ideas**. Both a
+point tap and a change to the history presentation reproduced the runner error.
 
-TesterArmy captured nine screenshots on the final build. The draft includes a
+TesterArmy captured nine screenshots in part 1. The draft includes a
 13.5-second recording from its consent and reading-progress flow.
+
+### Part 2 core runner repair
+
+The six core cases also failed on `origin/main` at `378a60a`. They ran on Sim
+Guard iPhone 2 from 19:49:45 to 19:55:31 IST with the same agent-device `0.21.20`
+runner as part 1. All six taps opened **Today's ideas**. After each tap, XCTest
+tried to read the **Tell Mira** field from the previous screen and invalidated
+the runner session.
+
+The Deno backend check had replaced the local TesterArmy links. The mobile
+engine and CLI both used `0.21.20`, while the npm lockfile specified `0.21.42`.
+`npm ci` restored `0.21.42` in both places. The shared simulator launcher now
+checks both versions against the lockfile before taking a lease. A check with
+the stale installation exited before taking a lease and gave the repair command.
+
+The Debug build of `378a60a` passed from 19:41:02 to 19:43:40 IST. The Debug build
+of the PR app source at `1ffc030` passed from 19:44:49 to 19:45:09 IST. The PR
+follow-up changes the simulator launcher. Eight source rule groups passed, and
+the rule proof rejected all 19 historical violations.
+
+The full `@history,@core` selection passed on Sim Guard iPhone 2 from 20:19:45
+to 20:29:24 IST with TesterArmy `0.15.2` and agent-device `0.21.42`. All seven
+core cases and five history cases passed, with zero failures or skips. The run
+used the launcher at `e2d28b7` and made zero live AI requests. Cleanup restored
+the keyboard preference, stopped the runner, and released the lease.
+
+The baseline report is in the lane's `main-378a60a/work/evidence/mira-sim-pair/20261130T141945Z.kBLbil`.
+The full report is in `repo/work/evidence/mira-sim-pair/20261130T144946Z.SXujnH`.
+Nine history screenshots from the full run are in `shots/part-2/`.
 
 ## Live review
 
