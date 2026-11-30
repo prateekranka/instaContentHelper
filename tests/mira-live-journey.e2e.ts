@@ -1191,7 +1191,8 @@ test('Ghost Reel plays a live Home pick before making a Reel', {
   await play.tap();
   const player = screen.getByTestId('mira.ghost.player.title');
   await expect(player).toBeVisible();
-  await expect(screen.getByRole('image', /^Drawn frame for shot \d+$/, { visible: true })).toHaveCount(1);
+  const frame = screen.getByTestId(/^mira\.ghost\.player\.frame\.\d+$/, { visible: true });
+  await expect(frame).toHaveAccessibleName(/^Drawn frame for shot \d+$/);
   await app.screenshot('ghost-live-player-drawing');
   const close = screen.getByTestId('mira.ghost.player.close');
   await expect(close).toHaveCount(1);

@@ -1451,7 +1451,8 @@ test('E2 Home shows another idea and asks for pictures only for the Reel she mak
 
   await tap(screen, screen.getByTestId('mira.pick.make'));
   await openPickedShotList(app, screen);
-  const picture = d2Picture(screen, 'AI picture', 1);
+  const shotPicture = screen.getByTestId('mira.shot.picture.1');
+  const picture = shotPicture.getByRole('image', 'AI picture for shot 1', { exact: true, visible: true });
   await scrollToControl(screen, screen.getByTestId('mira.shot.picture.1'));
   await expect(picture).toBeVisible({ timeout: 45_000 });
   const stats = await d2Fixture(scenario);
