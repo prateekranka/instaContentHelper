@@ -27,7 +27,7 @@ The server settings default to **45 Reel note requests, six frames per Reel, and
 
 | Check | Result |
 | --- | --- |
-| Xcode 27.2 Debug simulator build | Passed, 17:08:40–17:13:15 |
+| Xcode 27.2 Debug simulator build | Passed. Initial build 17:08:40–17:13:15. Final incremental build 18:50:18–18:50:27. |
 | Deno backend type check | Passed. Includes the Edge Function and the private media worker. |
 | Repository SQL check | Passed on isolated Postgres 17. The check applied the history migration. |
 | History SQL assertions | Passed. Checked the consent gate, exclusive claims, comment cleanup, stale lease rejection, pool, revision-safe edits, caps and grants. |
@@ -35,6 +35,32 @@ The server settings default to **45 Reel note requests, six frames per Reel, and
 | State document and TLC | 26 Swift enums, 137 cases, zero mismatches. TLC passed seven positive cases and 14 expected violations. The history model visited 314 distinct states. |
 | TesterArmy provider fixtures | Five passed. Ideas and words received the edited summary for the allowed account. Declined and different accounts sent no history guidance. |
 | Private media worker | A synthetic 4.17-second Reel produced six JPEGs and a locally recognized phrase. Worker route and subprocess cancellation checks passed. |
+
+## Simulator fixtures
+
+TesterArmy 0.15.2 ran all 12 selected scenarios on Sim Guard iPhone 2 with iOS
+27.2. iPhone 1 was booted without a lane lease. The three runs used separate
+fixture sessions. The runner released iPhone 2 and restored its keyboard setting.
+
+| Run | Start | Wall time | Selected result |
+| --- | --- | --- | --- |
+| Initial | 18:02:49 | 476 s | 6 passed, 6 core runner errors |
+| Point tap and neutral consent color | 18:28:12 | 631 s | 7 passed, 5 core runner errors |
+| Scoped history presentation and original core tap | 18:50:27 | 478 s | 6 passed, 6 core runner errors |
+
+All five history scenarios passed in every run. The final run passed consent,
+progress on both screens, completion on relaunch, **Not now**, missing comments,
+Ask Mira corrections, and pool approval. The existing reconnect scenario also
+passed. The fixture advanced the simulated read while the app was closed.
+
+The six blocked core cases report `ENGINE_FAILURE` when XCTest handles
+**Make today's Reel**. Their failure screens show **Today's ideas**. The point
+tap and the scoped presentation did not clear the runner error. The core gate
+remains blocked after both recovery attempts. The checked-in core tap is the
+original locator action.
+
+TesterArmy captured nine screenshots on the final build. The draft includes a
+13.5-second recording from its consent and reading-progress flow.
 
 ## Live review
 

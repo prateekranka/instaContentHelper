@@ -63,20 +63,24 @@ struct MiraHistoryScope: ViewModifier {
         return status.available && status.decision == .pending
     }
 
-    func body(content: Content) -> some View {
-        content
-            .environment(\.miraHistory, access)
-            .task(id: load) { await sync(load) }
-            .onChange(of: access?.session) { _, _ in showConsent = false }
-            .onChange(of: shouldPrompt, initial: true) { _, prompt in
-                if prompt { showConsent = true }
-            }
-            .fullScreenCover(isPresented: $showConsent) {
-                if let access {
-                    MiraHistoryConsentView(access: access)
-                        .interactiveDismissDisabled()
+    @ViewBuilder func body(content: Content) -> some View {
+        if load.session == nil {
+            content
+        } else {
+            content
+                .environment(\.miraHistory, access)
+                .task(id: load) { await sync(load) }
+                .onChange(of: access?.session) { _, _ in showConsent = false }
+                .onChange(of: shouldPrompt, initial: true) { _, prompt in
+                    if prompt { showConsent = true }
                 }
-            }
+                .fullScreenCover(isPresented: $showConsent) {
+                    if let access {
+                        MiraHistoryConsentView(access: access)
+                            .interactiveDismissDisabled()
+                    }
+                }
+        }
     }
 
     private func sync(_ load: Load) async {
@@ -162,7 +166,9 @@ struct MiraHistoryRows: View {
             }
         }
         if status.available, status.stage == "complete", status.decision == .allowed, status.points.isEmpty {
-            Text("Mira needs more posts to see what works for you.")
+            Text(status.issue == "summary_unavailable"
+                 ? "Mira couldn’t finish this page. She’ll try again tomorrow."
+                 : "Mira needs more posts to see what works for you.")
                 .font(.callout).foregroundStyle(MiraTheme.secondaryInk)
         }
     }
@@ -193,6 +199,7 @@ private struct MiraHistoryConsentView: View {
                     .accessibilityIdentifier("mira.history.allow")
                 Button("Not now") { choose(.decline) }
                     .buttonStyle(.bordered).controlSize(.large)
+                    .tint(MiraTheme.ink)
                     .accessibilityIdentifier("mira.history.notNow")
             }
             .disabled(access.isSaving)
