@@ -363,7 +363,10 @@ test('2 Your words opens filming and reaches Done', { tags: ['@home', '@words', 
   }
   await tapVisibleControl(screen, screen.getByTestId('mira.filming.finish'));
   await expect(text(screen, count === 1 ? '1 clip filmed' : `${count} clips filmed`)).toBeVisible();
-  await expect(text(screen, 'Your caption')).toBeVisible();
+  const showCaption = screen.getByTestId('mira.delivery.showCaption');
+  await expect(showCaption).toHaveCount(1);
+  await tapVisibleControl(screen, showCaption);
+  await expect(screen.getByTestId('mira.done.copy')).toHaveCount(1);
   await app.screenshot('done');
 });
 
@@ -371,7 +374,7 @@ test('3 S1 B1–B3 gate the shot list, open filming and Continue', { tags: ['@ho
   const title = todayTitle();
   await launch(app, screen, device);
   const currentShot = text(screen, /^Shot \d+ of \d+$/);
-  if (await text(screen, 'Your caption').isVisible()) await back(screen).tap();
+  if (await screen.getByTestId('mira.delivery.showCaption').isVisible()) await back(screen).tap();
   const resume = screen.getByTestId('mira.today.continue');
   if (!await currentShot.isVisible()) {
     await root(screen, 'Home');

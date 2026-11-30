@@ -22,6 +22,7 @@ struct MiraClipTrim: Codable, Equatable, Sendable {
 struct MiraClipFinderPlan: Codable, Equatable, Sendable {
     var weakShots: Set<UUID> = []
     var allowsMissingClips = false
+    var searchedUntil: Date?
 }
 
 struct MiraClipPlan: Codable, Equatable, Sendable {

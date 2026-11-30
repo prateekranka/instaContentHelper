@@ -1410,15 +1410,17 @@ extension MiraStore {
     }
 
     func saveFoundClips(
-        _ matches: [UUID: MiraClipFinderMatch], in id: UUID, boardID: UUID, replacing: Bool = false
+        _ matches: [UUID: MiraClipFinderMatch], in id: UUID, boardID: UUID, replacing: Bool = false,
+        searchedUntil: Date? = nil
     ) -> Set<UUID>? {
         guard !isRenderingReel(id), !isImportingClips(id), !isUpdatingDelivery(id),
-            let project = project(id), project.delivery?.post == nil, project.delivery?.sharedAt == nil,
+            let project = project(id), project.delivery?.post == nil,
             project.canFilm, let board = project.storyboard, board.id == boardID else { return nil }
         let usedElsewhere = usedPhotoSources(outside: id)
         var record = project.deliveryRecord
         var plan = record.plans[boardID] ?? MiraClipPlan()
         var finder = plan.finder ?? MiraClipFinderPlan()
+        if let searchedUntil { finder.searchedUntil = max(finder.searchedUntil ?? searchedUntil, searchedUntil) }
         var saved: Set<UUID> = []
         for shot in board.shots {
             guard let match = matches[shot.id], replacing || plan.assignments[shot.id] == nil,
@@ -1462,8 +1464,7 @@ extension MiraStore {
     ) {
         guard !isRenderingReel(id), !isImportingClips(id), !isUpdatingDelivery(id),
             let project = project(id), project.canFilm, project.storyboard?.id == boardID,
-            project.delivery?.post == nil, project.delivery?.sharedAt == nil,
-            project.delivery?.plans[boardID]?.finder != nil else { return }
+            project.delivery?.post == nil, project.delivery?.plans[boardID]?.finder != nil else { return }
         var record = project.deliveryRecord
         record.plans[boardID]?.finder?.allowsMissingClips = true
         storeDelivery(record, for: id)

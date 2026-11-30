@@ -120,6 +120,20 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+mkdir -p "$lease_root"
+"$guard" preflight >"$run/sim-guard.log" 2>&1 || fail "Sim Guard preflight failed. See $run/sim-guard.log."
+for index in "${!devices[@]}"; do
+  udid="${devices[index]}"
+  slot="${slots[index]}"
+  awk -v udid="$udid" '$1 == udid { found=1 } END { exit !found }' "$pool" || fail "iPhone $slot is missing from the Sim Guard pool."
+  mkdir "$lease_root/$udid" || fail "Another test has the iPhone $slot lease."
+  locks+=("$lease_root/$udid")
+  printf '%s\n' "$udid" >"$run/pool-$slot"
+  xcrun simctl list devices --json | jq -e --arg id "$udid" \
+    'any(.devices[][]; .udid == $id and .state == "Shutdown" and .isAvailable)' >/dev/null \
+    || fail "Sim Guard iPhone $slot is busy or unavailable."
+done
+
 unset AGENT_DEVICE_DAEMON_BASE_URL AGENT_DEVICE_DAEMON_AUTH_TOKEN
 unset AGENT_DEVICE_IOS_PROVISIONING_PROFILE AGENT_DEVICE_IOS_SIGNING_IDENTITY AGENT_DEVICE_IOS_TEAM_ID
 unset MIRA_E2E_INSTALL MIRA_E2E_CONSENT_FIXTURE MIRA_E2E_D2_ENDPOINT MIRA_D2_FIXTURE_CONTROL
@@ -141,18 +155,9 @@ if rg -q ' #@clips-fixture([[:space:]]|$)' "$run/selection.txt"; then
     clip_slots[index]=1
   done
 fi
-mkdir -p "$lease_root"
-"$guard" preflight >"$run/sim-guard.log" 2>&1 || fail "Sim Guard preflight failed. See $run/sim-guard.log."
 for index in "${!devices[@]}"; do
   udid="${devices[index]}"
   slot="${slots[index]}"
-  awk -v udid="$udid" '$1 == udid { found=1 } END { exit !found }' "$pool" || fail "iPhone $slot is missing from the Sim Guard pool."
-  mkdir "$lease_root/$udid" || fail "Another test has the iPhone $slot lease."
-  locks+=("$lease_root/$udid")
-  printf '%s\n' "$udid" >"$run/pool-$slot"
-  xcrun simctl list devices --json | jq -e --arg id "$udid" \
-    'any(.devices[][]; .udid == $id and .state == "Shutdown" and .isAvailable)' >/dev/null \
-    || fail "Sim Guard iPhone $slot is busy or unavailable."
   sim_profile=",${SIMSLIM_EXCEPT:-store,web},"
   if [[ "${clip_slots[index]:-}" == 1 ]]; then
     for category in photos siri; do
@@ -196,8 +201,7 @@ if [[ -z "$app" ]]; then
   "$bin/command-watchdog.sh" --timeout-seconds 1200 --stdout "$run/build.stdout.log" --stderr "$run/build.stderr.log" -- \
     xcodebuild -quiet -project CreatorContentOS.xcodeproj -scheme CreatorContentOS \
       -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$derived" \
-      -resultBundlePath "$result_bundle" CODE_SIGNING_ALLOWED=NO \
-      PRODUCT_BUNDLE_IDENTIFIER=com.prateekranka.creatorcontenthelper.codexverify build \
+      -resultBundlePath "$result_bundle" CODE_SIGNING_ALLOWED=NO build \
     || fail "The simulator build failed. See $run/build.stderr.log."
   app="$derived/Build/Products/Debug-iphonesimulator/ContentHelper.app"
 elif [[ "$app" != /* ]]; then

@@ -10,8 +10,8 @@ enum MiraClipFinderFixture {
         let idea = MiraIdea(title: "Clip finder Reel", hook: words[0], visual: "Film your workout",
             fit: "", filmingMinutes: 10, setup: "")
         let script = MiraScript(hook: words[0], spoken: words.joined(separator: " "), caption: "Move at your own pace.",
-            durationSeconds: 28, language: "English")
-        let shots = [3, 4, 10, 5, 6].enumerated().map { index, duration in
+            durationSeconds: 23, language: "English")
+        let shots = [3, 4, 5, 5, 6].enumerated().map { index, duration in
             MiraShot(purpose: purposes[index], editedSeconds: duration, recordingSeconds: duration,
                 location: "Gym", props: "Workout gear", placement: "On a stand",
                 framing: index == 2 ? "Full body" : "Close-up of workout gear",

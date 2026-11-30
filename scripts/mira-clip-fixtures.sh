@@ -27,6 +27,6 @@ make_video() {
 }
 
 make_video 1 3.75 0x52678C 10 'Start where you are.'
-make_video 2 4.75 0x6D7E45 40 'Keep a steady pace.'
-make_video 4 5.75 0x7D4F70 0 'Breathe and reset.'
+make_video 2 4.75 0x6D7E45 0 'Keep a steady pace.'
+make_video 4 5.75 0x7D4F70 40 'Breathe and reset.'
 make_video 5 6.75 0x966343 30 'Finish the last round.'

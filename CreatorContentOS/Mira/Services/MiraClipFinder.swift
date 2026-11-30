@@ -9,6 +9,12 @@ enum MiraClipFinder {
         let asset: AVAsset?
     }
 
+    private enum SpeechChunk: Sendable {
+        case words([MiraClipFinderWord])
+        case timedOut
+        case unavailable
+    }
+
     static func photoAccess() async -> PHAuthorizationStatus {
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         if status != .notDetermined { return status }
@@ -16,7 +22,8 @@ enum MiraClipFinder {
     }
 
     static func scan(
-        from start: Date, until end: Date, excluding usedSources: Set<String>, language: String, useSpeech: Bool
+        from start: Date, until end: Date, excluding usedSources: Set<String>,
+        language: String, shots: [MiraShot], useSpeech: Bool
     ) async -> [MiraClipFinderCandidate] {
         guard canReadPhotos, start < end else { return [] }
         let options = PHFetchOptions()
@@ -27,6 +34,7 @@ enum MiraClipFinder {
         var candidates: [MiraClipFinderCandidate] = []
         var trySpeech = useSpeech
         var recognizer: SFSpeechRecognizer?
+        var speechTimeouts = 0
         for index in 0..<photos.count {
             guard !Task.isCancelled, canReadPhotos else { return [] }
             let photo = photos.object(at: index)
@@ -36,8 +44,12 @@ enum MiraClipFinder {
                 let range = try? await source.load(.timeRange),
                 range.duration.seconds.isFinite, range.duration.seconds > 1 else { continue }
 
-            var words: [MiraClipFinderWord]?
-            if (trySpeech || recognizer != nil),
+            let talkingShots = shots.filter {
+                !$0.voiceover && !$0.words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    && Double($0.editedSeconds) <= range.duration.seconds + 0.05
+            }
+            var speech: MiraClipFinderMatching.SpeechAnalysis?
+            if !talkingShots.isEmpty, speechTimeouts < 2, (trySpeech || recognizer != nil),
                 let audio = try? await asset.loadTracks(withMediaType: .audio).first,
                 let audioRange = try? await audio.load(.timeRange) {
                 let audibleRange = audioRange.intersection(range)
@@ -47,19 +59,21 @@ enum MiraClipFinder {
                         recognizer = await onDeviceRecognizer(locale: language)
                     }
                     if let recognizer {
-                        words = await transcription(
-                            asset, track: audio, range: audibleRange, videoRange: range, recognizer: recognizer)
+                        speech = await transcription(asset, track: audio, range: audibleRange,
+                            videoRange: range, recognizer: recognizer, shots: talkingShots, timeouts: &speechTimeouts)
                     }
                 }
             }
 
             guard !Task.isCancelled, canReadPhotos else { return [] }
             let frames = await sampleFrames(asset, range: range)
+            guard !Task.isCancelled, canReadPhotos else { return [] }
             let name = PHAssetResource.assetResources(for: photo).first { $0.type == .video }?.originalFilename
                 ?? "Video"
             candidates.append(MiraClipFinderCandidate(
                 sourceID: photo.localIdentifier, name: name, duration: range.duration.seconds,
-                createdAt: createdAt, words: words, frames: frames))
+                createdAt: createdAt, scores: MiraClipFinderMatching.scores(for: shots,
+                    assetDuration: range.duration.seconds, frames: frames, speech: speech)))
         }
         return candidates
     }
@@ -114,20 +128,16 @@ enum MiraClipFinder {
     }
 
     private static func onDeviceRecognizer(locale: String) async -> SFSpeechRecognizer? {
-        guard !Task.isCancelled else { return nil }
+        let recognizers = speechLocales(for: locale).compactMap { SFSpeechRecognizer(locale: Locale(identifier: $0)) }
+            .filter(\.supportsOnDeviceRecognition)
+        guard !Task.isCancelled, !recognizers.isEmpty else { return nil }
         let status = await withCheckedContinuation { continuation in
             SFSpeechRecognizer.requestAuthorization { @Sendable status in
                 continuation.resume(returning: status)
             }
         }
         guard !Task.isCancelled, status == .authorized else { return nil }
-        for identifier in speechLocales(for: locale) {
-            if let recognizer = SFSpeechRecognizer(locale: Locale(identifier: identifier)),
-                recognizer.supportsOnDeviceRecognition, recognizer.isAvailable {
-                return recognizer
-            }
-        }
-        return nil
+        return recognizers.first(where: \.isAvailable)
     }
 
     private static func speechLocales(for language: String) -> [String] {
@@ -146,40 +156,45 @@ enum MiraClipFinder {
 
     private static func transcription(
         _ asset: AVAsset, track: AVAssetTrack, range: CMTimeRange, videoRange: CMTimeRange,
-        recognizer: SFSpeechRecognizer
-    ) async -> [MiraClipFinderWord]? {
+        recognizer: SFSpeechRecognizer, shots: [MiraShot], timeouts: inout Int
+    ) async -> MiraClipFinderMatching.SpeechAnalysis? {
         let length = range.duration.seconds
         guard length.isFinite, length > 0 else { return nil }
-        var words: [MiraClipFinderWord] = []
-        var receivedTranscript = false
+        var analysis = MiraClipFinderMatching.SpeechAnalysis(shots: shots)
+        var receivedWords = false
+        var previousEnd = -Double.infinity
         var offset = 0.0
-        while offset < length, !Task.isCancelled, recognizer.supportsOnDeviceRecognition, recognizer.isAvailable {
+        while offset < length, timeouts < 2, !Task.isCancelled, recognizer.supportsOnDeviceRecognition,
+            recognizer.isAvailable {
             let chunkStart = range.start + CMTime(seconds: offset, preferredTimescale: 600)
             let chunkRange = CMTimeRange(start: chunkStart,
                 duration: CMTimeMinimum(range.end - chunkStart, CMTime(seconds: 45, preferredTimescale: 600)))
-            if let result = await recognize(asset, track: track, range: chunkRange,
-                videoStart: videoRange.start, recognizer: recognizer) {
-                receivedTranscript = true
-                for word in result {
-                    let duplicate = words.suffix(12).contains {
-                        abs($0.start - word.start) < 0.3 && $0.text.caseInsensitiveCompare(word.text) == .orderedSame
-                    }
-                    if !duplicate { words.append(word) }
+            switch await recognize(asset, track: track, range: chunkRange, videoStart: videoRange.start, recognizer: recognizer) {
+            case let .words(result):
+                timeouts = 0
+                let newWords = result.filter { ($0.start + $0.end) / 2 > previousEnd }
+                if let last = newWords.last {
+                    analysis.consume(newWords)
+                    previousEnd = last.end
+                    receivedWords = true
                 }
+            case .timedOut:
+                timeouts += 1
+            case .unavailable:
+                break
             }
             if length - offset <= 45 { break }
             offset += 43
         }
-        guard receivedTranscript, !Task.isCancelled else { return nil }
-        return words.sorted { $0.start < $1.start }
+        return receivedWords && !Task.isCancelled ? analysis : nil
     }
 
     private static func recognize(
         _ asset: AVAsset, track: AVAssetTrack, range: CMTimeRange, videoStart: CMTime,
         recognizer: SFSpeechRecognizer
-    ) async -> [MiraClipFinderWord]? {
+    ) async -> SpeechChunk {
         guard recognizer.supportsOnDeviceRecognition, recognizer.isAvailable,
-            let reader = try? AVAssetReader(asset: asset) else { return nil }
+            let reader = try? AVAssetReader(asset: asset) else { return .unavailable }
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
             AVFormatIDKey: kAudioFormatLinearPCM,
             AVNumberOfChannelsKey: 1,
@@ -189,13 +204,13 @@ enum MiraClipFinder {
             AVLinearPCMIsBigEndianKey: false,
             AVLinearPCMIsNonInterleaved: false
         ])
-        guard reader.canAdd(output) else { return nil }
+        guard reader.canAdd(output) else { return .unavailable }
         output.alwaysCopiesSampleData = false
         reader.add(output)
         reader.timeRange = range
-        guard reader.startReading() else { return nil }
+        guard reader.startReading() else { return .unavailable }
         defer { if reader.status == .reading { reader.cancelReading() } }
-        guard let first = output.copyNextSampleBuffer() else { return nil }
+        guard let first = output.copyNextSampleBuffer() else { return .unavailable }
 
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.requiresOnDeviceRecognition = true
@@ -204,15 +219,15 @@ enum MiraClipFinder {
         let firstTime = (first.presentationTimeStamp - videoStart).seconds
         let base = firstTime.isFinite ? firstTime : (range.start - videoStart).seconds
         let end = (range.end - videoStart).seconds
-        let (transcripts, continuation) = AsyncStream<[MiraClipFinderWord]>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let (transcripts, continuation) = AsyncStream<SpeechChunk>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let recognition = recognizer.recognitionTask(with: request) { @Sendable result, error in
             if let result, result.isFinal {
-                continuation.yield(result.bestTranscription.segments.compactMap { segment in
+                continuation.yield(.words(result.bestTranscription.segments.compactMap { segment in
                     let start = max(0, base + segment.timestamp)
                     let finish = min(end, base + segment.timestamp + segment.duration)
                     guard start.isFinite, finish.isFinite, finish > start else { return nil }
                     return MiraClipFinderWord(text: segment.substring, start: start, end: finish)
-                })
+                }))
                 continuation.finish()
             } else if error != nil {
                 continuation.finish()
@@ -221,6 +236,7 @@ enum MiraClipFinder {
         let deadline = ContinuousClock.now + .seconds(12)
         let timeout = Task {
             do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+            continuation.yield(.timedOut)
             continuation.finish()
         }
         defer {
@@ -232,9 +248,11 @@ enum MiraClipFinder {
             request.appendAudioSampleBuffer(buffer)
         }
         request.endAudio()
-        guard reader.status == .completed, !Task.isCancelled else { return nil }
+        guard !Task.isCancelled else { return .unavailable }
+        if ContinuousClock.now >= deadline { return .timedOut }
+        guard reader.status == .completed else { return .unavailable }
         var iterator = transcripts.makeAsyncIterator()
-        return await iterator.next()
+        return await iterator.next() ?? .unavailable
     }
 
     private static func frameGenerator(_ asset: AVAsset, maxSize: CGFloat) -> AVAssetImageGenerator {
@@ -255,8 +273,8 @@ enum MiraClipFinder {
             guard !Task.isCancelled else { return [] }
             let seconds = (Double(index) + 0.5) * length / Double(count)
             let time = range.start + CMTime(seconds: seconds, preferredTimescale: 600)
-            guard let image = try? await generator.image(at: time).image,
-                let framing = framing(image) else { continue }
+            guard let image = try? await generator.image(at: time).image else { continue }
+            let framing = framing(image)
             let neighborTime = CMTimeMinimum(range.end - CMTime(value: 1, timescale: 30),
                 time + CMTime(value: 6, timescale: 25))
             let neighbor = try? await generator.image(at: neighborTime).image
@@ -272,9 +290,10 @@ enum MiraClipFinder {
         let people = VNDetectHumanRectanglesRequest()
         people.upperBodyOnly = true
         let handler = VNImageRequestHandler(cgImage: image)
-        do { try handler.perform([pose, faces, people]) } catch { return nil }
+        try? handler.perform([faces])
         let face = faces.results?.max { $0.boundingBox.height < $1.boundingBox.height }
         if let face, face.boundingBox.height >= 0.36 { return .face }
+        try? handler.perform([pose])
         if let body = pose.results?.first,
             let points = try? body.recognizedPoints(.all) {
             let shoulders = [.leftShoulder, .rightShoulder].contains { (points[$0]?.confidence ?? 0) >= 0.25 }
@@ -282,8 +301,11 @@ enum MiraClipFinder {
             if shoulders && ankles { return .fullBody }
             if shoulders { return .chestUp }
         }
+        try? handler.perform([people])
         if people.results?.isEmpty == false { return .chestUp }
-        return face == nil ? .noPerson : .face
+        if face != nil { return .face }
+        if pose.results?.isEmpty == true || people.results?.isEmpty == true { return .noPerson }
+        return nil
     }
 
     private static func motionBetween(_ first: CGImage, _ second: CGImage) -> Double? {

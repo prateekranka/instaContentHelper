@@ -15,6 +15,7 @@ struct MiraDeliveryView: View {
     @State private var preview: MiraReelExport?
     @State private var sharedFile: MiraReelExport?
     @State private var showPreviewAfterJoin = false
+    @State private var showCaption = false
     @State private var copied = false
     @State private var savingPhotos = false
     @State private var savedPhotoID: UUID?
@@ -98,7 +99,9 @@ struct MiraDeliveryView: View {
         if store.isImportingClips(projectID) { ProgressView("Adding your clips…") }
         MiraClipFinderPanel(store: store, project: project, board: board, media: media,
             retryJoin: join.nextAction == .retry, manualPlanReady: match.nextAction == .joinReel,
-            onFilm: onFilm, onPick: importSelection, onJoin: {
+            onFilm: onFilm, onPick: { items, shot in
+                importSelection(items, forShot: shot, boardID: board.id)
+            }, onJoin: {
                 showPreviewAfterJoin = true
                 store.joinFoundClips(projectID, boardID: board.id) { recipe in try await media.render(recipe) }
             })
@@ -135,16 +138,22 @@ struct MiraDeliveryView: View {
                 clipRow(shot, index: index, record: project.deliveryRecord, boardID: board.id)
             }
         }
-        if match.nextAction == .joinReel {
+        if match.nextAction == .joinReel, project.deliveryRecipe() != nil {
             Button(join.nextAction == .retry ? "Try joining again" : match.nextAction.title) {
                 showPreviewAfterJoin = true
                 store.joinReel(projectID) { recipe in try await media.render(recipe) }
             }
             .buttonStyle(MiraPrimaryStyle())
-            .disabled(store.isImportingClips(projectID) || project.deliveryRecipe() == nil)
+            .disabled(store.isImportingClips(projectID) || store.isUpdatingDelivery(projectID))
             .accessibilityIdentifier("mira.delivery.join")
         }
-        caption(project.deliveryCaption)
+        if project.deliveryRecord.clips.isEmpty, !showCaption {
+            Button("Your caption") { showCaption = true }
+                .buttonStyle(.plain).font(.subheadline)
+                .accessibilityIdentifier("mira.delivery.showCaption")
+        } else {
+            caption(project.deliveryCaption)
+        }
     }
 
     private func clipRow(_ shot: MiraShot, index: Int, record: MiraDelivery, boardID: UUID) -> some View {
@@ -375,13 +384,19 @@ struct MiraDeliveryView: View {
         }
     }
 
-    private func importSelection(_ items: [PhotosPickerItem], forShot shotID: UUID?) {
-        guard !items.isEmpty, let project = store.project(projectID), let board = project.storyboard else { return }
+    private func importSelection(_ items: [PhotosPickerItem], forShot shotID: UUID?, boardID: UUID) {
+        guard !items.isEmpty, let project = store.project(projectID), let board = project.storyboard,
+            board.id == boardID else { return }
         store.importClips(projectID, board.id, forShot: shotID) {
-            let known = project.deliveryRecord.clips.filter { $0.photoTrim == nil }
+            let record = project.deliveryRecord
+            let assigned = Set(record.plans[board.id]?.assignments.values.map { $0 } ?? [])
+            let known = record.clips.filter { $0.photoTrim == nil || (shotID == nil && assigned.contains($0.id)) }
             if shotID != nil, let sourceID = items.first?.itemIdentifier,
                 let existing = known.first(where: { $0.sourceID == sourceID }) { return [existing] }
-            return try await media.importClips(items, known: known) { issue in store.reportError(issue) }
+            let minimumDuration = shotID.flatMap { id in board.shots.first { $0.id == id }?.editedSeconds }
+            return try await media.importClips(items, known: known, minimumDuration: minimumDuration) {
+                store.reportError($0)
+            }
         }
     }
 

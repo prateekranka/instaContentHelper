@@ -1,5 +1,6 @@
 import AVKit
 import PhotosUI
+import Speech
 import SwiftUI
 
 struct MiraClipFinderPanel: View {
@@ -19,6 +20,7 @@ struct MiraClipFinderPanel: View {
     @State private var search: Task<Void, Never>?
     @State private var revealing: Set<UUID> = []
     @State private var candidates: [MiraClipFinderCandidate]?
+    @State private var libraryVersion = 0
     @State private var review: MiraShot?
     @State private var pickingAlternatives = false
     @State private var pickAfterReview: UUID?
@@ -37,6 +39,15 @@ struct MiraClipFinderPanel: View {
     }
     private var wasSearched: Bool { plan?.finder != nil }
     private var mayUsePhotos: Bool { access == .authorized || access == .limited }
+    private var needsSpeech: Bool {
+        board.shots.contains { !$0.voiceover && !$0.words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+    private var firstShortShot: MiraShot? {
+        board.shots.first { shot in
+            guard let clip = assignedClip(to: shot) else { return false }
+            return clip.usableSeconds + 0.05 < Double(shot.editedSeconds)
+        }
+    }
     private var isDenied: Bool { access == .denied || access == .restricted }
     private var isBusy: Bool {
         search != nil || store.isImportingClips(project.id) || store.isUpdatingDelivery(project.id)
@@ -60,6 +71,11 @@ struct MiraClipFinderPanel: View {
                     .buttonStyle(MiraPrimaryStyle())
                     .disabled(isBusy)
                     .accessibilityIdentifier("mira.clips.join")
+            } else if manualPlanReady, let shot = firstShortShot {
+                Button("Choose a longer video") { pick(shot.id) }
+                    .buttonStyle(MiraPrimaryStyle())
+                    .disabled(isBusy)
+                    .accessibilityIdentifier("mira.clips.chooseLonger")
             } else if !wasSearched && !isDenied && !manualPlanReady {
                 Button("Find my clips") { searchPhotos() }
                     .buttonStyle(MiraPrimaryStyle())
@@ -70,7 +86,7 @@ struct MiraClipFinderPanel: View {
                 let more = Button("Add more videos") { openingLimitedPicker = true }
                     .disabled(isBusy)
                     .accessibilityIdentifier("mira.clips.addMore")
-                if wasSearched && foundCount == 0 {
+                if wasSearched && foundCount == 0 && !manualPlanReady {
                     more.buttonStyle(MiraPrimaryStyle())
                 } else {
                     more.buttonStyle(.plain)
@@ -119,14 +135,25 @@ struct MiraClipFinderPanel: View {
         }
         .onAppear { refreshAccess() }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { refreshAccess() }
+            if phase == .background {
+                libraryVersion += 1
+                search?.cancel()
+                candidates = nil
+            } else if phase == .active {
+                refreshAccess()
+                libraryVersion += 1
+            }
         }
         .onDisappear { search?.cancel() }
     }
 
     private func refreshAccess() {
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        if access != status { candidates = nil }
+        if access != status {
+            candidates = nil
+        } else if let cached = candidates {
+            candidates = visibleCandidates(cached)
+        }
         access = status
     }
 
@@ -163,10 +190,14 @@ struct MiraClipFinderPanel: View {
                     Text("Is this right?")
                     HStack(spacing: 20) {
                         Button("Yes") { store.confirmFoundClip(shot.id, in: project.id, boardID: board.id) }
+                            .accessibilityLabel("Yes, use this clip for Shot \(number)")
+                            .accessibilityIdentifier("mira.clips.confirm.\(number)")
                         Button("Change") {
                             pickingAlternatives = true
                             review = shot
                         }
+                        .accessibilityLabel("Change the clip for Shot \(number)")
+                        .accessibilityIdentifier("mira.clips.change.\(number)")
                     }
                     .buttonStyle(.bordered)
                     .disabled(isBusy)
@@ -180,10 +211,12 @@ struct MiraClipFinderPanel: View {
                 Text(shot.purpose).foregroundStyle(.secondary)
                 Button("Film it now") { onFilm(index) }
                     .buttonStyle(.bordered)
+                    .disabled(isBusy)
                     .accessibilityIdentifier("mira.clips.film.\(number)")
                 Button("Pick it myself") { pick(shot.id) }
                     .buttonStyle(.plain)
                     .font(.subheadline)
+                    .disabled(isBusy)
                     .accessibilityIdentifier("mira.clips.pick.\(number)")
             } else {
                 Text("Shot \(number)").font(.headline)
@@ -203,11 +236,15 @@ struct MiraClipFinderPanel: View {
         return NavigationStack {
             MiraPage {
                 if pickingAlternatives {
-                    if let candidates {
+                    if !mayUsePhotos {
+                        Text("Pick a video from Photos.")
+                    } else if let candidates {
                         let choices = candidates.filter { $0.sourceID != clip?.sourceID }
                         if choices.isEmpty { Text("There are no other videos for this day.") }
-                        ForEach(Array(choices.enumerated()), id: \.element.sourceID) { position, candidate in
-                            alternative(candidate, position: position, for: shot, index: index, in: candidates)
+                        LazyVStack(spacing: 16) {
+                            ForEach(Array(choices.enumerated()), id: \.element.sourceID) { position, candidate in
+                                alternative(candidate, position: position, for: shot)
+                            }
                         }
                     } else {
                         ProgressView("Looking for videos…")
@@ -219,7 +256,13 @@ struct MiraClipFinderPanel: View {
                     .buttonStyle(.plain)
                 } else if let clip {
                     Text(shot.purpose).font(.title2.bold())
-                    MiraClipFinderPreview(clip: clip, media: media)
+                    Text(clip.name).accessibilityIdentifier("mira.clips.source")
+                    if clip.photoTrim == nil || mayUsePhotos {
+                        MiraClipFinderPreview(clip: clip, seconds: shot.editedSeconds, media: media)
+                            .id(libraryVersion)
+                    } else {
+                        Text("Mira can’t open this video. Choose another one.")
+                    }
                     Text("\(shot.editedSeconds) seconds").foregroundStyle(.secondary)
                     Button("Use a different clip") { pickingAlternatives = true }
                         .buttonStyle(MiraPrimaryStyle())
@@ -229,31 +272,36 @@ struct MiraClipFinderPanel: View {
             .navigationTitle(pickingAlternatives ? "Choose a video" : "Shot \(index + 1)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Close") { review = nil } }
-            .task(id: pickingAlternatives) {
-                if pickingAlternatives && candidates == nil {
-                    let access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-                    if access == .authorized || access == .limited {
-                        candidates = await scan(useSpeech: false)
-                    } else {
-                        candidates = []
-                    }
+            .task(id: pickingAlternatives ? libraryVersion : nil) {
+                guard pickingAlternatives, mayUsePhotos, scenePhase == .active else { return }
+                if let cached = candidates {
+                    candidates = visibleCandidates(cached)
+                } else {
+                    let useSpeech = needsSpeech && SFSpeechRecognizer.authorizationStatus() == .authorized
+                    let results = await scan(until: searchEnd, useSpeech: useSpeech)
+                    guard !Task.isCancelled else { return }
+                    candidates = visibleCandidates(results)
                 }
             }
         }
     }
 
     private func alternative(
-        _ candidate: MiraClipFinderCandidate, position: Int, for shot: MiraShot, index: Int,
-        in candidates: [MiraClipFinderCandidate]
+        _ candidate: MiraClipFinderCandidate, position: Int, for shot: MiraShot
     ) -> some View {
-        let match = MiraClipFinderMatching.match(candidate, for: shot, index: index, in: candidates)
+        let match = MiraClipFinderMatching.match(candidate, for: shot)
         let used = board.shots.enumerated().first {
             assignedClip(to: $0.element)?.sourceID == candidate.sourceID
         }?.offset
         return Button {
-            guard mayUsePhotos, let match, store.saveFoundClips([shot.id: match], in: project.id, boardID: board.id, replacing: true)?
-                .contains(shot.id) == true else { return }
-            review = nil
+            guard let match else { return }
+            if !visibleCandidates([candidate]).isEmpty,
+                store.saveFoundClips([shot.id: match], in: project.id, boardID: board.id, replacing: true)?.contains(shot.id) == true {
+                review = nil
+            } else {
+                candidates?.removeAll { $0.sourceID == candidate.sourceID }
+                store.reportError("This video is no longer available for this Reel. Choose another one.")
+            }
         } label: {
             HStack(spacing: 12) {
                 MiraClipFinderThumbnail(sourceID: candidate.sourceID)
@@ -282,16 +330,18 @@ struct MiraClipFinderPanel: View {
             }
             access = await MiraClipFinder.photoAccess()
             guard mayUsePhotos, !Task.isCancelled else { return }
-            let results = await scan(useSpeech: board.shots.contains {
-                !$0.voiceover && !$0.words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            })
+            let end = searchEnd
+            let scanned = await scan(until: end, useSpeech: needsSpeech)
             guard !Task.isCancelled else { return }
+            refreshAccess()
+            guard mayUsePhotos else { return }
+            let results = visibleCandidates(scanned)
             candidates = results
             let used = Set(board.shots.compactMap { assignedClip(to: $0)?.sourceID })
             let matches = MiraClipFinderMatching.assign(results.filter { !used.contains($0.sourceID) },
                 shots: board.shots, excluding: Set(assignments.keys))
             revealing = Set(matches.keys)
-            guard let saved = store.saveFoundClips(matches, in: project.id, boardID: board.id) else { return }
+            guard let saved = store.saveFoundClips(matches, in: project.id, boardID: board.id, searchedUntil: end) else { return }
             revealing = saved
             let haptic = UIImpactFeedbackGenerator(style: .light)
             haptic.prepare()
@@ -307,15 +357,32 @@ struct MiraClipFinderPanel: View {
         }
     }
 
-    private func scan(useSpeech: Bool) async -> [MiraClipFinderCandidate] {
+    private func visibleCandidates(_ scanned: [MiraClipFinderCandidate]) -> [MiraClipFinderCandidate] {
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard (status == .authorized || status == .limited), !scanned.isEmpty else { return [] }
+        let assets = PHAsset.fetchAssets(withLocalIdentifiers: scanned.map(\.sourceID), options: nil)
+        let readable = Set((0..<assets.count).map { assets.object(at: $0).localIdentifier })
+        let used = store.usedPhotoSources(outside: project.id)
+        return scanned.filter { readable.contains($0.sourceID) && !used.contains($0.sourceID) }
+    }
+
+    private var searchEnd: Date {
         let calendar = Calendar.current
-        let today = calendar.startOfDay(for: Date())
-        let start = calendar.startOfDay(for: project.createdAt)
-        let yesterday = calendar.date(byAdding: .day, value: -1, to: today)
-        let reelDay = start == yesterday ? today : start
-        guard let end = calendar.date(byAdding: .day, value: 1, to: reelDay) else { return [] }
+        let firstDay = calendar.startOfDay(for: project.createdAt)
+        let secondDay = calendar.date(byAdding: .day, value: 1, to: firstDay) ?? firstDay
+        let afterSecond = calendar.date(byAdding: .day, value: 1, to: secondDay) ?? secondDay
+        let includesSecondDay = calendar.isDateInToday(secondDay) || board.shots.contains { shot in
+            guard let clip = assignedClip(to: shot), clip.photoTrim != nil, let date = clip.createdAt else { return false }
+            return date >= secondDay && date < afterSecond
+        }
+        let end = includesSecondDay ? afterSecond : secondDay
+        return max(end, plan?.finder?.searchedUntil ?? end)
+    }
+
+    private func scan(until end: Date, useSpeech: Bool) async -> [MiraClipFinderCandidate] {
+        let start = Calendar.current.startOfDay(for: project.createdAt)
         return await MiraClipFinder.scan(from: start, until: end, excluding: store.usedPhotoSources(outside: project.id),
-            language: project.script?.language ?? store.document.profile.language.rawValue, useSpeech: useSpeech)
+            language: project.script?.language ?? store.document.profile.language.rawValue, shots: board.shots, useSpeech: useSpeech)
     }
 }
 
@@ -341,6 +408,7 @@ private struct MiraClipFinderThumbnail: View {
 
 private struct MiraClipFinderPreview: View {
     let clip: MiraClip
+    let seconds: Int
     let media: MiraReelMedia
     @State private var player: AVPlayer?
     @State private var unavailable = false
@@ -368,16 +436,32 @@ private struct MiraClipFinderPreview: View {
             } else {
                 asset = AVURLAsset(url: media.url(for: clip))
             }
-            let item = AVPlayerItem(asset: asset)
-            let playback = AVPlayer(playerItem: item)
-            if let trim = clip.photoTrim {
-                let video = try? await asset.loadTracks(withMediaType: .video).first
-                let range = try? await video?.load(.timeRange)
-                let start = (range?.start ?? .zero) + CMTime(seconds: trim.start, preferredTimescale: 600)
-                item.forwardPlaybackEndTime = start + CMTime(seconds: trim.duration, preferredTimescale: 600)
-                _ = await playback.seek(to: start, toleranceBefore: .zero, toleranceAfter: .zero)
+            do {
+                let composition = AVMutableComposition()
+                guard let source = try await asset.loadTracks(withMediaType: .video).first,
+                    let video = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
+                else {
+                    unavailable = true
+                    return
+                }
+                let sourceRange = try await source.load(.timeRange)
+                let range = try MiraReelMedia.cutRange(for: clip, seconds: seconds, in: sourceRange)
+                video.preferredTransform = try await source.load(.preferredTransform)
+                try video.insertTimeRange(range, of: source, at: .zero)
+                if let sourceAudio = try await asset.loadTracks(withMediaType: .audio).first,
+                    let audio = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
+                    let overlap = try await sourceAudio.load(.timeRange).intersection(range)
+                    if overlap.isValid, !overlap.isEmpty {
+                        try audio.insertTimeRange(overlap, of: sourceAudio, at: overlap.start - range.start)
+                    }
+                }
+                guard !Task.isCancelled else { return }
+                let preview = AVPlayer(playerItem: AVPlayerItem(asset: composition))
+                preview.allowsExternalPlayback = false
+                player = preview
+            } catch {
+                if !Task.isCancelled { unavailable = true }
             }
-            if !Task.isCancelled { player = playback }
         }
         .onDisappear { player?.pause() }
     }
