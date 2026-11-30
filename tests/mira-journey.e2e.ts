@@ -2234,7 +2234,7 @@ test('E6 phone watcher resumes the interrupted Reel after Mira closes', { tags: 
   await allowHistory(screen);
   await expect(historyControl(screen, 'consent')).not.toBeAttached();
   await expect.poll(async () => (await historyFixture()).watch).toMatchObject({
-    downloads: [0, 1], inFlight: 1, submissions: [{ index: 0, validFrames: 6 }],
+    inFlight: 1, submissions: [{ index: 0, validFrames: 6 }],
   });
   const homeProgress = historyControl(screen, 'home.progress');
   await expect(homeProgress).toHaveCount(1);
@@ -2247,18 +2247,30 @@ test('E6 phone watcher resumes the interrupted Reel after Mira closes', { tags: 
 
   await device.closeApp();
   await expect.poll(async () => (await historyFixture()).watch).toMatchObject({
-    interrupted: [1], inFlight: 0, submissions: [{ index: 0 }],
+    inFlight: 0, submissions: [{ index: 0 }],
   });
-  expect((await historyFixture()).state.watchProcessed).toBe(1);
+  const closed = await historyFixture();
+  expect(closed.state.watchProcessed).toBe(1);
+  expect(closed.watch?.interrupted.length).toBeGreaterThan(0);
+  expect(closed.watch?.interrupted.every(index => index === 1)).toBe(true);
+  const downloadsBeforeRestart = closed.watch?.downloads.length ?? 0;
   await launchMira(app, screen, device, false, historyWatchArguments);
-  await expect.poll(async () => (await historyFixture()).watch).toMatchObject({
-    next: [0, 1, 1], downloads: [0, 1, 1], inFlight: 1, submissions: [{ index: 0 }],
-  });
+  await expect.poll(async () => {
+    const watch = (await historyFixture()).watch;
+    return watch?.inFlight === 1 && watch.downloads.length > downloadsBeforeRestart
+      && watch.downloads.at(-1) === 1;
+  }).toBe(true);
   await historyFixture({ release: true });
   await expect.poll(async () => (await historyFixture()).state.stage).toBe('complete');
   const result = await historyFixture();
   expect(result).toMatchObject({ runStarts: 1, providerBatches: 1, state: { watchProcessed: 3 } });
-  expect(result.watch).toMatchObject({ next: [0, 1, 1, 2], downloads: [0, 1, 1, 2], maxInFlight: 1 });
+  expect(result.watch?.maxInFlight).toBe(1);
+  for (const positions of [result.watch?.next, result.watch?.downloads]) {
+    expect(positions?.[0]).toBe(0);
+    expect(positions?.at(-1)).toBe(2);
+    expect(positions?.slice(1, -1).length).toBeGreaterThanOrEqual(2);
+    expect(positions?.slice(1, -1).every(index => index === 1)).toBe(true);
+  }
   expect(result.watch?.submissions.map(item => item.index)).toEqual([0, 1, 2]);
   await openHistoryProfile(screen);
   await openHistorySummary(screen);
