@@ -27,7 +27,7 @@ struct MiraDeliveryFixture: MiraDeliveryService {
             state: .succeeded, output: .init(message: "Hi \(job.input.brand), I posted the Reel. Thanks for working with me!"))
     }
 
-    static func sampleDocument() -> MiraDocument {
+    static func sampleDocument(singleShot: Bool) -> MiraDocument {
         let requirements = [
             MiraDealChecklistItem(id: UUID(), kind: .caption, text: "Add the ad disclosure",
                 excerpt: "Put #ad in the caption.", requiredText: "#ad"),
@@ -44,13 +44,14 @@ struct MiraDeliveryFixture: MiraDeliveryService {
         let idea = MiraIdea(title: "Sample delivery Reel", hook: "Start with a sip", visual: "Pour water",
             fit: "", filmingMinutes: 10, setup: "")
         let script = MiraScript(hook: idea.hook, spoken: "", caption: "A small reset #ad.",
-            durationSeconds: 15, language: "English")
-        let shots = [4, 5, 6].enumerated().map { index, duration in
+            durationSeconds: singleShot ? 5 : 15, language: "English")
+        let sampleShots = [4, 5, 6].enumerated().map { index, duration in
             MiraShot(purpose: ["Show the glass", "Pour water", "Take a sip"][index],
                 editedSeconds: duration, recordingSeconds: duration, location: "Kitchen", props: "Glass",
                 placement: "At eye level", action: "Film the glass", words: index == 0 ? script.hook : "", voiceover: false,
                 onScreenText: "", simplerAlternative: "")
         }
+        let shots = singleShot ? [sampleShots[1]] : sampleShots
         let board = MiraStoryboard(sourceScriptID: script.id, requirementsRevision: 0, shots: shots, mappings: [])
         var project = MiraProject()
         project.title = idea.title

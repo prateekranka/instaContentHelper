@@ -1,7 +1,11 @@
+import { randomUUID } from 'node:crypto';
+import { globSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { PNG } from 'pngjs';
 import { test, type Device } from '@e2e-dev/mobile';
 import { expect, type App, type Locator, type Screen } from 'e2e';
 import { answerBrandInterview, denySpeechPermission, openLegacyIdeas, openPickedShotList } from './mira-e2-support';
-import { d2FixtureArguments, fixtureSessionArguments } from '../e2e.mira.config';
+import miraConfig, { d2FixtureArguments, fixtureSessionArguments } from '../e2e.mira.config';
 import { e3Brief, e3Deliverables } from './fixtures/mira-deal-brief';
 import { appIsRunning, backOut, closeKeyboard, dialogByText, expectFieldValue, fieldValue, mobileKeyboard, scrollToControl, swipeMobileControl, tapMenuItem, tapVisibleControl, waitForMobileApp } from './mobile-support';
 
@@ -33,13 +37,18 @@ async function launchMira(app: App, screen: Screen, device: Device, install = fa
 }
 
 async function tabControl(screen: Screen, name: string) {
-  const tab = screen.getByRole('tab', name, { exact: true });
-  if (await tab.count() > 0) return tab.first();
-  return screen.getByRole('tablist', 'Tab Bar', { exact: true }).getByRole('button', name, { exact: true });
+  const tabs = screen.getByRole('tablist', 'Tab Bar', { exact: true, visible: true });
+  const tab = tabs.getByRole('tab', name, { exact: true });
+  if (await tab.count() > 0) return tab;
+  return tabs.getByRole('button', name, { exact: true });
 }
 
 async function openTab(screen: Screen, name: string) {
-  await (await tabControl(screen, name)).tap();
+  const tabs = screen.getByRole('tablist', 'Tab Bar', { exact: true, visible: true });
+  if (!await tabs.isVisible()) await backOut(screen);
+  const tab = await tabControl(screen, name);
+  await expect(tab).toHaveCount(1);
+  await tab.tap();
 }
 
 async function sectionControl(screen: Screen, name: string) {
@@ -933,10 +942,12 @@ test('crash log', { tags: ['@consent'] }, async ({ app, screen, device }) => {
 async function bottomAboveTabs(app: App, screen: Screen, end: Locator, askId: string, label: string) {
   await scrollToControl(screen, end);
   const tabs = screen.getByRole('tablist', 'Tab Bar', { exact: true, visible: true });
-  const tabBox = await tabs.boundingBox();
   const askBox = await screen.getByTestId(askId).boundingBox();
   const box = await end.boundingBox();
-  expect(askBox.y + askBox.height).toBeLessThanOrEqual(tabBox.y);
+  if (['mira.ask.home', 'mira.ask.deals', 'mira.ask.brand'].includes(askId) || await tabs.isVisible()) {
+    const tabBox = await tabs.boundingBox();
+    expect(askBox.y + askBox.height).toBeLessThanOrEqual(tabBox.y);
+  }
   expect(box.y).toBeGreaterThan(0);
   expect(box.y + box.height).toBeLessThanOrEqual(askBox.y - 8);
   await app.screenshot(label);
@@ -1418,7 +1429,7 @@ for (const [instagram, override] of [
   });
 }
 
-test('E2 Home shows another idea and asks for pictures only for the Reel she makes', { tags: ['@home', '@reel', '@shots', '@d2'] }, async ({ app, screen, device }) => {
+test('E2 Home shows another idea and asks for pictures only for the Reel she makes', { tags: ['@ghost', '@home', '@reel', '@shots', '@d2'] }, async ({ app, screen, device }) => {
   const scenario = 'Demo E2 pick';
   await d2Fixture(scenario, { begin: true });
   await launchMira(app, screen, device);
@@ -1437,7 +1448,7 @@ test('E2 Home shows another idea and asks for pictures only for the Reel she mak
   await expect(reason).toHaveText('You can film this in one place with things you already have.');
   await app.screenshot('e2-pick-with-reason');
 
-  await tap(screen, screen.getByTestId('mira.pick.another'));
+  await sendAsk(screen, 'mira.ask.home', 'Show another idea');
   await expect.poll(async () => (await d2Fixture(scenario)).length).toBe(2);
   await d2Fixture(scenario, { card: 2, finish: true });
   await expect(title).toHaveText('A table by the window');
@@ -1642,6 +1653,45 @@ const joinedDealReel = { tags: [...joinedReel.tags, '@deals'] };
 
 const ghost = (screen: Screen, id: string) => screen.getByTestId(`mira.ghost.${id}`);
 const ghostPlayerButton = (screen: Screen, name: string) => screen.getByRole('button', name, { exact: true });
+async function ghostPixels(app: App, label: string) {
+  const screenshot = await app.screenshot(`${label}-${randomUUID().slice(0, 8)}`);
+  const [capture, ...others] = globSync(join(miraConfig.output, 'artifacts', '*', '*', '*', '*', screenshot));
+  expect(Boolean(capture) && others.length === 0).toBe(true);
+  return PNG.sync.read(readFileSync(capture));
+}
+
+function ghostCenter(image: PNG) {
+  const pixel = 4 * (Math.floor(image.height * 0.42) * image.width + Math.floor(image.width / 2));
+  return [...image.data.subarray(pixel, pixel + 3)];
+}
+
+function matchesColor(actual: number[], expected: number[]) {
+  return actual.every((value, index) => Math.abs(value - expected[index]) < 20);
+}
+
+function drawingShape(image: PNG) {
+  const middle: number[] = [];
+  for (let y = Math.floor(image.height * 0.30); y < image.height * 0.60; y++) {
+    for (let x = Math.floor(image.width * 0.2); x < image.width * 0.8; x++) {
+      middle.push(image.data[4 * (y * image.width + x)]);
+    }
+  }
+  const peak = middle.reduce((largest, value) => Math.max(largest, value), 0);
+  expect(peak).toBeGreaterThan(20);
+  const strokes = middle.map(value => value > peak / 2);
+  expect(strokes.filter(Boolean).length).toBeGreaterThan(middle.length * 0.05);
+  return { strokes, peak };
+}
+
+async function expectMovingClip(app: App, screen: Screen, shot: number) {
+  const clip = ghost(screen, `player.clip.${shot}`);
+  await expect(clip).toHaveCount(1);
+  await expect(clip).toHaveAccessibleName(`Clip for shot ${shot}`);
+  expect(matchesColor(ghostCenter(await ghostPixels(app, 'ghost-real-clip')), [38, 85, 149])).toBe(true);
+  await expect.poll(async () => matchesColor(ghostCenter(await ghostPixels(app, 'ghost-clip-playing')),
+    [31, 176, 127]), { timeout: 5_000, interval: 250 }).toBe(true);
+}
+
 async function expectGhostStill(screen: Screen, kind: 'AI picture' | 'Drawn frame', number: number) {
   const frame = ghost(screen, `player.frame.${number}`);
   await expect(frame).toHaveCount(1);
@@ -1695,34 +1745,41 @@ test('Ghost Reel plays a prepared Home pick in shot order without requesting pic
 
     await playGhost(screen, 'home');
     await expect(ghost(screen, 'player.hook')).toHaveText('Here’s how I start the day.');
-    await app.screenshot('ghost-home-player');
     await expectGhostStill(screen, 'AI picture', 1);
+    expect(matchesColor(ghostCenter(await ghostPixels(app, 'ghost-home-player')), [247, 206, 122])).toBe(true);
     await expect(ghost(screen, 'player.words')).toHaveText('Add the fruit slowly.');
     await expectGhostStill(screen, 'AI picture', 2);
+    expect(matchesColor(ghostCenter(await ghostPixels(app, 'ghost-second-picture')), [206, 122, 247])).toBe(true);
     await expect(ghostPlayerButton(screen, 'Pause')).toHaveCount(1);
     await ghostPlayerButton(screen, 'Pause').tap();
     await expect(ghostPlayerButton(screen, 'Play')).toHaveCount(1);
     await closeGhost(screen);
-    const [stats] = await d2Fixture(scenario);
-    expect(stats.starts).toBe(1);
-    expect(stats.optedIn).toBe(0);
+    const jobs = await d2Fixture(scenario);
+    expect(jobs.map(job => [job.starts, job.optedIn])).toEqual([[1, 0]]);
 
+    await expect(screen.getByTestId('mira.pick.another')).toHaveCount(0);
     await tap(screen, make);
+    await expect(screen.getByRole('tablist', 'Tab Bar', { exact: true, visible: true })).toHaveCount(0);
     await openPickedShotList(app, screen);
     const shots = ghost(screen, 'shots.play');
     await scrollToControl(screen, shots);
     await expect(shots).toBeVisible();
+    await expect(screen.getByRole('tablist', 'Tab Bar', { exact: true, visible: true })).toHaveCount(0);
     await expect(ghost(screen, 'shots.progress')).toHaveText('0 of 3 shots filmed');
     await app.screenshot('ghost-filming-strip');
   });
 
 test('Ghost Reel plays one matched clip and keeps the other shots as ghosts',
   { tags: ['@ghost', '@core'], video: 'on' }, async ({ app, screen, device }) => {
-    await openGhostDelivery(app, screen, device, ['-MCO_QA_GHOST_ONE_CLIP', '1']);
+    const oneClip = ['-MCO_QA_GHOST_ONE_CLIP', '1'];
+    await openGhostDelivery(app, screen, device, oneClip);
+    await expect(screen.getByRole('tablist', 'Tab Bar', { exact: true, visible: true })).toHaveCount(0);
     const progress = ghost(screen, 'clips.progress');
     await expect(progress).toHaveText('0 of 3 shots filmed');
     await tap(screen, e4Control(screen, 'fixtures'));
     await expect(progress).toHaveText('1 of 3 shots filmed', { timeout: 45_000 });
+    await launchMira(app, screen, device, false, [...e4Fixture, ...oneClip]);
+    await expect(progress).toHaveText('1 of 3 shots filmed');
     await expectDeliveryClip(screen, 2, 'E4FixtureShort');
     await expect(e4Control(screen, 'clip.1')).toHaveCount(0);
     await expect(e4Control(screen, 'clip.3')).toHaveCount(0);
@@ -1733,12 +1790,29 @@ test('Ghost Reel plays one matched clip and keeps the other shots as ghosts',
     await expect(screen.getByText('Shot 1 — not filmed yet', { exact: true })).toBeVisible();
     await app.screenshot('ghost-unfilmed-shot');
     await expectGhostStill(screen, 'Drawn frame', 1);
-    await expect(screen.getByRole('image', 'Clip for shot 2', { exact: true })).toBeVisible();
-    await app.screenshot('ghost-real-clip');
+    await expectMovingClip(app, screen, 2);
     await expect(screen.getByText('Shot 3 — not filmed yet', { exact: true })).toBeVisible();
     await expectGhostStill(screen, 'Drawn frame', 3);
     await closeGhost(screen);
     await expect(progress).toHaveText('1 of 3 shots filmed');
+  });
+
+test('Ghost Reel rewinds a one-shot clip when she taps Play again',
+  { tags: ['@ghost'], video: 'on' }, async ({ app, screen, device }) => {
+    await openGhostDelivery(app, screen, device, ['-MCO_QA_GHOST_ONE_SHOT', '1', '-MCO_QA_GHOST_ONE_CLIP', '1']);
+    const add = e4Control(screen, 'fixtures');
+    await expect(add).toHaveCount(1);
+    await tap(screen, add);
+    const play = ghost(screen, 'clips.play');
+    await scrollToControl(screen, play, 'up');
+    await expect(ghost(screen, 'clips.progress')).toHaveText('1 of 1 shot filmed');
+    await playGhost(screen, 'clips');
+    await expectMovingClip(app, screen, 1);
+    const replay = ghostPlayerButton(screen, 'Play again');
+    await expect(replay).toHaveCount(1);
+    await replay.tap();
+    await expectMovingClip(app, screen, 1);
+    await closeGhost(screen);
   });
 
 test('Ghost Reel uses existing shot drawings when an older Reel has no pictures',
@@ -1747,7 +1821,7 @@ test('Ghost Reel uses existing shot drawings when an older Reel has no pictures'
     await playGhost(screen, 'clips');
     await expectGhostStill(screen, 'Drawn frame', 1);
     await expect(screen.getByText('Shot 1 — not filmed yet', { exact: true })).toHaveCount(1);
-    await app.screenshot('ghost-drawn-fallback');
+    drawingShape(await ghostPixels(app, 'ghost-drawn-fallback'));
     await closeGhost(screen);
     const add = e4Control(screen, 'add');
     await scrollToControl(screen, add);
@@ -1758,12 +1832,28 @@ test('Ghost Reel uses still frames with fades and advances with Reduce Motion',
   { tags: ['@ghost'], video: 'on' }, async ({ app, screen, device }) => {
     await openGhostDelivery(app, screen, device, ['-MCO_QA_GHOST_REDUCE_MOTION', '1']);
     await playGhost(screen, 'clips');
-    await expect(device.locator('label=Pause value="Still pictures with fades"')).toHaveCount(1);
     await expectGhostStill(screen, 'Drawn frame', 1);
-    await app.screenshot('ghost-reduce-motion-first');
+    const hook = ghost(screen, 'player.hook');
+    await expect(hook).toHaveCount(1);
+    const first = drawingShape(await ghostPixels(app, 'ghost-reduce-motion-first'));
+    await expect(hook).toHaveCount(0);
+    const later = drawingShape(await ghostPixels(app, 'ghost-reduce-motion-later'));
+    await expectGhostStill(screen, 'Drawn frame', 1);
+    expect(later.strokes.length).toBe(first.strokes.length);
+    const shifted = first.strokes.filter((stroke, index) => stroke !== later.strokes[index]).length;
+    expect(shifted / first.strokes.length).toBeLessThan(0.001);
     await expect(screen.getByText('Shot 2 — not filmed yet', { exact: true })).toBeVisible();
     await expectGhostStill(screen, 'Drawn frame', 2);
     await app.screenshot('ghost-reduce-motion-next');
+    await expectGhostStill(screen, 'Drawn frame', 3);
+    let bright = 0;
+    await expect.poll(async () => {
+      bright = drawingShape(await ghostPixels(app, 'ghost-reduce-motion-last-shot')).peak;
+      return bright;
+    }).toBeGreaterThan(later.peak * 0.85);
+    await expect(ghostPlayerButton(screen, 'Play again')).toHaveCount(1);
+    const end = drawingShape(await ghostPixels(app, 'ghost-reduce-motion-end'));
+    expect(end.peak).toBeLessThan(bright * 0.6);
   });
 
 async function openSampleDelivery(app: App, screen: Screen, device: Device) {
@@ -2105,7 +2195,7 @@ test('E5 a failed note leaves Home available and sends no second start on reentr
   expect((await e5Fixture()).starts).toHaveLength(1);
 });
 
-test('E5 What worked sends the chosen post pattern and keeps it for another Home pick', { tags: ['@home', '@insights', '@d2'] }, async ({ app, screen, device }) => {
+test('E5 What worked sends the chosen post pattern and keeps it for another Home pick', { tags: ['@ghost', '@home', '@insights', '@d2'] }, async ({ app, screen, device }) => {
   await e5Fixture({ begin: true, action: 'none' });
   await openE5(app, screen, device);
   await expect(e5Note(screen)).toBeAttached();
@@ -2122,10 +2212,10 @@ test('E5 What worked sends the chosen post pattern and keeps it for another Home
   }
   await app.screenshot('e5-what-worked');
   await tap(screen, e5PostAction(screen, 1));
-  await scrollToControl(screen, screen.getByTestId('mira.pick.another'), 'up');
+  await scrollToControl(screen, screen.getByTestId('mira.pick.title'), 'up');
   await expect(e3Text(screen, 'A quiet breakfast')).toBeVisible();
   await app.screenshot('e5-what-worked-pick');
-  await tap(screen, screen.getByTestId('mira.pick.another'));
+  await sendAsk(screen, 'mira.ask.home', 'Show another idea');
   await expect(e3Text(screen, 'A table by the window')).toBeVisible();
   const { picks } = await e5Fixture();
   expect(picks.map(pick => pick.bestPostPatterns)).toEqual([['My walk before breakfast'], ['My walk before breakfast']]);

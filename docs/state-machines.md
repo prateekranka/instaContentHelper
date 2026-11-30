@@ -428,7 +428,9 @@ and the matching words and shots before presenting the pick. On Make, the store
 checks that the deal and checklist still match. A change resets the pick. The
 new Reel keeps the checklist revision and item IDs in its confirmed brief.
 The store opens Your words. Only the accepted pick gives the saved shot list a
-picture source.
+picture source. The ready pick holds any picture URLs returned with its job.
+Asking for another pick or resetting Home releases those URLs. Accepting the
+pick transfers the picture replies to the saved Reel's in-memory request state.
 
 | State | Allowed events | Next state | Next step |
 | --- | --- | --- | --- |

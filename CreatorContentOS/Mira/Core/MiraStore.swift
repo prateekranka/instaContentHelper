@@ -1030,7 +1030,7 @@ extension MiraStore {
             previous = nil
             prompt = request
             skipped = []
-        case .ready(let context, let last):
+        case .ready(let context, let last, _):
             previous = nil
             if request.isEmpty {
                 prompt = last.input.request
@@ -1071,9 +1071,7 @@ extension MiraStore {
                 let result = try await completeE2Job(job, service: service) { response in
                     self.sendPick(.progress(job.id, response.step))
                 }
-                if sendPick(.received(result.job)), let pictures = result.pictures {
-                    _ = transitionRequest(result.job.id, from: pictureRequest(result.job.id), .picturesReceived(pictures))
-                }
+                sendPick(.received(result))
             } catch {
                 guard !Task.isCancelled else { return }
                 let failure = e2Failure(error, job: job)
@@ -1083,7 +1081,7 @@ extension MiraStore {
     }
 
     func makePick() {
-        guard case .ready(let context, let job) = pickState, let board = job.output?.storyboard else { return }
+        guard case .ready(let context, let job, let pictures) = pickState, let board = job.output?.storyboard else { return }
         var reel = MiraProject()
         if let checklist = job.input.dealChecklist {
             guard let deal = activeDeal, deal.id == context.dealID, checklist == activeDealChecklist else {
@@ -1101,6 +1099,7 @@ extension MiraStore {
         let source = MiraShotPictureSource(jobID: job.id, shotIDs: Dictionary(
             uniqueKeysWithValues: board.shots.map { ($0.id, $0.id) }))
         guard reel.installIdea(from: job, pictureSource: source), sendPick(.make) else { return }
+        if !pictures.isEmpty { transitionRequest(job, .picturesReceived(pictures)) }
         if let index = document.projects.firstIndex(where: { $0.id == reel.id }) {
             document.projects[index] = reel
         } else {

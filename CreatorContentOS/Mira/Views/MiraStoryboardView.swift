@@ -29,7 +29,7 @@ struct MiraStoryboardView: View {
                 if project.shotsNeedUpdate {
                     Text("Mira needs to update the shots").font(.headline)
                 }
-                if !project.canFilm {
+                if !project.canFilm && tab != .home {
                     MiraInlineAction { mainAction(project) }
                 }
                 ForEach(Array(board.shots.enumerated()), id: \.element.id) { index, shot in
@@ -93,7 +93,7 @@ struct MiraStoryboardView: View {
                     Text("Brand requirements confirmed").font(.headline)
                 }
                 if project.canFilm {
-                    MiraInlineAction { mainAction(project) }
+                    if tab != .home { MiraInlineAction { mainAction(project) } }
                     NavigationLink(value: MiraRoute.done(projectID)) {
                         Text(MiraNextAction.prepareClips.title)
                     }.buttonStyle(.bordered)

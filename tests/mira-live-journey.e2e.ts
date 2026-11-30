@@ -63,6 +63,12 @@ const back = (screen: Screen) => screen.getByTestId('BackButton', { visible: tru
 const approve = (screen: Screen) => screen.getByTestId('mira.words.approve');
 const keyboardWindow = (screen: Screen) => screen.getByRole('window', 'Next keyboard', { exact: true });
 
+async function waitForNavigation(screen: Screen) {
+  const tabs = screen.getByRole('tablist', 'Tab Bar', { exact: true, visible: true });
+  await expect.poll(async () => await tabs.count() === 1 || await back(screen).count() === 1,
+    { timeout: 45_000 }).toBe(true);
+}
+
 async function launch(app: App, screen: Screen, device: Device) {
   const tabs = screen.getByRole('tablist', 'Tab Bar', { exact: true });
   await app.open();
@@ -71,18 +77,19 @@ async function launch(app: App, screen: Screen, device: Device) {
   } catch (error) {
     if (!(error instanceof Error && /is not running/.test(error.message))) throw error;
     await device.openApp('com.prateekranka.creatorcontenthelper', { relaunch: true, launchArguments });
-    await expect.poll(() => tabs.count(), { timeout: 15_000, interval: 1_000 }).toBe(1);
+    await waitForMobileApp(screen);
   }
   await expect(screen.getByTestId('sign-in.welcome')).not.toBeVisible();
   const verification = await dialogByText(screen, /Apple.Account Verification/);
   if (await verification.isVisible()) {
     await verification.getByRole('button', 'Not Now', { exact: true }).tap();
   }
-  await expect(tabs).toBeVisible({ timeout: 45_000 });
+  await waitForNavigation(screen);
 }
 
 async function tab(screen: Screen, name: string) {
   const tabs = screen.getByRole('tablist', 'Tab Bar', { exact: true });
+  if (!await tabs.isVisible()) await backOut(screen);
   const control = tabs.getByRole('tab', name, { exact: true });
   await (await control.count() ? control : tabs.getByRole('button', name, { exact: true })).tap();
 }
@@ -751,7 +758,7 @@ test('E2 live interview, brand doc, two picks and the chosen shot pictures', {
   await device.openApp('com.prateekranka.creatorcontenthelper', {
     relaunch: true, launchArguments: [...launchArguments, '-MCO_QA_INSTAGRAM_RESULTS', 'not-now'],
   });
-  await expect(screen.getByRole('tablist', 'Tab Bar', { exact: true })).toBeVisible({ timeout: 45_000 });
+  await waitForNavigation(screen);
   await root(screen, 'My Brand');
   const start = screen.getByTestId('mira.brand.start');
   await expect(start).toBeVisible();
@@ -775,14 +782,18 @@ test('E2 live interview, brand doc, two picks and the chosen shot pictures', {
   await reserveE2('pickIdea', 'Ask Home for one idea', 1, () => tapVisibleControl(screen, send));
   const title = screen.getByTestId('mira.pick.title');
   const reason = screen.getByTestId('mira.pick.reason');
-  const another = screen.getByTestId('mira.pick.another');
-  await expect(another).toBeVisible({ timeout });
+  const make = screen.getByTestId('mira.pick.make');
+  await expect(make).toBeAttached({ timeout });
   await expect(reason).toHaveText(/\S/);
   const first = await title.textContent();
   await app.screenshot('e2-live-first-pick');
 
-  await reserveE2('pickIdea', 'Show another idea once', 1, () => tapVisibleControl(screen, another));
-  await expect(another).toBeVisible({ timeout });
+  await prompt.fill('Show another idea');
+  await closeKeyboard(screen, prompt);
+  await expectFieldValue(prompt, 'Show another idea');
+  await expect(send).toHaveCount(1);
+  await reserveE2('pickIdea', 'Show another idea once', 1, () => tapVisibleControl(screen, send));
+  await expect(make).toBeAttached({ timeout });
   await expect(title).not.toHaveText(first ?? '');
   await expect(reason).toHaveText(/\S/);
   await app.screenshot('e2-live-another-idea');
@@ -882,7 +893,7 @@ test('E3 live pick uses the active reviewed deal after E2 integration', {
   await device.openApp('com.prateekranka.creatorcontenthelper', {
     relaunch: true, launchArguments: [...launchArguments, '-MCO_QA_INSTAGRAM_RESULTS', 'not-now'],
   });
-  await expect(screen.getByRole('tablist', 'Tab Bar', { exact: true })).toBeVisible({ timeout: 45_000 });
+  await waitForNavigation(screen);
   await root(screen, 'Home');
   await expect(e3DealLink(screen)).toBeAttached();
   const bar = screen.getByTestId('mira.ask.home', { visible: true });
@@ -989,8 +1000,7 @@ test('E5 live Home reads Instagram, reuses the daily note and follows its one ac
   test.skip(process.env.MIRA_E2E_E5_LIVE !== '1', 'Enable only for the E5 phone journey after the Keep checks.');
   reserveE5('dailyNote open');
   await device.openApp('com.prateekranka.creatorcontenthelper', { relaunch: true, launchArguments: e5LaunchArguments });
-  const tabs = screen.getByRole('tablist', 'Tab Bar', { exact: true });
-  await expect(tabs).toBeVisible({ timeout: 45_000 });
+  await waitForNavigation(screen);
   await root(screen, 'Home');
   const insights = text(screen, "How you're doing");
   await fit(screen, insights);
@@ -1040,10 +1050,9 @@ test('Smoke Keep preserves AI permission and the connected Instagram account', {
   tags: ['@consent', '@insights', '@phone-smoke', '@phone-only'],
 }, async ({ app, screen, device }) => {
   await device.openApp('com.prateekranka.creatorcontenthelper', { relaunch: true, launchArguments });
-  const tabs = screen.getByRole('tablist', 'Tab Bar', { exact: true });
   const verification = await dialogByText(screen, /Apple.Account Verification/);
   if (await verification.count()) await verification.getByRole('button', 'Not Now', { exact: true }).tap();
-  await expect(tabs).toBeAttached({ timeout: 45_000 });
+  await waitForNavigation(screen);
   await root(screen, 'Home');
   await button(screen, 'Profile').tap();
   const status = screen.getByText(/^(Allowed|Not decided yet|Not allowed yet|Review needed|Connect account)$/);

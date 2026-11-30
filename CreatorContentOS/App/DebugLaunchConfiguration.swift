@@ -20,6 +20,7 @@ enum DebugLaunchConfiguration {
         "MCO_QA_E4",
         "MCO_QA_E5_NOTE",
         "MCO_QA_GHOST_ONE_CLIP",
+        "MCO_QA_GHOST_ONE_SHOT",
         "MCO_QA_GHOST_REDUCE_MOTION",
         "MCO_QA_FIXTURE_CREATOR",
         "MCO_QA_INSTAGRAM_RESULTS",
