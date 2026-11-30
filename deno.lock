@@ -984,7 +984,12 @@
       "dependencies": [
         "npm:@e2e-dev/mobile@~0.9.2",
         "npm:e2e@0.15.2"
-      ]
+      ],
+      "overrides": {
+        "@e2e-dev/mobile": {
+          "agent-device": "0.21.42"
+        }
+      }
     }
   }
 }
