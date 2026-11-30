@@ -320,8 +320,9 @@ export async function fetchAccountSnapshot(
 ): Promise<AccountSnapshot> {
   const followersCount = await fetchFollowers(igUserID, accessToken);
   const reach7d = await fetchReach7d(igUserID, accessToken);
-  const media = await fetchRecentMedia(igUserID, accessToken).catch(() => null);
-  return { followersCount, reach7d, saves7d: media?.saves7d ?? null, topPosts: media?.topPosts };
+  const saves7d = await fetchRecentSaves(igUserID, accessToken).catch(() => null);
+  const topPosts = await fetchLatestPosts(igUserID, accessToken).catch(() => undefined);
+  return { followersCount, reach7d, saves7d, topPosts };
 }
 
 async function fetchFollowers(igUserID: string, accessToken: string): Promise<number | null> {
@@ -357,35 +358,32 @@ async function fetchReach7d(igUserID: string, accessToken: string): Promise<numb
 }
 
 /** Account-level "saves" does not exist; sum per-media `saved` over the last 7 days. */
-async function fetchRecentMedia(igUserID: string, accessToken: string) {
+async function fetchRecentSaves(igUserID: string, accessToken: string): Promise<number | null> {
   const since = Math.floor(Date.now() / 1000) - 7 * 24 * 60 * 60;
   const url = new URL(`${GRAPH}/${igUserID}/media`);
-  url.searchParams.set("fields", "timestamp,caption,like_count,comments_count,insights.metric(saved)");
+  url.searchParams.set("fields", "timestamp,insights.metric(saved)");
   url.searchParams.set("since", String(since));
   url.searchParams.set("access_token", accessToken);
-  let res = await fetch(url);
-  if (res.status === 400) {
-    url.searchParams.set("fields", "timestamp,insights.metric(saved)");
-    res = await fetch(url);
-  }
-  if (!res.ok) return null;
-  const json = await res.json() as {
-    data?: Array<{
-      caption?: string;
-      like_count?: number;
-      comments_count?: number;
-      insights?: { data?: Array<{ values?: Array<{ value?: number }> }> };
-    }>;
-  };
-  if (!json.data) return null;
+  const rows = await fetchMediaRows(url);
+  if (!rows) return null;
   let saves7d: number | null = null;
+  for (const media of rows) {
+    const values = media.insights?.data?.[0]?.values;
+    if (values) saves7d = (saves7d ?? 0) + values.reduce((sum, entry) => sum + (entry.value ?? 0), 0);
+  }
+  return saves7d;
+}
+
+async function fetchLatestPosts(igUserID: string, accessToken: string): Promise<PostInsight[] | undefined> {
+  const url = new URL(`${GRAPH}/${igUserID}/media`);
+  url.searchParams.set("fields", "caption,like_count,comments_count,insights.metric(saved)");
+  url.searchParams.set("limit", "10");
+  url.searchParams.set("access_token", accessToken);
+  const rows = await fetchMediaRows(url, "caption,like_count,comments_count");
+  if (!rows) return undefined;
   const topPosts: PostInsight[] = [];
-  for (const media of json.data) {
-    const savedValues = media.insights?.data?.[0]?.values;
-    if (savedValues) {
-      saves7d = (saves7d ?? 0) + savedValues.reduce((sum, entry) => sum + (entry.value ?? 0), 0);
-    }
-    const postSaves = (savedValues ?? []).flatMap(({ value }) => validCount(value) ? [value] : []);
+  for (const media of rows.slice(0, 10)) {
+    const postSaves = (media.insights?.data?.[0]?.values ?? []).flatMap(({ value }) => validCount(value) ? [value] : []);
     const saves = postSaves.length ? postSaves.reduce((sum, value) => sum + value, 0) : undefined;
     const caption = media.caption?.trim();
     const likes = validCount(media.like_count) ? media.like_count : undefined;
@@ -396,7 +394,25 @@ async function fetchRecentMedia(igUserID: string, accessToken: string) {
   }
   topPosts.sort((a, b) => (b.saves ?? -1) - (a.saves ?? -1) ||
     (b.likes ?? -1) - (a.likes ?? -1) || (b.comments ?? -1) - (a.comments ?? -1));
-  return { saves7d, topPosts: topPosts.slice(0, 5) };
+  return topPosts.slice(0, 5);
+}
+
+type MediaRow = {
+  caption?: string;
+  like_count?: number;
+  comments_count?: number;
+  insights?: { data?: Array<{ values?: Array<{ value?: number }> }> };
+};
+
+async function fetchMediaRows(url: URL, fallbackFields?: string): Promise<MediaRow[] | null> {
+  let res = await fetch(url);
+  if (res.status === 400 && fallbackFields) {
+    url.searchParams.set("fields", fallbackFields);
+    res = await fetch(url);
+  }
+  if (!res.ok) return null;
+  const json = await res.json() as { data?: MediaRow[] };
+  return json.data ?? null;
 }
 
 function validCount(value: number | undefined): value is number {
