@@ -1,47 +1,37 @@
-# Home starts with Today
+# Today's Reel on Home
 
-30 November 2026, IST. Tested revision `4f3e752bea4751ba098291107436adfa29dffe26`.
+30 November 2026 IST. Bobby's review replaces the earlier Home order on draft PR #53.
 
-## Results
+## Behavior
 
-The full two-simulator run recorded **42 passed, 0 failed, 0 skipped** from 03:11:08 to 03:34:34 IST (23 min 26 s).
+- Empty Home shows the question, request field, chips, and **Make today's Reel** from main. It hides the bottom box so there is one clear place to start.
+- Home with Reels in progress shows the existing Continue cards in the order from main. The bottom box says **What can you shoot for today's Reel?**. Its accessible name matches the placeholder.
+- The bottom box submits the typed request through the same action as **Make today's Reel**. The existing permission checks, single active pick, job limits, wait status, and result govern both controls.
+- Home keeps the draft when permission prevents dispatch. The bottom box cannot send an empty request or start a second pick while one is running. Switching tabs keeps the current pick in the Home session.
+- A Home feed with only deals keeps the layout from main and uses the bottom box. My Brand keeps **Ask Mira for a Reel idea**.
+- The three-card flow remains available through Profile → Plan step by step → Compare three ideas.
 
-| Sim Guard iPhone | Passed | Failed | Skipped |
-| --- | ---: | ---: | ---: |
-| 1 | 21 | 0 | 0 |
-| 2 | 21 | 0 | 0 |
+## Verification
 
-All eight source rules passed. Their proof rejected 19 historical source errors. The state-machine table check found zero mismatches.
+The Debug app built in Xcode 27.2 with the project bundle IDs. All eight source rules passed. The rule proof rejected 19 historical violations. The state tables matched all 26 Swift enums and 137 cases.
 
-The two-shard report and per-scenario artifacts are in `work/evidence/mira-sim-pair/20261129T214108Z.p3Kwtx/`.
+| Check | Time on 30 November 2026 IST | Result |
+| --- | --- | --- |
+| Debug simulator build | 10:46:22–10:48:20 | Passed |
+| Focused Home scenarios | 10:48:33–10:52:06 | 3 passed |
+| First two-iPhone round | 10:52:22–11:18:43 | 39 passed, 18 failed, 1 skipped |
+| Live Archive locator | 11:21:42–11:23:25 | 1 passed |
+| Rerun of failed cases | 11:23:40–11:32:57 | 17 passed, 1 failed |
+| Live Insights locators | 11:34:23–11:36:29 | 1 passed |
+| Corrected Insights case | 11:36:55–11:38:57 | 1 passed |
+| Full tagged round on iPhone 2 | 12:20:37–13:20:43 | 57 passed, 0 failed, 1 skipped |
 
-## Home behavior
+In the first paired round, the launcher exited and the fixture servers stopped. Seventeen cases lost their fixture connection. The Archive check matched two buttons. The corrected test archives the Deals sample before creating a separate Home sample. The remaining Insights failure looked for Saves below the viewport. The corrected test scrolls to each metric before checking its exact text.
 
-- The question, request field, chips, and **Make today's Reel** appear before the other Home cards.
-- The Make button stays in the page when the keyboard opens. All five chips stay clear of the button.
-- Continue opens the saved Reel. Returning to Home keeps the unsent request.
-- Home makes one pick through its existing action. The Make button is disabled while that request runs. The test verifies one progress control and one request start.
-- Compare three ideas still opens the existing three-card flow in Profile. The simulator tests cover all three cards and reopening a waiting batch.
-- The existing AI permission recovery appears next to the Home action.
+TesterArmy 0.15.2 ran the full selection on Sim Guard iPhone 2 with iOS 27.2. The tests ran from 12:22:02 to 13:20:40 IST. The launcher used a local copy of the pair script with a 90-minute test limit for the single-device run. The tag selection matched the complete simulator list after the runner excluded phone-only scenarios.
 
-## Simulator method
+The Profile Allow and Decline case requires a separate paired-account fixture. The simulator runner left that fixture off and skipped the case as expected. The tests used sample data, a local HTTPS fixture, and light appearance. Live AI usage was 0 text requests and 0 pictures.
 
-The Debug build used Xcode 27.2 (27B52) and the project bundle IDs. Both Sim Guard iPhones ran iOS 27.2 in light appearance. The run used TesterArmy 0.15.2, Mobile 0.9.2, and Agent Device 0.21.42.
+The Home screenshots show the empty state and the in-progress state before and after the keyboard opens. The Home test sent the typed request, reached the Today result, and opened the exact saved Reel through Continue. The simulator shut down and released its lease after the run.
 
-```sh
-scripts/mira-sim-pair.sh --app "$APP" --tag @home,@core
-```
-
-The Home selection covers the changed Home layout and the core journeys. The pair script excludes phone-only cases. Each simulator uses its own sample library, runner, and local HTTPS fixture. Live AI usage was 0 text requests and 0 pictures.
-
-The pair script's default bundle ID override gave the app and share extension the same ID. The simulator rejected that install. Building with the project IDs and passing the app with `--app` fixed the setup.
-
-Live locator checks confirmed that the question and the field have separate roles. The final tests scroll to lower Continue and deal actions before checking those controls. The case with a waiting three-card batch verifies that **Make today's Reel** stays visible and the same batch reopens.
-
-The first full run passed 41 of 42 cases. The Home insights test needed a scroll to its last comparison label. The corrected case passed on its own before the final tagged run used the same app build.
-
-## Media and scope
-
-The two 402 × 874 Home screenshots use the same unfinished Reel with the keyboard closed and open. They are in `~/.codex-runs/mira-t23c-20261130/shots/`. The draft pull request includes a short recording from the passing focused Home case.
-
-This round covers the light appearance at the standard text size. VoiceOver speech, the dark appearance, and the physical phone remain outside this proof. The phone round is pending.
+The phone round is pending. [Draft PR #53 and simulator recording](https://github.com/prateekranka/instaContentHelper/pull/53)

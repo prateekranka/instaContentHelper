@@ -44,9 +44,9 @@ The simulator script always excludes `@phone-only`. The API and older live suite
 
 Core checks:
 
-1. Home starts with the Today form while a Reel is in progress. Make works, and Continue opens the saved Reel.
+1. The Home bottom box makes today's Reel while a Reel is in progress. Continue opens the saved Reel.
 2. Home shows Continue and the Words action for each unfinished Reel.
-3. Home, Deals and My Brand show Ask Mira. My Brand can open an archived sample Reel.
+3. The Home, Deals and My Brand bottom boxes show their own prompts. My Brand can open an archived sample Reel.
 4. A sample Reel restores Words, the one-page shot list and the saved shot.
 5. The D2 wait screen follows server steps and opens the first ready card.
 6. The Projects shot list asks for word approval before filming.
