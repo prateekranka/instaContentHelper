@@ -689,6 +689,10 @@ struct MiraRootView: View {
                 .modifier(MiraInputScope())
         case .done(let id):
             MiraDeliveryView(store: store, projectID: id, media: dependencies.reelMedia, onWords: { showWords(id) },
+                onFilm: { index in
+                    store.moveShot(id, to: index)
+                    push(.shooting(id))
+                },
                 onCheck: { performDeliveryRequest(id, isNote: false) },
                 onWriteNote: { performDeliveryRequest(id, isNote: true) })
                 .safeAreaInset(edge: .bottom, spacing: 0) {

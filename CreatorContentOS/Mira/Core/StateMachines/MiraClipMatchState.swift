@@ -39,22 +39,32 @@ enum MiraClipMatchState {
         case .importClips(let board, let clips):
             var plan = next.plans[board.id] ?? MiraClipPlan()
             for clip in clips where !next.clips.contains(where: {
-                $0.id == clip.id || (clip.sourceID != nil && $0.sourceID == clip.sourceID)
+                $0.id == clip.id || (clip.sourceID != nil && $0.sourceID == clip.sourceID && $0.photoTrim == nil)
             }) {
                 next.clips.append(clip)
             }
-            let available = next.clips.filter { !plan.assignments.values.contains($0.id) }
+            let assignedSources = Set(next.clips.filter { plan.assignments.values.contains($0.id) }.compactMap(\.sourceID))
+            let available = next.clips.filter {
+                $0.photoTrim == nil && !plan.assignments.values.contains($0.id)
+                    && !($0.sourceID.map(assignedSources.contains) ?? false)
+            }
             match(available, to: board.shots, plan: &plan)
             next.plans[board.id] = plan
             return Self(record: next, board: board)
         case .assign(let shot, let clip, let board):
             guard board.shots.contains(where: { $0.id == shot }),
-                next.clips.contains(where: { $0.id == clip }) else { return nil }
+                let selected = next.clips.first(where: { $0.id == clip }) else { return nil }
             var plan = next.plans[board.id] ?? MiraClipPlan()
-            if let other = plan.assignments.first(where: { $0.value == clip })?.key, other != shot {
-                plan.assignments[other] = plan.assignments[shot]
+            let sameSource = Set(next.clips.filter {
+                $0.id == clip || (selected.sourceID != nil && selected.sourceID == $0.sourceID)
+            }.map(\.id))
+            if let other = plan.assignments.first(where: { $0.key != shot && sameSource.contains($0.value) })?.key {
+                let previous = plan.assignments[shot]
+                plan.assignments[other] = previous.flatMap { sameSource.contains($0) ? nil : $0 }
+                plan.finder?.weakShots.remove(other)
             }
             plan.assignments[shot] = clip
+            plan.finder?.weakShots.remove(shot)
             next.plans[board.id] = plan
             return Self(record: next, board: board)
         }

@@ -94,17 +94,32 @@ struct MiraReelMedia {
         var instructions: [AVMutableVideoCompositionInstruction] = []
         var overlays: [(String, CMTimeRange)] = []
         for cut in recipe.cuts {
-            let asset = AVURLAsset(url: url(for: cut.clip))
+            let asset: AVAsset
+            if cut.clip.photoTrim != nil {
+                guard let id = cut.clip.sourceID, let original = await MiraClipFinder.localAsset(id) else {
+                    throw MiraError.invalid("Mira cannot open \(cut.clip.name) in Photos. Pick that clip again.")
+                }
+                asset = original
+            } else {
+                asset = AVURLAsset(url: url(for: cut.clip))
+            }
             guard let source = try await asset.loadTracks(withMediaType: .video).first else {
                 throw MiraError.invalid("Mira cannot read \(cut.clip.name). Pick that clip again.")
             }
             let sourceRange = try await source.load(.timeRange)
             let planned = CMTime(seconds: Double(cut.seconds), preferredTimescale: 600)
-            guard sourceRange.duration.seconds + 0.05 >= planned.seconds else {
+            let available = cut.clip.photoTrim?.duration ?? sourceRange.duration.seconds
+            guard planned.seconds > 0, available.isFinite, available > 0, available + 0.05 >= planned.seconds,
+                sourceRange.duration.seconds.isFinite, sourceRange.duration.seconds > 0,
+                sourceRange.duration.seconds + 0.05 >= planned.seconds else {
                 throw MiraError.invalid("\(cut.clip.name) is too short for its shot.")
             }
-            let duration = CMTimeMinimum(sourceRange.duration, planned)
-            let range = CMTimeRange(start: sourceRange.start, duration: duration)
+            let duration = CMTimeMinimum(sourceRange.duration,
+                CMTimeMinimum(planned, CMTime(seconds: available, preferredTimescale: 600)))
+            let trimStart = cut.clip.photoTrim?.start ?? 0
+            let offset = CMTimeMinimum(sourceRange.duration - duration,
+                CMTime(seconds: trimStart.isFinite ? max(0, trimStart) : 0, preferredTimescale: 600))
+            let range = CMTimeRange(start: sourceRange.start + offset, duration: duration)
             try video.insertTimeRange(range, of: source, at: cursor)
             if let sourceAudio = try await asset.loadTracks(withMediaType: .audio).first {
                 let audioRange = try await sourceAudio.load(.timeRange).intersection(range)

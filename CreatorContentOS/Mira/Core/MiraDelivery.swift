@@ -8,12 +8,25 @@ struct MiraClip: Codable, Equatable, Identifiable, Sendable {
     let seconds: Double
     let createdAt: Date?
     let bytes: Int64
+    var photoTrim: MiraClipTrim?
 
+    var usableSeconds: Double { photoTrim?.duration ?? seconds }
     var filename: String { "\(id.uuidString).\(fileExtension)" }
+}
+
+struct MiraClipTrim: Codable, Equatable, Sendable {
+    let start: Double
+    let duration: Double
+}
+
+struct MiraClipFinderPlan: Codable, Equatable, Sendable {
+    var weakShots: Set<UUID> = []
+    var allowsMissingClips = false
 }
 
 struct MiraClipPlan: Codable, Equatable, Sendable {
     var assignments: [UUID: UUID] = [:]
+    var finder: MiraClipFinderPlan?
     var extraText: String?
     var export: MiraReelExport?
 }
@@ -226,10 +239,10 @@ extension MiraProject {
             !board.shots.isEmpty else { return nil }
         let cuts = board.shots.compactMap { shot -> MiraRenderRecipe.Cut? in
             guard let id = plan.assignments[shot.id], let clip = delivery?.clips.first(where: { $0.id == id }),
-                shot.editedSeconds > 0, clip.seconds + 0.05 >= Double(shot.editedSeconds) else { return nil }
+                shot.editedSeconds > 0, clip.usableSeconds + 0.05 >= Double(shot.editedSeconds) else { return nil }
             return .init(clip: clip, seconds: shot.editedSeconds, text: shot.onScreenText)
         }
-        guard cuts.count == board.shots.count else { return nil }
+        guard !cuts.isEmpty, cuts.count == board.shots.count || plan.finder?.allowsMissingClips == true else { return nil }
         return MiraRenderRecipe(cuts: cuts, hook: script?.hook ?? "",
             extraText: extraText ?? plan.extraText ?? "")
     }
