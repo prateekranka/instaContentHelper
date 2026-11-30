@@ -2048,6 +2048,41 @@ async function leaveCameraForClips(screen: Screen) {
   await tap(screen, screen.getByRole('button', 'Add your clips', { exact: true }));
 }
 
+test('Physical front camera records a reviewable take', { tags: ['@camera', '@phone-only'] }, async ({ app, screen, device }) => {
+  test.skip(process.env.MIRA_E2E_PHYSICAL_CAMERA !== '1', 'Select the prepared physical iPhone for this check.');
+  await openSampleCamera(app, screen, device, 'video');
+  const record = screen.getByTestId('mira.camera.record', { visible: true });
+  const permission = screen.getByTestId(/^kTCCService(?:Camera|Microphone|SpeechRecognition)-alert$/, { visible: true });
+  const denied = cameraControl(screen, 'permission');
+  await expect.poll(async () => await record.count() + await permission.count() + await denied.count(),
+    { timeout: 35_000 }).toBeGreaterThan(0);
+  if (await permission.count() || await denied.count()) {
+    await app.screenshot('camera-phone-access-gate');
+    throw new Error('The physical camera requires a permission decision. The test preserved the existing permission state.');
+  }
+  await expect(cameraControl(screen, 'shot')).toHaveText('Shot 1 of 3');
+  await expect(record).toBeEnabled();
+  await app.screenshot('camera-physical-preview');
+  const help = cameraControl(screen, 'help');
+  await expect(help).toHaveCount(1);
+  await help.tap();
+  await expect(cameraControl(screen, 'moreHelp')).toBeVisible();
+  await app.screenshot('camera-physical-framing-help');
+  await screen.getByRole('button', 'Done', { exact: true, visible: true }).tap();
+  const stop = screen.getByTestId('mira.camera.stop', { visible: true });
+  await expect.poll(async () => await record.count() + await stop.count()).toBeGreaterThan(0);
+  if (await record.count()) await record.tap();
+  await expect(stop).toBeVisible({ timeout: 25_000 });
+  await app.screenshot('camera-physical-recording');
+  await expect(cameraControl(screen, 'keep')).toBeVisible({ timeout: 55_000 });
+  await expect(cameraControl(screen, 'selectedTake')).toHaveText('Take 1');
+  await expect(cameraControl(screen, 'framingVerdict')).toBeVisible();
+  await tap(screen, screen.getByLabel('Play this take', { exact: true }));
+  await app.screenshot('camera-physical-take-review');
+  await cameraControl(screen, 'close').tap();
+  await expect(screen.getByRole('button', 'Film with Mira', { exact: true })).toBeAttached();
+});
+
 test('Camera gives a framing tip, films automatically, and keeps the clip after relaunch', { tags: ['@camera', '@core'], video: 'on' }, async ({ app, screen, device }) => {
   await openSampleCamera(app, screen, device, 'video');
   const tip = cameraControl(screen, 'tip');
