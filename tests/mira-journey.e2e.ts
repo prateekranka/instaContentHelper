@@ -1695,6 +1695,7 @@ async function checkSampleDelivery(screen: Screen) {
 
 async function sampleTrackerPending(screen: Screen, device: Device, field: 'Posted' | 'Brand told') {
   const tabs = screen.getByRole('tablist', 'Tab Bar', { exact: true });
+  if (!await tabs.isVisible()) await backOut(screen);
   const deals = tabs.getByRole('tab', 'Deals', { exact: true });
   const tab = await deals.count() ? deals : tabs.getByRole('button', 'Deals', { exact: true });
   await expect(tab).toHaveCount(1);
