@@ -1659,7 +1659,18 @@ async function joinSampleDelivery(app: App, screen: Screen, screenshot: string) 
   const player = e4Control(screen, 'player');
   await expect(player).toBeVisible({ timeout: 120_000 });
   await app.screenshot(screenshot);
-  const close = screen.getByRole('button', 'Close', { exact: true, visible: true });
+  const preview = screen.getByRole('window', 'Your Reel is ready', { exact: true });
+  const heading = preview.getByText('Your Reel is ready', { exact: true });
+  await expect(heading).toHaveCount(1);
+  const box = await heading.boundingBox();
+  if (!box) throw new Error('The preview heading has no bounds.');
+  const x = box.x + box.width / 2;
+  await screen.swipe({
+    from: { x, y: box.y + box.height / 2 },
+    to: { x, y: Math.max(1, box.y - box.height) },
+  });
+  await expect(player).toBeVisible();
+  const close = preview.getByRole('button', 'Close', { exact: true, visible: true });
   await expect(close).toHaveCount(1);
   await close.tap();
   await expect.poll(() => player.count(), { timeout: 30_000, interval: 1_000 }).toBe(0);

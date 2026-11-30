@@ -77,11 +77,12 @@ export async function dismissPopover(screen: Screen, sheet: Locator) {
   await expect(dimmed).toHaveCount(1);
   const [region, content] = await Promise.all([dimmed.boundingBox(), sheet.boundingBox()]);
   if (!region || !content) throw new Error('The share sheet or its dimmed area has no bounds.');
-  const bottom = Math.min(region.y + region.height, content.y);
-  expect(bottom).toBeGreaterThan(region.y);
+  const top = Math.max(region.y, content.y + content.height);
+  const bottom = region.y + region.height;
+  expect(bottom).toBeGreaterThan(top);
   await screen.tapAt({
     x: region.x + region.width / 2,
-    y: region.y + (bottom - region.y) * 2 / 3,
+    y: (top + bottom) / 2,
   });
   await expect.poll(() => sheet.count(), { timeout: 30_000, interval: 1_000 }).toBe(0);
 }

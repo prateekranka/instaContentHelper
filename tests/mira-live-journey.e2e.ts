@@ -166,7 +166,13 @@ async function todayKeyboard(app: App, screen: Screen, device: Device) {
   await expect(gym).toBeSelected();
   await field.tap();
   await expect(keyboard).toBeVisible();
-  await tapVisibleControl(screen, ten);
+  const makeBox = await pinnedMake.boundingBox();
+  expect(makeBox).not.toBeNull();
+  await scrollToControl(screen, ten, 'down', makeBox!.y);
+  await expect(ten).toHaveCount(1);
+  await expect(ten).toBeVisible();
+  await expect(ten).toBeEnabled();
+  await ten.tap();
   await expect(ten).toBeSelected();
   await expect(keyboard).not.toBeVisible();
   await expectFieldValue(field, `${prompt}, 10 minutes`);
