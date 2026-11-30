@@ -59,6 +59,13 @@ if ((dry)); then
   exit 0
 fi
 [[ -x node_modules/.bin/e2e ]] || fail 'Install the locked Node dependencies with npm ci.'
+locked_runner="$(jq -er '.packages["node_modules/agent-device"].version' package-lock.json)"
+cli_runner="$(node_modules/.bin/agent-device --version)" \
+  || fail 'Could not read the agent-device CLI version. Run npm ci.'
+engine_runner="$(npm ls agent-device --json | jq -er '.dependencies["@e2e-dev/mobile"].dependencies["agent-device"].version')" \
+  || fail 'Could not verify the agent-device version used by TesterArmy. Run npm ci.'
+[[ "$cli_runner" == "$locked_runner" && "$engine_runner" == "$locked_runner" ]] \
+  || fail "The lockfile requires agent-device $locked_runner. The CLI uses $cli_runner and TesterArmy uses $engine_runner. Run npm ci."
 run="$("$bin/evidence-path.sh" --root "$root/work/evidence" --label mira-sim-pair)"
 printf 'Evidence: %s\n' "$run"
 started=$SECONDS
