@@ -6,7 +6,7 @@ import { e3Brief, e3Deliverables } from './fixtures/mira-deal-brief';
 import { answerBrandInterview, openLegacyIdeas, openPickedShotList, miraTabControl } from './mira-e2-support';
 import {
   backOut, closeKeyboard, dialogByText, dismissPopover, expectFieldValue, fieldValue,
-  scrollToControl, swipeMobileControl, tapMenuItem, tapVisibleControl, waitForMobileApp,
+  scrollToControl, swipeMobileControl, tapMenuItem, tapVisibleControl, waitForMobileApp, waitForMobileApp,
 } from './mobile-support';
 import { launchArguments as e5LaunchArguments, passiveLaunchArguments as launchArguments } from '../e2e.mira.config';
 
@@ -1138,4 +1138,64 @@ test('Smoke opens and cancels Photos and joins sample clips in the E4 fixture', 
   await expect(screen.getByTestId('mira.delivery.player')).toBeVisible({ timeout: 120_000 });
   await app.screenshot('joined-sample-reel');
   await button(screen, 'Close').tap();
+});
+
+test('Ghost Reel plays a live Home pick before making a Reel', {
+  tags: ['@ghost', '@phone-only'],
+}, async ({ app, screen, device }) => {
+  const requestText = process.env.MIRA_E2E_GHOST_LIVE_PROMPT?.trim();
+  test.skip(!requestText, 'Set the approved live phone prompt for this scenario.');
+  const textLimit = Number(process.env.MIRA_E2E_LIVE_REQUEST_LIMIT);
+  const pictureLimit = Number(process.env.MIRA_E2E_LIVE_PICTURE_LIMIT);
+  if (process.env.MIRA_E2E_GHOST_LIVE_BOUND !== '3:0' || !process.env.MIRA_E2E_LIVE_LEDGER_DIR
+      || !Number.isInteger(textLimit) || textLimit > 18 || !Number.isInteger(pictureLimit) || pictureLimit > 30) {
+    throw new Error('Verify the deployed Home pick bound and set the round ledger before dispatch.');
+  }
+  await device.openApp('com.prateekranka.creatorcontenthelper', {
+    relaunch: true, launchArguments: [...launchArguments, '-MCO_QA_INSTAGRAM_RESULTS', 'not-now'],
+  });
+  await waitForMobileApp(screen);
+  const verification = await dialogByText(screen, /Apple.Account Verification/);
+  if (await verification.count()) await verification.getByRole('button', 'Not Now', { exact: true }).tap();
+  await root(screen, 'Home');
+  const ready = screen.getByTestId('mira.pick.make');
+  await expect(ready).toHaveCount(0);
+  const ask = screen.getByTestId('mira.ask.home', { visible: true });
+  const usingAsk = await ask.count() === 1;
+  const field = usingAsk ? ask : screen.getByTestId('mira.today.request', { visible: true });
+  const send = usingAsk ? button(screen, 'Send to Mira') : screen.getByTestId('mira.today.make');
+  await expect(field).toHaveCount(1);
+  await field.fill(requestText!);
+  await expectFieldValue(field, requestText!);
+  await closeKeyboard(screen, field);
+  await expect(send).toHaveCount(1);
+  await expect(send).toBeVisible();
+  await expect(send).toBeEnabled();
+
+  const entries = recorded();
+  expect(entries.reduce((sum, entry) => sum + (entry.calls ?? 0), 0) + 3).toBeLessThanOrEqual(textLimit);
+  expect(entries.reduce((sum, entry) => sum + (entry.pictureSlots ?? 0), 0)).toBeLessThanOrEqual(pictureLimit);
+  const log = (event: object) => appendFileSync(ledgerPath,
+    `${JSON.stringify({ at: new Date().toISOString(), ...event })}\n`, { mode: 0o600 });
+  log({ action: 'reserve', request: requestText, operation: 'pickIdea', calls: 3, pictureSlots: 0 });
+  await send.tap();
+  log({ action: 'tap returned' });
+  await waitForOutput(screen, ready, 'The live Home pick must reach its ready card.');
+  log({ action: 'ready' });
+
+  const play = button(screen, 'Play Reel preview');
+  await expect(play).toHaveCount(1);
+  if (!await play.isVisible()) await scrollToControl(screen, play, 'either');
+  await expect(play).toBeVisible();
+  await app.screenshot('ghost-live-home-drawing');
+  await play.tap();
+  const player = screen.getByTestId('mira.ghost.player.title');
+  await expect(player).toBeVisible();
+  await expect(screen.getByRole('image', /^Drawn frame for shot \d+$/, { visible: true })).toHaveCount(1);
+  await app.screenshot('ghost-live-player-drawing');
+  const close = screen.getByTestId('mira.ghost.player.close');
+  await expect(close).toHaveCount(1);
+  await close.tap();
+  await expect(player).not.toBeVisible();
+  await expect(ready).toHaveCount(1);
 });
