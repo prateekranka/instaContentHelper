@@ -35,6 +35,7 @@
 		51A6A595070D5DC95FDA256D /* AIConsentStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9871F3B2098E250290FE0D0 /* AIConsentStore.swift */; };
 		5314DE62C6FFF68E1A794CD8 /* MiraTaskStep.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26A85E82A600EB77F5D37E57 /* MiraTaskStep.swift */; };
 		5560214EF1D18DEA01420211 /* MiraStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DCF863F47EA114FB9C80FE9 /* MiraStore.swift */; };
+		5B0B12CB43D16B083A3667B0 /* MiraHistoryViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2593C3029C2C5BF4F540066 /* MiraHistoryViews.swift */; };
 		5CE93B38A37B8360D7F7B164 /* MiraDealsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E91807A51D48EF66208D3AA5 /* MiraDealsView.swift */; };
 		5E2447A4001429D09BDD46BB /* SupabaseClientFactory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99D8093F95A3FBAF1E2138BF /* SupabaseClientFactory.swift */; };
 		63A830B08C6D64ACE37F1A35 /* SupabaseDTOs.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9168AA818D4223159226D66 /* SupabaseDTOs.swift */; };
@@ -64,6 +65,7 @@
 		AD09076EA6D578C49EDB0A9D /* MiraInsightsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C890F77F3C3184AB506E9C68 /* MiraInsightsService.swift */; };
 		AFD0AB8C65993C7DE5AE5D05 /* MiraShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 0207A60403E00105EA561DD2 /* MiraShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		B08008609B240EAB892F2007 /* AppRepositories.swift in Sources */ = {isa = PBXBuildFile; fileRef = 901CA42E68495333D010A290 /* AppRepositories.swift */; };
+		B1AF2137671A6EF328BC6635 /* MiraHistoryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE7B660A4985E22E1607FD97 /* MiraHistoryService.swift */; };
 		B3BC133C4E17918A8B4DA2B4 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11ADF2B693A8CFF7257A50E4 /* AppState.swift */; };
 		BC60BA0D8DF77CF68858BC85 /* MiraDealFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D7E63562924F532A219394F /* MiraDealFixture.swift */; };
 		BC7F8D5328F9F81085E4FE2D /* MiraInsightsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EEED4284DAD301C114E46EFB /* MiraInsightsView.swift */; };
@@ -166,6 +168,7 @@
 		A9168AA818D4223159226D66 /* SupabaseDTOs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SupabaseDTOs.swift; sourceTree = "<group>"; };
 		A9871F3B2098E250290FE0D0 /* AIConsentStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIConsentStore.swift; sourceTree = "<group>"; };
 		B205417383E0F5C551658045 /* MiraSupportingViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraSupportingViews.swift; sourceTree = "<group>"; };
+		B2593C3029C2C5BF4F540066 /* MiraHistoryViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraHistoryViews.swift; sourceTree = "<group>"; };
 		B3FAD5981626F4C151D287CD /* MiraRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraRootView.swift; sourceTree = "<group>"; };
 		B78DEF2B8258D528779DC9BB /* AuthenticationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthenticationService.swift; sourceTree = "<group>"; };
 		B82B8C51789A80CE5C4FD227 /* AppServices+AIConsent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppServices+AIConsent.swift"; sourceTree = "<group>"; };
@@ -201,6 +204,7 @@
 		F53105764375F127EC73D236 /* MiraDeliveryFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraDeliveryFixture.swift; sourceTree = "<group>"; };
 		F806BD770BCF95D2129A86A3 /* MiraDeliveryBriefState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraDeliveryBriefState.swift; sourceTree = "<group>"; };
 		F82CBF2CD061F2F59EF75898 /* MiraHomeInsightsState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraHomeInsightsState.swift; sourceTree = "<group>"; };
+		FE7B660A4985E22E1607FD97 /* MiraHistoryService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiraHistoryService.swift; sourceTree = "<group>"; };
 		FEC8DC58428F1699BEB425D7 /* RuntimeConfigurationStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuntimeConfigurationStore.swift; sourceTree = "<group>"; };
 		FF707A0EDF15BE1081E06761 /* AuthenticationDTOs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthenticationDTOs.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -241,6 +245,7 @@
 			isa = PBXGroup;
 			children = (
 				D408E06E2730A2D09D8AD0FF /* MiraGenerationService.swift */,
+				FE7B660A4985E22E1607FD97 /* MiraHistoryService.swift */,
 				C890F77F3C3184AB506E9C68 /* MiraInsightsService.swift */,
 				F1877A114EB8B1BED0B2E289 /* MiraReelMedia.swift */,
 				E29B9891DB234F20D667E9D1 /* MiraSpeechInput.swift */,
@@ -371,6 +376,7 @@
 				E91807A51D48EF66208D3AA5 /* MiraDealsView.swift */,
 				D028864CB33976AF5CB75F14 /* MiraDeliveryView.swift */,
 				A111C91F49A6C8DB19C4BB28 /* MiraDesign.swift */,
+				B2593C3029C2C5BF4F540066 /* MiraHistoryViews.swift */,
 				A25D388DB0C7D6B676BA5993 /* MiraHomeInsightsCards.swift */,
 				4E72863353E6E827DCDCF11C /* MiraHomePickCard.swift */,
 				EEED4284DAD301C114E46EFB /* MiraInsightsView.swift */,
@@ -639,6 +645,8 @@
 				64BADE99388C0D9A4B163223 /* MiraE2Models.swift in Sources */,
 				AA13F97A9A7FDB8163B2BDAF /* MiraFixtures.swift in Sources */,
 				D81B0CA7DC6FB17219C029E6 /* MiraGenerationService.swift in Sources */,
+				B1AF2137671A6EF328BC6635 /* MiraHistoryService.swift in Sources */,
+				5B0B12CB43D16B083A3667B0 /* MiraHistoryViews.swift in Sources */,
 				E77ADB8E67277DF6BFACB1B4 /* MiraHomeFeed.swift in Sources */,
 				FEA7AA59080A9A720B9555AC /* MiraHomeInsightsCards.swift in Sources */,
 				F99D01B09375638C85A4A55B /* MiraHomeInsightsState.swift in Sources */,

@@ -67,6 +67,10 @@ export async function handleInstagramDisconnectRequest(
     return jsonResponse({ error: "disconnect_failed" }, 500);
   }
 
+  await admin.rpc("mira_history_pause", {
+    p_workspace: session.workspaceID,
+    p_creator: creatorID,
+  });
   return jsonResponse({ connected: false });
 }
 

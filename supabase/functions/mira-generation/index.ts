@@ -14,6 +14,7 @@ import {
   type TodayStep,
 } from "./contracts.ts";
 import { leaseSeconds, providerDeadline } from "./job-policy.ts";
+import { readHistoryGuidance } from "../mira-history/guidance.ts";
 import { isPhaseEInput } from "./phase-e.ts";
 import { generate } from "./provider.ts";
 import { pictureCount, shotPictures } from "./shot-pictures.ts";
@@ -277,7 +278,14 @@ async function runJob(
         .gt("lease_until", new Date().toISOString());
       if (result.error) console.error(`mira_step_persist_failed ${id}`);
     };
-    output = await generator(input, env, signal, undefined, onStep);
+    const history =
+      ["pickIdea", "script", "reviseScript"].includes(input.operation)
+        ? await readHistoryGuidance(admin, row.workspace_id, row.creator_id)
+        : undefined;
+    signal.throwIfAborted();
+    output = history?.length
+      ? await generator(input, env, signal, undefined, onStep, history)
+      : await generator(input, env, signal, undefined, onStep);
   } catch (error) {
     const transient = error instanceof Error &&
       (error.message === "transient_provider_error" ||

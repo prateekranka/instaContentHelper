@@ -879,3 +879,28 @@ The first request for pictures on a completed, enabled card can reserve each sho
 The picture API returns `pending` during generation or when it cannot sign a ready picture's link. The table describes the API contract. The client must opt in to show the previews.
 
 The shared TLA+ suite covers bounded S1 and D2 behavior. [Phase E evidence](mira-evidence/2026-11-28-phase-e-server.md) covers its additional limits and Daily Note rules.
+
+## Instagram history job
+
+The server holds one job for each creator and connected Instagram account. A job
+can advance while the app is closed. A scheduled request checks for due work.
+A short lease gives one worker the right to change the current step.
+
+| State | Event and result | Next step |
+| --- | --- | --- |
+| `posts` | Read one page from Instagram. Save posts and the next cursor. | Repeat or go to `insights`. |
+| `insights` | Save each post's available numbers and update the progress count. | Repeat or go to `comments`. |
+| `comments` | Read a text sample for each current post. Record a skip if Instagram denies comment access. | Go to `rank`. |
+| `rank` | Rank eligible Reels and save their identifiers. | Go to `niche` for the first run or `watch` for a daily run. |
+| `niche` | Wait for approval when there are suggestions. Score approved accounts in small groups. | Repeat or go to `watch`. |
+| `watch` | Reserve a Reel attempt before dispatch. Save the note or advance after an interrupted attempt. | Repeat or go to `summary`. |
+| `summary` | Reserve the summary call. Publish valid points with the creator's examples. Keep creator corrections. | Go to `complete`. |
+| `complete` | Wait until the next daily or approved weekly refresh is due. | Go to `posts` or `niche`. |
+
+A separate consent decision controls eligibility. A worker claims only an allowed
+job with current history consent. Before OpenAI dispatch it checks the lease,
+the consent, the member, and the Instagram connection again. A withdrawal
+invalidates the lease. A reserved call can remain spent if the worker stops
+before it saves a result. A connection error delays the same step until a later
+attempt or a reconnect. The bounded [MiraHistory model](../specs/tla/MiraHistory.tla)
+checks consent, claim loss, and reservations for one run.

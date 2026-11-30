@@ -12,6 +12,7 @@ type JsonGenerationRequest = {
   schema: Record<string, unknown>;
   signal: AbortSignal;
   onText?: (delta: string) => Promise<void>;
+  imageDataURLs?: string[];
 };
 
 export interface MiraGenerationAdapter {
@@ -24,8 +25,23 @@ function completionAdapter(
   fetchFn: typeof fetch,
 ): MiraGenerationAdapter {
   return {
-    async generateJson({ system, input, schema, signal, onText }) {
+    async generateJson(
+      { system, input, schema, signal, onText, imageDataURLs },
+    ) {
       const stream = provider.provider === "openai";
+      if (imageDataURLs?.length && (!stream || imageDataURLs.length > 6)) {
+        throw Error("provider_images_unavailable");
+      }
+      const text = JSON.stringify(input);
+      const content = imageDataURLs?.length
+        ? [
+          { type: "text", text },
+          ...imageDataURLs.map((url) => ({
+            type: "image_url",
+            image_url: { url, detail: "low" },
+          })),
+        ]
+        : text;
       const base = provider.provider === "openai"
         ? "https://api.openai.com/v1"
         : (provider.baseURL ?? "https://api.deepseek.com").replace(/\/$/, "");
@@ -41,7 +57,7 @@ function completionAdapter(
           ...(stream ? { stream: true } : {}),
           messages: [{ role: "system", content: system }, {
             role: "user",
-            content: JSON.stringify(input),
+            content,
           }],
           response_format: provider.provider === "openai"
             ? {
@@ -73,9 +89,9 @@ function completionAdapter(
       }
       if (stream) return await readCompletion(response, onText);
       const body = await response.json();
-      const content = body.choices?.[0]?.message?.content;
-      if (typeof content !== "string") throw Error("invalid_provider_response");
-      return JSON.parse(content);
+      const result = body.choices?.[0]?.message?.content;
+      if (typeof result !== "string") throw Error("invalid_provider_response");
+      return JSON.parse(result);
     },
   };
 }

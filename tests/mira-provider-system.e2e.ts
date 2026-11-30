@@ -652,6 +652,35 @@ test('the deployed Mira endpoint generates three Today cards in one parallel run
 });
 
 const pickInput = { ...input, operation: 'pickIdea', request: injection, avoid: [] };
+test('history guidance reaches ideas and words only for the allowed Instagram account', { tags: ['@history'] }, async () => {
+  const words = {
+    ...input, operation: 'script', idea: {
+      id: crypto.randomUUID(), title: 'Breakfast', hook: 'Show breakfast', visual: 'Show the bowl',
+      fit: 'Fits the morning', filmingMinutes: 5, setup: 'A steady shelf',
+    },
+  };
+  const requests = [
+    ['e-history-allowed', pickInput, true],
+    ['e-history-allowed', words, true],
+    ['e-history-declined', pickInput, false],
+    ['e-history-switched', pickInput, false],
+  ] as const;
+  for (const [mode, payload, allowed] of requests) {
+    const id = crypto.randomUUID();
+    const before = (await observations()).calls.length;
+    expect((await call(id, 'start', 'openai', mode, true, true, payload)).status).toBe(200);
+    expect((await call(id, 'status', 'openai', mode)).body.job.state).toBe('succeeded');
+    const dispatched = (await observations()).calls.slice(before);
+    expect(dispatched).toHaveLength(1);
+    const messages = dispatched[0].payload?.messages as { role: string; content: string }[];
+    const detail = JSON.parse(messages[1].content);
+    expect(detail.operation).toBe(payload.operation);
+    expect(detail.whatWorksForYou).toEqual(allowed ? ['Open on the finished dish.'] : undefined);
+    expect(messages[1].content).not.toContain('Fixture private example');
+    expect(messages[1].content).not.toContain('instagram.com/p/fixture/');
+  }
+});
+
 const phaseERequests = { ...phaseEInputs, pickIdea: pickInput };
 const phaseEOperations = Object.keys(phaseERequests) as (keyof typeof phaseERequests)[];
 

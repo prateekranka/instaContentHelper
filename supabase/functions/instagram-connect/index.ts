@@ -73,14 +73,25 @@ export async function handleInstagramConnectRequest(
 
   let tokens;
   try {
-    tokens = await exchangeCodeForTokens({ code, appID, appSecret, redirectURI });
+    tokens = await exchangeCodeForTokens({
+      code,
+      appID,
+      appSecret,
+      redirectURI,
+    });
   } catch (error) {
     // Expected outcomes the app explains to the creator, so 200 + error code.
     if (error instanceof InstagramAccountNotLinkedError) {
-      return jsonResponse({ connected: false, error: "instagram_account_not_linked" });
+      return jsonResponse({
+        connected: false,
+        error: "instagram_account_not_linked",
+      });
     }
     if (error instanceof InstagramPermissionError) {
-      return jsonResponse({ connected: false, error: "instagram_permission_denied" });
+      return jsonResponse({
+        connected: false,
+        error: "instagram_permission_denied",
+      });
     }
     return jsonResponse({ error: "instagram_connect_failed" }, 502);
   }
@@ -103,6 +114,14 @@ export async function handleInstagramConnectRequest(
   if (upsertError) {
     return jsonResponse({ error: "connection_store_failed" }, 500);
   }
+
+  await admin.from("mira_history_jobs").update({
+    comments_checked_at: null,
+    next_step_at: new Date().toISOString(),
+    issue: null,
+  }).eq("workspace_id", session.workspaceID).eq("creator_id", creatorID)
+    .eq("instagram_id", tokens.igUserID).eq("decision", "allowed")
+    .or("comments_missing.eq.true,issue.eq.instagram_reconnect");
 
   return jsonResponse({
     connected: true,

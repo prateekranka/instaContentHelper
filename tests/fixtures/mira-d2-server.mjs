@@ -9,6 +9,7 @@ const tls = process.env.MIRA_D2_FIXTURE_TLS_DIR;
 let origin = process.env.MIRA_E2E_D2_ENDPOINT;
 const jobs = new Map();
 let e5;
+let history;
 const preview = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAADYAAABgCAIAAADZ8BZgAAAAw0lEQVR4nO3OsQ0CQQxE0SuFniiBAIkS6I0WaIeUhBS4tX1aa/WkH8+87XS7Nm+bLkBERETsFSJilxARu4SI2CXEJsTX8/6t+cQfuEJokLgTVwKNEAO+jHKYGPaFlWPEpC+mXItY4gsoFyIW+kaViIiIiIgxYq1y/+lyxCrl0OOKxLxy9C5CzCgDX0FiTBk7ihOHoJmLLPEvND9eQzw6RMQuISJ+elzOR4eIiIiIiIiIiIiIiIiIiIiIiIiIiIiIOJn4BkTalCNcrb77AAAAAElFTkSuQmCC', 'base64');
 
 function output(input, card) {
@@ -83,6 +84,71 @@ function dailyNote(body, response) {
   return json(response, { job: { ...e5.job, state, output: e5.fail ? undefined : e5.job.output } });
 }
 
+function historyControl(body, response) {
+  if (body.begin) {
+    history = {
+      state: {
+        available: true, decision: 'pending', stage: null, processed: 0, total: 0,
+        commentsMissing: false, points: [], revision: 0, candidates: [], poolPending: false, issue: null,
+      },
+      missingComments: body.missingComments === true,
+      suggestPool: body.suggestPool === true,
+      requests: [],
+      runStarts: 0,
+      providerBatches: 0,
+      commentReads: 0,
+    };
+  }
+  if (!history) return json(response, {}, 404);
+  if (body.suggest) {
+    if (!history.suggestPool || history.state.stage !== 'insights') return json(response, {}, 409);
+    Object.assign(history.state, {
+      stage: 'niche', processed: history.state.total, candidates: ['fixture_stride_training', 'fixture_sled_club'],
+      poolPending: true,
+    });
+  }
+  if (body.finish) {
+    if (!['insights', 'niche'].includes(history.state.stage) || history.state.poolPending) return json(response, {}, 409);
+    history.state.stage = 'complete';
+    history.state.processed = history.state.total;
+    history.state.commentsMissing = history.missingComments;
+    history.state.points = [
+      { text: 'Show the full exercise in the first shot.', example: 'My first sled push', exampleURL: 'https://www.instagram.com/reel/E6SledPush/' },
+      { text: 'Share one small step people can try today.', example: 'A stronger warm-up', exampleURL: 'https://www.instagram.com/reel/E6WarmUp/' },
+      { text: 'Keep the opening sentence short.', example: 'Three rounds at the gym', exampleURL: 'https://www.instagram.com/reel/E6ThreeRounds/' },
+    ];
+    history.state.revision = 1;
+    history.providerBatches += 1;
+    if (!history.missingComments) history.commentReads += 1;
+  }
+  return json(response, history);
+}
+
+function historyRequest(body, response) {
+  if (!history) return json(response, {}, 404);
+  history.requests.push(body);
+  const state = history.state;
+  if (body.action === 'allow' && state.decision !== 'allowed') {
+    if (body.consentVersion !== 1) return json(response, { error: 'invalid_consent_version' }, 409);
+    Object.assign(state, { decision: 'allowed', stage: 'insights', processed: 40, total: 212 });
+    history.runStarts += 1;
+  } else if (body.action === 'decline' && state.decision === 'pending') {
+    state.decision = 'declined';
+  } else if (body.action === 'approvePool' && state.poolPending) {
+    state.poolPending = false;
+  } else if (body.action === 'change') {
+    const point = state.points[body.index];
+    if (!point || state.revision !== body.revision || typeof body.text !== 'string' || !body.text.trim()) {
+      return json(response, { error: 'invalid_change' }, 409);
+    }
+    point.text = body.text.trim();
+    state.revision += 1;
+  } else if (!['status', 'allow', 'decline'].includes(body.action)) {
+    return json(response, { error: 'invalid_history_action' }, 400);
+  }
+  return json(response, state);
+}
+
 async function handle(request, response) {
   const path = new URL(request.url, 'http://fixture.invalid').pathname;
   const parts = path.split('/');
@@ -104,6 +170,7 @@ async function handle(request, response) {
   for await (const part of request) raw += part;
   const body = JSON.parse(raw);
   if (path === '/control') {
+    if (body.scenario === 'E6') return historyControl(body, response);
     if (body.scenario === 'E5') {
       if (body.begin) e5 = { action: body.action, insights: body.insights, fail: body.fail, seedRevision: body.seedRevision,
         calls: 0, starts: [], statuses: [], picks: [] };
@@ -127,6 +194,7 @@ async function handle(request, response) {
         dealChecklist: entry.job.input.dealChecklist };
     }));
   }
+  if (path.endsWith('/functions/v1/mira-history')) return historyRequest(body, response);
   if (path.endsWith('/functions/v1/instagram-insights') && e5) {
     if (e5.insights === 'missing') return json(response, { state: 'no_data' });
     if (e5.insights === 'legacy') {
