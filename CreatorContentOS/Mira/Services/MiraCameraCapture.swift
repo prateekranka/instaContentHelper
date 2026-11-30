@@ -41,16 +41,19 @@ final class MiraCameraCapture {
     var onFraming: ((MiraCameraCue?) -> Void)?
     var onWords: ((String) -> Void)?
     var onSpeechUnavailable: (() -> Void)?
-    var onInterruption: (() -> Void)?
+    var onInterruption: ((URL?) -> Void)?
 
     private var pipeline: MiraCameraCapturePipeline?
     private var openAttempt: UUID?
-    private var closeTask: Task<Void, Never>?
+    private static var closingSession: Task<Void, Never>?
+    private var interrupting = false
+    private var backgroundTime: UIBackgroundTaskIdentifier = .invalid
     private var previewSize: CGSize = .zero
     private var speechLocale: String?
     private var observations: [any NSObjectProtocol] = []
-    private var savedAudio: (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)?
+    private static var savedAudio: (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)?
     private var microphoneActive = false
+    private var tipAudioActive = false
     private static var audioOwner: UUID?
     private let audioID = UUID()
     #if DEBUG && targetEnvironment(simulator)
@@ -59,13 +62,25 @@ final class MiraCameraCapture {
 
     static var showsCamera: Bool {
         #if targetEnvironment(simulator)
-        Self.fixtureChoice == "video" || Self.fixtureChoice == "denied"
+        Self.fixtureChoice == "video" || Self.fixtureChoice == "denied" || Self.fixtureChoice == "photos-denied"
         #else
         true
         #endif
     }
 
-    var isFixture: Bool { Self.fixtureChoice == "video" }
+    var isFixture: Bool { Self.fixtureChoice == "video" || Self.fixtureChoice == "photos-denied" }
+
+    func activateTipAudio() -> Bool {
+        let audio = AVAudioSession.sharedInstance()
+        guard !isFixture, Self.audioOwner == audioID, audio.category == .ambient else { return false }
+        do {
+            try audio.setActive(true)
+            tipAudioActive = true
+            return true
+        } catch {
+            return false
+        }
+    }
 
     private static var fixtureChoice: String? {
         #if DEBUG && targetEnvironment(simulator)
@@ -79,7 +94,7 @@ final class MiraCameraCapture {
         close()
         let id = UUID()
         openAttempt = id
-        await closeTask?.value
+        await Self.closingSession?.value
         guard isCurrent(id) else { return .unavailable }
         if Self.fixtureChoice == "denied" { return .denied(.camera) }
 
@@ -134,7 +149,7 @@ final class MiraCameraCapture {
 
         pipeline = worker
         guard await worker.open(), isCurrent(id) else {
-            if openAttempt == id { close() }
+            if openAttempt == id && !interrupting { close() }
             return .unavailable
         }
         preparePreviewAudio()
@@ -144,7 +159,7 @@ final class MiraCameraCapture {
     }
 
     private func isCurrent(_ id: UUID) -> Bool {
-        openAttempt == id && !Task.isCancelled
+        openAttempt == id && !interrupting && !Task.isCancelled
     }
 
     func setPreviewSize(_ size: CGSize) {
@@ -177,7 +192,7 @@ final class MiraCameraCapture {
             try audio.setActive(true)
             microphoneActive = true
             let active = try await pipeline.startRecording(to: url, speechLocale: recognizeWords ? speechLocale : nil)
-            guard isCurrent(id) else { throw CancellationError() }
+            guard isCurrent(id) else { throw MiraCameraFailure.interrupted }
             supportsSpeech = active
             return active
         } catch {
@@ -189,7 +204,7 @@ final class MiraCameraCapture {
     func stopRecording() async throws {
         #if DEBUG && targetEnvironment(simulator)
         if let fixture {
-            try await fixture.stopRecording()
+            _ = try await fixture.finishRecording()
             return
         }
         #endif
@@ -201,7 +216,7 @@ final class MiraCameraCapture {
     }
 
     func saveToPhotos(_ url: URL) async -> Bool {
-        if isFixture { return true }
+        if isFixture { return Self.fixtureChoice != "photos-denied" }
         let access = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard access == .authorized || access == .limited else { return false }
         do {
@@ -215,7 +230,9 @@ final class MiraCameraCapture {
     }
 
     func close() {
+        endBackgroundTime()
         openAttempt = nil
+        interrupting = false
         session = nil
         supportsSpeech = false
         speechLocale = nil
@@ -228,7 +245,9 @@ final class MiraCameraCapture {
         #endif
         guard let worker = pipeline else { return }
         pipeline = nil
-        closeTask = Task { [self] in
+        let previous = Self.closingSession
+        Self.closingSession = Task { [self] in
+            await previous?.value
             await worker.close()
             restoreAudio()
         }
@@ -256,15 +275,43 @@ final class MiraCameraCapture {
         })
     }
 
+    func interrupt() {
+        guard let openAttempt else { return }
+        interrupted(openAttempt)
+    }
+
     private func interrupted(_ attempt: UUID) {
-        guard openAttempt == attempt else { return }
-        close()
-        onInterruption?()
+        guard openAttempt == attempt, !interrupting else { return }
+        interrupting = true
+        backgroundTime = UIApplication.shared.beginBackgroundTask(withName: "Finish Mira take") { [weak self] in
+            self?.endBackgroundTime()
+        }
+        Task {
+            let url: URL?
+            #if DEBUG && targetEnvironment(simulator)
+            if let fixture {
+                url = try? await fixture.finishRecording()
+            } else {
+                url = await pipeline?.finishInterruptedRecording()
+            }
+            #else
+            url = await pipeline?.finishInterruptedRecording()
+            #endif
+            guard openAttempt == attempt else { return }
+            onInterruption?(url)
+            close()
+        }
+    }
+
+    private func endBackgroundTime() {
+        guard backgroundTime != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTime)
+        backgroundTime = .invalid
     }
 
     private func preparePreviewAudio() {
         let audio = AVAudioSession.sharedInstance()
-        savedAudio = (audio.category, audio.mode, audio.categoryOptions)
+        if Self.audioOwner == nil { Self.savedAudio = (audio.category, audio.mode, audio.categoryOptions) }
         Self.audioOwner = audioID
         try? audio.setCategory(.ambient, mode: .default)
     }
@@ -272,9 +319,10 @@ final class MiraCameraCapture {
     private func restorePreviewAudio() {
         guard Self.audioOwner == audioID else { return }
         let audio = AVAudioSession.sharedInstance()
-        if microphoneActive {
+        if microphoneActive || tipAudioActive {
             try? audio.setActive(false, options: .notifyOthersOnDeactivation)
             microphoneActive = false
+            tipAudioActive = false
         }
         try? audio.setCategory(.ambient, mode: .default)
     }
@@ -282,13 +330,14 @@ final class MiraCameraCapture {
     private func restoreAudio() {
         if Self.audioOwner == audioID {
             restorePreviewAudio()
-            if let (category, mode, options) = savedAudio {
+            if let (category, mode, options) = Self.savedAudio {
                 try? AVAudioSession.sharedInstance().setCategory(category, mode: mode, options: options)
             }
+            Self.savedAudio = nil
             Self.audioOwner = nil
         }
-        savedAudio = nil
         microphoneActive = false
+        tipAudioActive = false
     }
 
     nonisolated private static func speechAllowed() async -> Bool {

@@ -186,6 +186,7 @@ struct MiraShootingView: View {
     @State private var openedCamera = false
     @State private var showingCamera = false
     @State private var cameraIndex = 0
+    @State private var recoveredClip: MiraClip?
     @State private var cameraFinished = false
 
     var body: some View {
@@ -252,11 +253,12 @@ struct MiraShootingView: View {
                 Text("Make a shot list before filming.")
             }
         }.navigationTitle("Filming").navigationBarTitleDisplayMode(.inline)
-            .toolbarVisibility(showingCamera ? .hidden : .automatic, for: .tabBar)
+            .toolbarVisibility(MiraCameraCapture.showsCamera ? .hidden : .automatic, for: .tabBar)
             .onAppear {
                 store.startFilming(projectID, tab: tab)
                 guard !openedCamera, MiraCameraCapture.showsCamera,
-                    let project = store.project(projectID), project.canFilm, project.stage != .complete,
+                    let project = store.project(projectID), project.canFilm,
+                    project.stage != .complete || project.delivery?.pendingCameraPhoto != nil,
                     project.deliveryRecord.post == nil, let board = project.storyboard, !board.shots.isEmpty
                 else { return }
                 openCamera(at: min(max(0, project.shotIndex), board.shots.count - 1))
@@ -268,9 +270,10 @@ struct MiraShootingView: View {
                     MiraCameraView(
                         shot: shot, index: cameraIndex, total: board.shots.count, language: store.document.profile.language,
                         projectID: projectID, boardID: board.id, store: store, media: media,
+                        recoveredClip: recoveredClip,
                         onClose: { showingCamera = false }, onAdvance: advanceCamera
                     )
-                    .id(shot.id)
+                    .id([board.id, shot.id])
                 } else {
                     MiraPage {
                         Text("The filming plan changed.")
@@ -282,11 +285,20 @@ struct MiraShootingView: View {
 
     private func openCamera(at index: Int) {
         openedCamera = true
-        cameraIndex = index
+        let project = store.project(projectID)
+        let pending = project?.delivery?.pendingCameraPhoto
+        recoveredClip = project?.delivery?.clips.first { $0.id == pending?.clipID }
+        if let pending, project?.storyboard?.id == pending.boardID,
+            let original = project?.storyboard?.shots.firstIndex(where: { $0.id == pending.shotID }) {
+            cameraIndex = original
+        } else {
+            cameraIndex = index
+        }
         showingCamera = true
     }
 
     private func advanceCamera() {
+        recoveredClip = nil
         guard let project = store.project(projectID) else {
             showingCamera = false
             return

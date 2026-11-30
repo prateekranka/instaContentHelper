@@ -712,7 +712,7 @@ stateDiagram-v2
 
 The store keeps clip copies in the project library. It keeps a separate match list for each shot-list revision. The match uses clip duration, recording time when available, and pick order. Assigning a clip that another shot uses exchanges the two matches. A short match stays visible until the creator picks a longer clip.
 
-Keep in the Mira camera assigns the new clip to the shot being filmed. It saves the match, the filmed mark, and the next unfilmed shot in one project update. The store checks that the same approved shot list is active before saving. Mira saves the Photos copy after it saves the project.
+Keep in the Mira camera assigns the new clip to the shot being filmed. It saves the match, the filmed mark, and the next unfilmed shot in one project update. The store checks that the same approved shot list is active before saving. Mira saves the pending Photos copy in that same update. If the app closes during the Photos write, it shows the saved shot again. The creator can check Photos and either save the copy or continue. A completed take that is still under review reopens with its original shot and selected take.
 
 | State | Events | Next state | Next action |
 | --- | --- | --- | --- |

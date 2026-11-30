@@ -1394,14 +1394,20 @@ extension MiraStore {
         storeDelivery(next.record, for: id)
     }
 
-    func keepCameraClip(_ clip: MiraClip, projectID id: UUID, boardID: UUID, shotID: UUID) -> Bool {
+    func keepCameraClip(_ clip: MiraClip, projectID id: UUID, boardID: UUID, shot: MiraShot,
+                        replacing expectedClipID: UUID?) -> Bool {
+        let shotID = shot.id
         guard !isRenderingReel(id), !isImportingClips(id), !deliveryRequests.contains(id),
             let project = project(id), project.delivery?.post == nil, project.canFilm,
             let board = project.storyboard, board.id == boardID,
-            let index = board.shots.firstIndex(where: { $0.id == shotID })
+            project.delivery?.pendingCameraPhoto == nil,
+            project.delivery?.plans[boardID]?.assignments[shotID] == expectedClipID,
+            clip.seconds + 0.05 >= Double(shot.editedSeconds),
+            let index = board.shots.firstIndex(of: shot)
         else { return false }
         var record = project.deliveryRecord
         record.clips.append(clip)
+        record.pendingCameraPhoto = .init(clipID: clip.id, boardID: boardID, shotID: shotID)
         guard let match = MiraClipMatchState(record: record, board: board)
             .handle(.assign(shot: shotID, clip: clip.id, board: board))
         else { return false }
@@ -1420,6 +1426,15 @@ extension MiraStore {
             project.updatedAt = Date()
         }
         return true
+    }
+
+    func finishCameraPhoto(projectID id: UUID, clipID: UUID) async -> Bool {
+        guard let project = project(id) else { return false }
+        if let pending = project.delivery?.pendingCameraPhoto {
+            guard pending.clipID == clipID else { return false }
+            update(id) { $0.delivery?.pendingCameraPhoto = nil }
+        }
+        return await flush()
     }
 
     func reelJoinState(for project: MiraProject) -> MiraReelJoinState {

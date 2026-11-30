@@ -2014,11 +2014,29 @@ test('E5 What worked asks before sharing a post and declining leaves Home withou
 
 const cameraControl = (screen: Screen, id: string) => screen.getByTestId(`mira.camera.${id}`);
 
-async function openSampleCamera(app: App, screen: Screen, device: Device, mode: 'video' | 'denied') {
+type CameraMode = 'video' | 'denied' | 'photos-denied';
+
+async function launchCamera(app: App, screen: Screen, device: Device, mode: CameraMode) {
   await launchMira(app, screen, device, false, ['-MCO_QA_CAMERA', mode]);
+}
+
+async function openSampleCamera(app: App, screen: Screen, device: Device, mode: CameraMode) {
+  await launchCamera(app, screen, device, mode);
   await chooseTodayCard(screen, 1, 'A quick movement break');
   await tap(screen, screen.getByTestId('mira.words.approve'));
-  await startShooting(screen);
+  const film = screen.getByTestId('mira.shots.film');
+  await expect(film).toHaveCount(1, { timeout: 45_000 });
+  await tapVisibleControl(screen, film, { momentum: 'fast' });
+}
+
+async function leaveCameraForClips(screen: Screen) {
+  const close = cameraControl(screen, 'close');
+  await expect(close).toHaveCount(1);
+  await close.tap();
+  const back = screen.getByTestId('BackButton', { visible: true });
+  await expect(back).toHaveCount(1);
+  await back.tap();
+  await tap(screen, screen.getByRole('button', 'Add your clips', { exact: true }));
 }
 
 test('Camera gives a framing tip, films automatically, and keeps the clip after relaunch', { tags: ['@camera', '@core'], video: 'on' }, async ({ app, screen, device }) => {
@@ -2044,20 +2062,29 @@ test('Camera gives a framing tip, films automatically, and keeps the clip after 
   await expect(cameraControl(screen, 'shot')).toHaveText('Shot 2 of 3');
   await app.screenshot('camera-next-shot');
 
-  await launchMira(app, screen, device);
-  await expect(screen.getByText('Shot 2 of 3', { exact: true })).toHaveCount(1);
-  await expect(screen.getByText('1 filmed by you', { exact: true })).toBeVisible();
-  const back = screen.getByTestId('BackButton', { visible: true });
-  await expect(back).toHaveCount(1);
-  await back.tap();
-  await tap(screen, screen.getByRole('button', 'Add your clips', { exact: true }));
-  const clip = screen.getByTestId('mira.delivery.clip.1');
-  await scrollToControl(screen, clip);
-  await expect(clip).toHaveText('Shot 1 · Mira');
-  await expect(clip).toBeVisible();
-  await expect(screen.getByTestId(/^mira\.delivery\.clip\.[23]$/)).toHaveCount(0);
-  await expect(screen.getByText('This clip is too short. Choose a longer clip.', { exact: true })).toHaveCount(0);
-  await app.screenshot('camera-kept-clip-after-relaunch');
+  await launchCamera(app, screen, device, 'video');
+  await expect(cameraControl(screen, 'shot')).toHaveText('Shot 2 of 3');
+  for (const number of [2, 3]) {
+    await expect(cameraControl(screen, 'shot')).toHaveText(`Shot ${number} of 3`);
+    const record = cameraControl(screen, 'record');
+    await expect(record).toHaveCount(1);
+    await record.tap();
+    await expect(cameraControl(screen, 'stop')).toBeVisible();
+    await expect(keep).toBeVisible({ timeout: 50_000 });
+    await expect(cameraControl(screen, 'wordsVerdict')).toHaveText(
+      number === 2 ? 'Add your voice later.' : 'No words for this shot.');
+    await keep.tap();
+  }
+  await expect(cameraControl(screen, 'shot')).toHaveCount(0);
+  await expect(screen.getByText('3 clips filmed', { exact: true })).toBeVisible();
+  for (const number of [1, 2, 3]) {
+    await expectDeliveryClip(screen, number, `Shot ${number} · Mira`);
+  }
+  const join = screen.getByTestId('mira.delivery.join');
+  await scrollToControl(screen, join);
+  await expect(join).toHaveCount(1);
+  await expect(join).toBeEnabled();
+  await app.screenshot('camera-all-kept-clips');
 });
 
 test('Camera offers shot help and keeps earlier takes available after Try again', { tags: ['@camera'] }, async ({ app, screen, device }) => {
@@ -2091,10 +2118,76 @@ test('Camera offers shot help and keeps earlier takes available after Try again'
   for (const take of [1, 2]) {
     await expect(cameraControl(screen, `take.${take}`)).toHaveCount(1);
   }
-  await expect(cameraControl(screen, 'pick')).toBeVisible();
+  const pick = cameraControl(screen, 'pick');
+  await expect(pick).toHaveText('Mira’s pick');
+  await launchCamera(app, screen, device, 'video');
+  await expect(cameraControl(screen, 'shot')).toHaveText('Shot 1 of 3');
+  for (const take of [1, 2]) {
+    await expect(cameraControl(screen, `take.${take}`)).toHaveCount(1);
+  }
   await cameraControl(screen, `take.${otherTake}`).tap();
   await expect(selected).toHaveText(`Take ${otherTake}`);
+  await expect(pick).toHaveText(`Mira’s pick is take ${3 - otherTake}`);
   await app.screenshot('camera-retake-selection');
+  await cameraControl(screen, 'keep').tap();
+  await expect(cameraControl(screen, 'shot')).toHaveText('Shot 2 of 3');
+  await leaveCameraForClips(screen);
+  await expectDeliveryClip(screen, 1, `Shot 1 · Take ${otherTake} · Mira`);
+});
+
+test('Camera keeps a short take in review for another try', { tags: ['@camera'] }, async ({ app, screen, device }) => {
+  await openSampleCamera(app, screen, device, 'video');
+  const record = cameraControl(screen, 'record');
+  await expect(record).toHaveCount(1);
+  await record.tap();
+  const stop = cameraControl(screen, 'stop');
+  await expect(stop).toHaveCount(1);
+  await stop.tap();
+  const keep = cameraControl(screen, 'keep');
+  await expect(keep).toHaveCount(1);
+  await keep.tap();
+  await expect(screen.getByText('This take is too short. Try again and film for at least 5 seconds.', { exact: true })).toBeVisible();
+  await expect(cameraControl(screen, 'shot')).toHaveText('Shot 1 of 3');
+  const retake = cameraControl(screen, 'retake');
+  await expect(retake).toHaveCount(1);
+  await retake.tap();
+  await expect(record).toBeVisible();
+});
+
+test('Camera keeps one copy per shot when Photos fails and she continues or retries after restart', { tags: ['@camera'] }, async ({ app, screen, device }) => {
+  await openSampleCamera(app, screen, device, 'photos-denied');
+  const keep = cameraControl(screen, 'keep');
+  await expect(keep).toBeVisible({ timeout: 45_000 });
+  await keep.tap();
+  const retry = cameraControl(screen, 'retryPhotos');
+  const next = cameraControl(screen, 'continue');
+  await expect(retry).toHaveCount(1);
+  await expect(next).toHaveCount(1);
+  await launchCamera(app, screen, device, 'photos-denied');
+  await expect(cameraControl(screen, 'shot')).toHaveText('Shot 1 of 3');
+  await expect(keep).toHaveCount(0);
+  await expect(retry).toHaveCount(1);
+  await expect(next).toHaveCount(1);
+  await app.screenshot('camera-photos-retry-after-relaunch');
+  await next.tap();
+  await expect(cameraControl(screen, 'shot')).toHaveText('Shot 2 of 3');
+  const record = cameraControl(screen, 'record');
+  await expect(record).toHaveCount(1);
+  await record.tap();
+  await expect(keep).toBeVisible({ timeout: 50_000 });
+  await keep.tap();
+  await expect(retry).toBeVisible();
+  await launchCamera(app, screen, device, 'video');
+  await expect(cameraControl(screen, 'shot')).toHaveText('Shot 2 of 3');
+  await expect(retry).toHaveCount(1);
+  await retry.tap();
+  await expect(cameraControl(screen, 'shot')).toHaveText('Shot 3 of 3');
+  await leaveCameraForClips(screen);
+  await expectDeliveryClip(screen, 1, 'Shot 1 · Mira');
+  await expectDeliveryClip(screen, 2, 'Shot 2 · Mira');
+  const swap = screen.getByTestId('mira.delivery.swap.2');
+  await tap(screen, swap);
+  await tapMenuItem(screen, 'Shot 2 · Mira');
 });
 
 test('Camera denial offers the external filming checklist and clip import', { tags: ['@camera'] }, async ({ app, screen, device }) => {
@@ -2105,6 +2198,7 @@ test('Camera denial offers the external filming checklist and clip import', { ta
   await expect(fallback).toHaveAccessibleName('Film with your camera');
   await app.screenshot('camera-permission-denied');
   await fallback.tap();
+  await expect(screen.getByRole('tablist', 'Tab Bar', { exact: true, visible: true })).toHaveCount(0);
   await expect(screen.getByText('Shot 1 of 3', { exact: true })).toBeVisible();
   await tap(screen, screen.getByRole('button', 'Mark filmed', { exact: true }));
   await expect(screen.getByRole('button', 'Mark not filmed', { exact: true })).toHaveCount(1);
@@ -2128,8 +2222,8 @@ test("Camera voice can be switched off in Profile and stays off after relaunch",
   await scrollToControl(screen, voice);
   await expect(voice).toHaveAccessibleName("Mira's voice");
   await expect(voice).toBeChecked();
-  const native = voice.getByRole('switch', /^[01]$/);
-  await (await native.count() === 1 ? native : voice).tap();
+  await expect(voice).toHaveCount(1);
+  await voice.tap();
   await expect(voice).not.toBeChecked();
   await app.screenshot('camera-voice-off');
 

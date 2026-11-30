@@ -41,8 +41,15 @@ struct MiraReelExport: Codable, Equatable, Identifiable, Sendable {
     var filename: String { "\(id.uuidString).mp4" }
 }
 
+struct MiraPendingCameraPhoto: Codable, Equatable, Sendable {
+    let clipID: UUID
+    let boardID: UUID
+    let shotID: UUID
+}
+
 struct MiraDelivery: Codable, Equatable, Sendable {
     var clips: [MiraClip] = []
+    var pendingCameraPhoto: MiraPendingCameraPhoto?
     var plans: [UUID: MiraClipPlan] = [:]
     var briefReview: MiraDeliveryReview?
     var caption: String?

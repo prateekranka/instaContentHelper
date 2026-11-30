@@ -12,7 +12,7 @@ final class MiraCameraCaptureFixture {
     private var preview: Task<Void, Never>?
     private var position = 0.0
     private var recording: (url: URL, start: Double, clock: ContinuousClock.Instant)?
-    private var export: AVAssetExportSession?
+    private var finish: Task<URL, any Error>?
 
     private init(asset: AVURLAsset, duration: Double, landmarks: [MiraCameraLandmarks],
                  pipeline: MiraCameraCapturePipeline) {
@@ -46,7 +46,7 @@ final class MiraCameraCaptureFixture {
             while !Task.isCancelled, let self {
                 let elapsed = start.duration(to: .now).components
                 let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
-                position = min(seconds, duration - 0.25)
+                position = seconds.truncatingRemainder(dividingBy: duration)
                 let time = CMTime(seconds: position, preferredTimescale: 600)
                 do {
                     let result = try await generator.image(at: time)
@@ -63,24 +63,44 @@ final class MiraCameraCaptureFixture {
 
     func startRecording(to url: URL) throws {
         guard recording == nil else { throw MiraCameraFailure.capture }
-        recording = (url, min(position, 5.5), .now)
+        finish = nil
+        recording = (url, position, .now)
     }
 
-    func stopRecording() async throws {
-        guard let recording, let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough)
-        else { throw MiraCameraFailure.recording }
+    func finishRecording() async throws -> URL {
+        if let finish { return try await finish.value }
+        guard let recording else { throw MiraCameraFailure.recording }
         self.recording = nil
-        export = exporter
-        defer { export = nil }
-        let elapsed = recording.clock.duration(to: .now).components
-        let length = min(duration - recording.start, max(0.6, Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18))
-        exporter.timeRange = CMTimeRange(
-            start: CMTime(seconds: recording.start, preferredTimescale: 600),
-            duration: CMTime(seconds: length, preferredTimescale: 600)
-        )
-        try await exporter.export(to: recording.url, as: .mov)
         preview?.cancel()
         preview = nil
+        let elapsed = recording.clock.duration(to: .now).components
+        let length = max(0.1, Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18)
+        let finish = Task {
+            let composition = AVMutableComposition()
+            guard let source = try await asset.loadTracks(withMediaType: .video).first,
+                let video = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
+            else { throw MiraCameraFailure.recording }
+            video.preferredTransform = try await source.load(.preferredTransform)
+            let range = try await source.load(.timeRange)
+            var offset = CMTime(seconds: recording.start, preferredTimescale: 600)
+            let end = CMTime(seconds: length, preferredTimescale: 600)
+            var cursor = CMTime.zero
+            while cursor < end {
+                try Task.checkCancellation()
+                if offset >= range.duration { offset = .zero }
+                let part = min(end - cursor, range.duration - offset)
+                guard part > .zero else { throw MiraCameraFailure.recording }
+                try video.insertTimeRange(CMTimeRange(start: range.start + offset, duration: part), of: source, at: cursor)
+                cursor = cursor + part
+                offset = .zero
+            }
+            guard let exporter = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough)
+            else { throw MiraCameraFailure.recording }
+            try await exporter.export(to: recording.url, as: .mov)
+            return recording.url
+        }
+        self.finish = finish
+        return try await finish.value
     }
 
     func close() {
@@ -88,7 +108,8 @@ final class MiraCameraCaptureFixture {
         preview = nil
         generator.cancelAllCGImageGeneration()
         recording = nil
-        export?.cancelExport()
+        finish?.cancel()
+        finish = nil
     }
 }
 #endif

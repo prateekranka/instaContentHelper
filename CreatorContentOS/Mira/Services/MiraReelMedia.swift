@@ -60,7 +60,8 @@ struct MiraReelMedia {
         return clips
     }
 
-    @MainActor func copyClip(_ source: URL, name: String, sourceID: String?) async throws -> MiraClip {
+    @concurrent func copyClip(_ source: URL, name: String, sourceID: String?,
+                              excludeFromBackup: Bool = false) async throws -> MiraClip {
         let asset = AVURLAsset(url: source)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {
             throw MiraError.invalid("This file has no video.")
@@ -81,7 +82,18 @@ struct MiraReelMedia {
             sourceID: sourceID, name: name.isEmpty ? "Video" : name, seconds: duration,
             createdAt: photo?.creationDate ?? date, bytes: try fileBytes(source))
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try FileManager.default.copyItem(at: source, to: url(for: clip))
+        var destination = url(for: clip)
+        do {
+            try FileManager.default.copyItem(at: source, to: destination)
+            if excludeFromBackup {
+                var flags = URLResourceValues()
+                flags.isExcludedFromBackup = true
+                try destination.setResourceValues(flags)
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            throw error
+        }
         return clip
     }
 

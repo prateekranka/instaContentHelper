@@ -5,11 +5,13 @@ import Foundation
 enum MiraCameraFailure: LocalizedError {
     case capture
     case recording
+    case interrupted
 
     var errorDescription: String? {
         switch self {
         case .capture: "Mira could not start the camera. Try again."
         case .recording: "Mira could not save this take. Try again."
+        case .interrupted: "The camera stopped."
         }
     }
 }
@@ -17,7 +19,7 @@ enum MiraCameraFailure: LocalizedError {
 final class MiraCameraCapturePipeline: NSObject, @unchecked Sendable {
     let session = AVCaptureSession()
     private let sessionQueue = DispatchQueue(label: "com.contenthelper.camera.session")
-    private let videoQueue = DispatchQueue(label: "com.contenthelper.camera.video", qos: .userInitiated)
+    private let videoQueue = DispatchQueue(label: "com.contenthelper.camera.video", qos: .userInitiated, autoreleaseFrequency: .workItem)
     private let audioQueue = DispatchQueue(label: "com.contenthelper.camera.audio", qos: .userInitiated)
     private let videoOutput = AVCaptureVideoDataOutput()
     private let audioOutput = AVCaptureAudioDataOutput()
@@ -31,6 +33,9 @@ final class MiraCameraCapturePipeline: NSObject, @unchecked Sendable {
     private var microphone: AVCaptureDeviceInput?
     private var isClosing = false
     private var movieURL: URL?
+    private var finishedURL: URL?
+    private var interrupted = false
+    private var interruptionContinuation: CheckedContinuation<URL?, Never>?
     private var startContinuation: CheckedContinuation<Bool, any Error>?
     private var stopContinuation: CheckedContinuation<Void, any Error>?
     private var actualSpeech = false
@@ -83,13 +88,14 @@ final class MiraCameraCapturePipeline: NSObject, @unchecked Sendable {
     func startRecording(to url: URL, speechLocale: String?) async throws -> Bool {
         try await withCheckedThrowingContinuation { continuation in
             sessionQueue.async { [self] in
-                guard !isClosing, movieURL == nil, session.isRunning, enableMicrophone() else {
+                guard !isClosing, !interrupted, movieURL == nil, session.isRunning, enableMicrophone() else {
                     continuation.resume(throwing: MiraCameraFailure.capture)
                     return
                 }
                 if let speechLocale, audioOutput.connection(with: .audio)?.isEnabled == true {
                     actualSpeech = audioQueue.sync { beginRecognition(locale: speechLocale) }
                 }
+                finishedURL = nil
                 movieURL = url
                 startContinuation = continuation
                 movieOutput.startRecording(to: url, recordingDelegate: self)
@@ -100,12 +106,30 @@ final class MiraCameraCapturePipeline: NSObject, @unchecked Sendable {
     func stopRecording() async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
             sessionQueue.async { [self] in
-                guard !isClosing, movieURL != nil, movieOutput.isRecording, stopContinuation == nil else {
+                guard !interrupted else {
+                    continuation.resume(throwing: MiraCameraFailure.interrupted)
+                    return
+                }
+                guard !isClosing, movieURL != nil, stopContinuation == nil else {
                     continuation.resume(throwing: MiraCameraFailure.recording)
                     return
                 }
                 stopContinuation = continuation
-                movieOutput.stopRecording()
+                if movieOutput.isRecording { movieOutput.stopRecording() }
+            }
+        }
+    }
+
+    func finishInterruptedRecording() async -> URL? {
+        await withCheckedContinuation { continuation in
+            sessionQueue.async { [self] in
+                interrupted = true
+                guard movieURL != nil else {
+                    continuation.resume(returning: finishedURL)
+                    return
+                }
+                interruptionContinuation = continuation
+                if movieOutput.isRecording { movieOutput.stopRecording() }
             }
         }
     }
@@ -125,7 +149,9 @@ final class MiraCameraCapturePipeline: NSObject, @unchecked Sendable {
 
     func resumePreview() {
         sessionQueue.async { [self] in
-            guard !isClosing, !session.isRunning else { return }
+            guard !isClosing, !interrupted else { return }
+            finishedURL = nil
+            guard !session.isRunning else { return }
             session.startRunning()
             if !session.isRunning { onInterruption() }
         }
@@ -133,7 +159,7 @@ final class MiraCameraCapturePipeline: NSObject, @unchecked Sendable {
 
     static func orient(_ connection: AVCaptureConnection?) {
         guard let connection else { return }
-        if connection.isVideoRotationAngleSupported(90) { connection.videoRotationAngle = 90 }
+        if connection.isVideoOrientationSupported { connection.videoOrientation = .portrait }
         if connection.isVideoMirroringSupported {
             connection.automaticallyAdjustsVideoMirroring = false
             connection.isVideoMirrored = true
@@ -215,8 +241,10 @@ final class MiraCameraCapturePipeline: NSObject, @unchecked Sendable {
             audioQueue.async { [self] in
                 guard speechAttempt == attempt else { return }
                 if let text { onWords(text) }
-                if ended { endRecognition() }
-                if failed { onSpeechUnavailable() }
+                if ended {
+                    endRecognition()
+                    onSpeechUnavailable()
+                }
             }
         }
         return true
@@ -249,8 +277,8 @@ extension MiraCameraCapturePipeline: AVCaptureFileOutputRecordingDelegate {
     func fileOutput(_ output: AVCaptureFileOutput, didStartRecordingTo url: URL, from connections: [AVCaptureConnection]) {
         sessionQueue.async { [self] in
             guard movieURL == url else { return }
-            if isClosing {
-                movieOutput.stopRecording()
+            if isClosing || interrupted {
+                if movieOutput.isRecording { movieOutput.stopRecording() }
             } else {
                 startContinuation?.resume(returning: actualSpeech)
                 startContinuation = nil
@@ -269,21 +297,29 @@ extension MiraCameraCapturePipeline: AVCaptureFileOutputRecordingDelegate {
             actualSpeech = false
             disableMicrophone()
 
+            let unexpected = startContinuation == nil && stopContinuation == nil
+            interrupted = interrupted || unexpected
+            finishedURL = successful && !isClosing ? url : nil
             if let startContinuation {
-                startContinuation.resume(throwing: MiraCameraFailure.capture)
-            } else if let stopContinuation {
-                if successful && !isClosing {
+                startContinuation.resume(throwing: interrupted ? MiraCameraFailure.interrupted : .capture)
+            }
+            if let stopContinuation {
+                if interrupted {
+                    stopContinuation.resume(throwing: MiraCameraFailure.interrupted)
+                } else if finishedURL != nil {
                     session.stopRunning()
                     stopContinuation.resume()
                 } else {
                     stopContinuation.resume(throwing: MiraCameraFailure.recording)
                 }
-            } else if !isClosing {
+            }
+            if let interruptionContinuation {
+                interruptionContinuation.resume(returning: finishedURL)
+                self.interruptionContinuation = nil
+            } else if unexpected && !isClosing {
                 onInterruption()
             }
-            if isClosing || !successful || stopContinuation == nil {
-                try? FileManager.default.removeItem(at: url)
-            }
+            if finishedURL == nil { try? FileManager.default.removeItem(at: url) }
             startContinuation = nil
             stopContinuation = nil
         }
