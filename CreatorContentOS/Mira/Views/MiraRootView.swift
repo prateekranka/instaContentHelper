@@ -1036,7 +1036,7 @@ struct MiraTodayHome: View {
 
     @ViewBuilder private var homeContent: some View {
         if store.pickState != .idle {
-            MiraHomePickCard(state: store.pickState, onMake: onMakePick, onAnother: onAnother)
+            MiraHomePickCard(store: store, onMake: onMakePick, onAnother: onAnother)
                 .disabled(checkingInstagram)
         }
         dailyNote

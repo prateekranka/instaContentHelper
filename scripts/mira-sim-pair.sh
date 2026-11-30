@@ -193,6 +193,7 @@ start_fixture() {
       'keyUsage=critical,digitalSignature,keyEncipherment' 'extendedKeyUsage=serverAuth' 'subjectAltName=DNS:localhost,IP:127.0.0.1')
     xcrun simctl keychain "$udid" add-root-cert "$tls/ca.pem"
   } >"$dir/tls.log" 2>&1
+  : >"$dir/fixture.log"
   MIRA_D2_FIXTURE_TLS_DIR="$tls" MIRA_D2_FIXTURE_PORT=0 node tests/fixtures/mira-d2-server.mjs >"$dir/fixture.log" 2>&1 &
   fixtures+=("$!")
   for ((check=0; check<50; check++)); do

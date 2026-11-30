@@ -1,7 +1,8 @@
 import SwiftUI
 
 struct MiraHomePickCard: View {
-    let state: MiraPickState
+    let store: MiraStore
+    private var state: MiraPickState { store.pickState }
     let onMake: () -> Void
     let onAnother: () -> Void
 
@@ -15,7 +16,16 @@ struct MiraHomePickCard: View {
                 ProgressView(progressText(step))
                     .accessibilityIdentifier("mira.pick.wait")
             case .ready(_, let job):
-                if let output = job.output { idea(output) }
+                if let output = job.output {
+                    idea(output)
+                    if let board = output.storyboard {
+                        let pictures = store.requestState(job).pictures
+                        MiraGhostReelPreview(
+                            reel: MiraGhostReel(board: board, hook: output.script?.hook ?? "",
+                                                picture: { pictures[$0] }), placement: .home)
+                            .id(board.id)
+                    }
+                }
                 Button(state.nextAction.title, action: onMake)
                     .buttonStyle(MiraPrimaryStyle())
                     .accessibilityIdentifier("mira.pick.make")

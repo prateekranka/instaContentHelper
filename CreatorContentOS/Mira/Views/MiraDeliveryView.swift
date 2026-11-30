@@ -88,8 +88,9 @@ struct MiraDeliveryView: View {
         let record = project.deliveryRecord
         let match = MiraClipMatchState(record: record, board: board)
         MiraTaskHeading(step: .upload)
-        let count = board.shots.filter { project.filmed.contains($0.id) }.count
-        if count > 0 { Text(count == 1 ? "1 clip filmed" : "\(count) clips filmed").font(.title2.bold()) }
+        MiraGhostReelPreview(
+            reel: MiraGhostReel(project: project, board: board, store: store, media: media), placement: .clips)
+            .id(board.id)
         if store.deliveryDeal(for: project) == nil {
             let available = store.deals.filter { $0.tracker.postedAt == nil }
             if !available.isEmpty {
@@ -380,7 +381,9 @@ struct MiraDeliveryView: View {
     private func importFixtures(_ boardID: UUID) {
         store.importClips(projectID, boardID) {
             var clips: [MiraClip] = []
-            for name in ["E4FixtureLong", "E4FixtureMedium", "E4FixtureShort"] {
+            let names = DebugLaunchConfiguration.isEnabled("MCO_QA_GHOST_ONE_CLIP")
+                ? ["E4FixtureShort"] : ["E4FixtureLong", "E4FixtureMedium", "E4FixtureShort"]
+            for name in names {
                 guard let file = Bundle.main.url(forResource: name, withExtension: "mp4") else {
                     throw MiraError.invalid("The bundled clip is missing.")
                 }

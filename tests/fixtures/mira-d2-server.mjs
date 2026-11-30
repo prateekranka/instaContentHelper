@@ -120,6 +120,7 @@ async function handle(request, response) {
       if (body.step) entry.step = body.step;
       if (body.finish) entry.finished = true;
       if (body.previews) entry.previews = body.previews;
+      if (body.previews === 'prepared') entry.output.storyboard.shots[1].onScreenText = 'Add the fruit slowly.';
     }
     return json(response, matching.map(entry => {
       const { card, starts, prematureOptIns, optedIn, expiredGets, freshGets, refreshes } = entry;
@@ -168,7 +169,14 @@ async function handle(request, response) {
   const state = body.action === 'cancel' ? 'cancelled' : entry.finished ? 'succeeded' : 'working';
   const job = { ...entry.job, phase: state === 'working' ? 'running' : state, state };
   if (entry.step && entry.job.input.request !== 'Demo D2 legacy') job.step = entry.step;
-  if (state === 'succeeded') job.output = entry.output;
+  if (state === 'succeeded') {
+    job.output = entry.output;
+    if (entry.previews === 'prepared') {
+      job.pictures = entry.output.storyboard.shots.map(shot => ({
+        shotID: shot.id, status: 'ready', url: `${origin}/image/${id}/fresh`,
+      }));
+    }
+  }
   if (body.action === 'status' && body.pictures === true) {
     entry.optedIn += 1;
     if (!entry.finished) entry.prematureOptIns += 1;

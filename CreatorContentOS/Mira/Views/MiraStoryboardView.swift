@@ -9,10 +9,15 @@ struct MiraStoryboardView: View {
     var projectID: UUID
     var tab: MiraMainTab
     var onUpdate: () -> Void
+    @Environment(MiraDependencies.self) private var dependencies
     var body: some View {
         if let project = store.project(projectID), let board = project.storyboard {
             VStack(alignment: .leading, spacing: 20) {
                 MiraSectionTitle(text: "Your filming plan")
+                MiraGhostReelPreview(
+                    reel: MiraGhostReel(project: project, board: board, store: store, media: dependencies.reelMedia),
+                    placement: .shots)
+                    .id(board.id)
                 Text(
                     "About \(board.shots.reduce(0){$0+$1.editedSeconds}) seconds edited · \(board.shots.count) shots"
                 ).font(.headline)
@@ -308,7 +313,7 @@ struct MiraShotPicture: View {
         .accessibilityIdentifier("mira.shot.picture.\(number)")
     }
 
-    private var drawing: some View {
+    var drawing: some View {
         Canvas { context, size in
                 let rect = CGRect(origin: .zero, size: size)
                 let phone = Path(roundedRect: rect.insetBy(dx: 1.5, dy: 1.5), cornerRadius: size.width * 0.17)

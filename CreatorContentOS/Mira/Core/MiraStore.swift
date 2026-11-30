@@ -1007,7 +1007,7 @@ extension MiraStore {
         guard sendBrandInterview(.generate(job)) else { return }
         brandTask = Task {
             do {
-                let result = try await completeE2Job(job, service: service)
+                let result = try await completeE2Job(job, service: service).job
                 guard let draft = result.output?.brandDoc, sendBrandInterview(.received(result.id)) else { return }
                 sendBrandDocument(.draft(draft))
             } catch {
@@ -1071,7 +1071,9 @@ extension MiraStore {
                 let result = try await completeE2Job(job, service: service) { response in
                     self.sendPick(.progress(job.id, response.step))
                 }
-                sendPick(.received(result))
+                if sendPick(.received(result.job)), let pictures = result.pictures {
+                    _ = transitionRequest(result.job.id, from: pictureRequest(result.job.id), .picturesReceived(pictures))
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 let failure = e2Failure(error, job: job)
@@ -1118,7 +1120,7 @@ extension MiraStore {
 
     private func completeE2Job(
         _ job: MiraJob, service: any MiraGenerationService, onProgress: (MiraJobResponse) -> Void = { _ in }
-    ) async throws -> MiraJob {
+    ) async throws -> MiraJobResponse {
         var response = try await service.start(job)
         for _ in 0..<45 {
             try Task.checkCancellation()
@@ -1132,7 +1134,7 @@ extension MiraStore {
                 }
                 do { try MiraValidation.validate(output, for: job.input.operation, input: job.input) }
                 catch { throw E2TerminalError(error.localizedDescription) }
-                return response.job
+                return response
             }
             onProgress(response)
             try await Task.sleep(for: .seconds(3))

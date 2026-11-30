@@ -297,9 +297,12 @@ test('E1 resumes Words, reads the one-page shot list, and goes to the saved shot
   await expect(step).toHaveText('3 / 6');
   const plan = screen.getByText('Your filming plan', { exact: true });
   await scrollToControl(screen, plan);
-  for (const label of ['Where', 'What to bring', 'Audio']) {
+  for (const label of ['Where', 'What to bring']) {
     await expect(screen.getByText(label, { exact: true }).first()).toBeAttached();
   }
+  const audio = screen.getByText('Audio', { exact: true });
+  await scrollToControl(screen, audio);
+  await expect(audio).toBeVisible();
   await app.screenshot('e1-shot-list-summary');
   const shoot = screen.getByTestId('mira.shots.film');
   await bottomAboveTabs(app, screen, shoot, 'mira.ask.shots', 'e1-shot-list-action');
@@ -1636,6 +1639,132 @@ const e4Fixture = ['-MCO_QA_E4', '1', '-MCO_QA_DISABLE_DAILY_NOTE', '1'];
 const e4Control = (screen: Screen, id: string) => screen.getByTestId(`mira.delivery.${id}`);
 const joinedReel = { tags: ['@reel', '@shots', '@phone-only', 'joined-reel'] };
 const joinedDealReel = { tags: [...joinedReel.tags, '@deals'] };
+
+const ghost = (screen: Screen, id: string) => screen.getByTestId(`mira.ghost.${id}`);
+const ghostPlayerButton = (screen: Screen, name: string) => screen.getByRole('button', name, { exact: true });
+async function expectGhostStill(screen: Screen, kind: 'AI picture' | 'Drawn frame', number: number) {
+  const frame = ghost(screen, `player.frame.${number}`);
+  await expect(frame).toHaveCount(1);
+  await expect(frame).toHaveAccessibleName(`${kind} for shot ${number}`);
+}
+
+async function openGhostDelivery(app: App, screen: Screen, device: Device, extra: string[] = []) {
+  await launchMira(app, screen, device, false, [...e4Fixture, ...extra]);
+  await openToday(screen);
+  const resume = screen.getByTestId('mira.today.continue');
+  await expect(resume).toHaveCount(1);
+  await tap(screen, resume);
+  await expect(ghost(screen, 'clips.play')).toHaveCount(1);
+  await expect(ghost(screen, 'clips.play')).toBeVisible();
+}
+
+async function playGhost(screen: Screen, placement: 'home' | 'clips' | 'shots') {
+  const play = ghost(screen, `${placement}.play`);
+  await expect(play).toHaveCount(1);
+  await expect(play).toBeVisible();
+  await play.tap();
+  await expect(ghost(screen, 'player.title')).toBeVisible();
+}
+
+async function closeGhost(screen: Screen) {
+  const close = ghost(screen, 'player.close');
+  await expect(close).toHaveCount(1);
+  await close.tap();
+  await expect(ghost(screen, 'player.title')).toHaveCount(0);
+}
+
+test('Ghost Reel plays a prepared Home pick in shot order without requesting pictures',
+  { tags: ['@ghost', '@core'], video: 'on' }, async ({ app, screen, device }) => {
+    const scenario = 'Demo E2 pick';
+    await d2Fixture(scenario, { begin: true });
+    await launchMira(app, screen, device);
+    await openToday(screen);
+    const input = homeRequest(screen);
+    await fillText(input, scenario);
+    await closeKeyboard(screen, input);
+    await tap(screen, makeToday(screen));
+    await expect.poll(async () => (await d2Fixture(scenario)).length).toBe(1);
+    await d2Fixture(scenario, { card: 1, finish: true, previews: 'prepared' });
+
+    const make = screen.getByTestId('mira.pick.make');
+    await expect(make).toHaveCount(1);
+    await expect(make).toHaveAccessibleName('Make this one');
+    await expect.poll(async () => (await d2Fixture(scenario))[0].freshGets).toBeGreaterThan(0);
+    await expect(ghost(screen, 'home.play')).toBeVisible();
+    await app.screenshot('ghost-home');
+
+    await playGhost(screen, 'home');
+    await expect(ghost(screen, 'player.hook')).toHaveText('Here’s how I start the day.');
+    await app.screenshot('ghost-home-player');
+    await expectGhostStill(screen, 'AI picture', 1);
+    await expect(ghost(screen, 'player.words')).toHaveText('Add the fruit slowly.');
+    await expectGhostStill(screen, 'AI picture', 2);
+    await expect(ghostPlayerButton(screen, 'Pause')).toHaveCount(1);
+    await ghostPlayerButton(screen, 'Pause').tap();
+    await expect(ghostPlayerButton(screen, 'Play')).toHaveCount(1);
+    await closeGhost(screen);
+    const [stats] = await d2Fixture(scenario);
+    expect(stats.starts).toBe(1);
+    expect(stats.optedIn).toBe(0);
+
+    await tap(screen, make);
+    await openPickedShotList(app, screen);
+    const shots = ghost(screen, 'shots.play');
+    await scrollToControl(screen, shots);
+    await expect(shots).toBeVisible();
+    await expect(ghost(screen, 'shots.progress')).toHaveText('0 of 3 shots filmed');
+    await app.screenshot('ghost-filming-strip');
+  });
+
+test('Ghost Reel plays one matched clip and keeps the other shots as ghosts',
+  { tags: ['@ghost', '@core'], video: 'on' }, async ({ app, screen, device }) => {
+    await openGhostDelivery(app, screen, device, ['-MCO_QA_GHOST_ONE_CLIP', '1']);
+    const progress = ghost(screen, 'clips.progress');
+    await expect(progress).toHaveText('0 of 3 shots filmed');
+    await tap(screen, e4Control(screen, 'fixtures'));
+    await expect(progress).toHaveText('1 of 3 shots filmed', { timeout: 45_000 });
+    await expectDeliveryClip(screen, 2, 'E4FixtureShort');
+    await expect(e4Control(screen, 'clip.1')).toHaveCount(0);
+    await expect(e4Control(screen, 'clip.3')).toHaveCount(0);
+    await scrollToControl(screen, ghost(screen, 'clips.play'), 'up');
+    await app.screenshot('ghost-add-clips');
+
+    await playGhost(screen, 'clips');
+    await expect(screen.getByText('Shot 1 — not filmed yet', { exact: true })).toBeVisible();
+    await app.screenshot('ghost-unfilmed-shot');
+    await expectGhostStill(screen, 'Drawn frame', 1);
+    await expect(screen.getByRole('image', 'Clip for shot 2', { exact: true })).toBeVisible();
+    await app.screenshot('ghost-real-clip');
+    await expect(screen.getByText('Shot 3 — not filmed yet', { exact: true })).toBeVisible();
+    await expectGhostStill(screen, 'Drawn frame', 3);
+    await closeGhost(screen);
+    await expect(progress).toHaveText('1 of 3 shots filmed');
+  });
+
+test('Ghost Reel uses existing shot drawings when an older Reel has no pictures',
+  { tags: ['@ghost'] }, async ({ app, screen, device }) => {
+    await openGhostDelivery(app, screen, device);
+    await playGhost(screen, 'clips');
+    await expectGhostStill(screen, 'Drawn frame', 1);
+    await expect(screen.getByText('Shot 1 — not filmed yet', { exact: true })).toHaveCount(1);
+    await app.screenshot('ghost-drawn-fallback');
+    await closeGhost(screen);
+    const add = e4Control(screen, 'add');
+    await scrollToControl(screen, add);
+    await expect(add).toBeEnabled();
+  });
+
+test('Ghost Reel uses still frames with fades and advances with Reduce Motion',
+  { tags: ['@ghost'], video: 'on' }, async ({ app, screen, device }) => {
+    await openGhostDelivery(app, screen, device, ['-MCO_QA_GHOST_REDUCE_MOTION', '1']);
+    await playGhost(screen, 'clips');
+    await expect(device.locator('label=Pause value="Still pictures with fades"')).toHaveCount(1);
+    await expectGhostStill(screen, 'Drawn frame', 1);
+    await app.screenshot('ghost-reduce-motion-first');
+    await expect(screen.getByText('Shot 2 — not filmed yet', { exact: true })).toBeVisible();
+    await expectGhostStill(screen, 'Drawn frame', 2);
+    await app.screenshot('ghost-reduce-motion-next');
+  });
 
 async function openSampleDelivery(app: App, screen: Screen, device: Device) {
   await launchMira(app, screen, device, false, e4Fixture);
