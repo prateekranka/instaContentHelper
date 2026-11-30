@@ -1666,7 +1666,24 @@ function ghostCenter(image: PNG) {
 }
 
 function matchesColor(actual: number[], expected: number[]) {
-  return actual.every((value, index) => Math.abs(value - expected[index]) < 20);
+  return actual.length === 3 && actual.every((value, index) => Math.abs(value - expected[index]) < 20);
+}
+
+async function expectHomePicture(app: App, screen: Screen, color: number[], label: string) {
+  const play = ghost(screen, 'home.play');
+  await expect(play).toHaveCount(1);
+  const box = await play.boundingBox();
+  await expect.poll(async () => {
+    const image = await ghostPixels(app, label);
+    let matches = 0;
+    for (let y = Math.ceil(box.y); y < box.y + box.height; y += 4) {
+      for (let x = Math.ceil(box.x); x < box.x + box.width; x += 4) {
+        const index = 4 * (y * image.width + x);
+        if (matchesColor([...image.data.subarray(index, index + 3)], color)) matches++;
+      }
+    }
+    return matches;
+  }, { timeout: 20_000, interval: 750 }).toBeGreaterThan(50);
 }
 
 function drawingShape(image: PNG) {
@@ -1741,6 +1758,8 @@ test('Ghost Reel plays a prepared Home pick in shot order without requesting pic
     await expect(make).toHaveAccessibleName('Make this one');
     await expect.poll(async () => (await d2Fixture(scenario))[0].freshGets).toBeGreaterThan(0);
     await expect(ghost(screen, 'home.play')).toBeVisible();
+    await expectHomePicture(app, screen, [247, 206, 122], 'ghost-inline-first');
+    await expectHomePicture(app, screen, [206, 122, 247], 'ghost-inline-second');
     await app.screenshot('ghost-home');
 
     await playGhost(screen, 'home');
