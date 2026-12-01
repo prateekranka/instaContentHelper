@@ -355,7 +355,7 @@ final class MiraCameraCoach {
             .appendingPathComponent("mira-take-\(UUID().uuidString).mov")
         activeFile = file
         do {
-            let activeSpeech = try await capture.startRecording(to: file, recognizeWords: !words.isEmpty)
+            let activeSpeech = try await capture.startRecording(to: file, words: Self.scriptWords(shot))
             guard !closed, !interruptionPending, stage == .starting else { return }
             speechWasAvailable = activeSpeech
             usesSpeech = activeSpeech && timedStart == nil
@@ -424,6 +424,7 @@ final class MiraCameraCoach {
     private func followTake() async {
         guard let recordingStart else { return }
         let planned = max(1, max(shot.recordingSeconds, shot.editedSeconds))
+        let earliestAutoStop = recordingStart.advanced(by: .seconds(shot.editedSeconds))
         while !Task.isCancelled && stage == .recording {
             let now = clock.now
             var timedOut = false
@@ -437,7 +438,7 @@ final class MiraCameraCoach {
                 timedOut = seconds >= length + 0.7
             }
             let completed = lineFinished.map { $0.duration(to: now) >= .milliseconds(700) } ?? false
-            if completed || timedOut {
+            if now >= earliestAutoStop && (completed || timedOut) {
                 await finishTake()
                 return
             }

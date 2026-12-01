@@ -72,7 +72,7 @@ final class MiraCameraCapture {
 
     private nonisolated static var usesVideoFixture: Bool {
         switch fixtureChoice {
-        case "video", "photos-denied", "photos-pending": true
+        case "video", "early-words", "photos-library", "photos-denied", "photos-pending": true
         default: false
         }
     }
@@ -185,10 +185,14 @@ final class MiraCameraCapture {
         pipeline?.resumePreview()
     }
 
-    func startRecording(to url: URL, recognizeWords: Bool) async throws -> Bool {
+    func startRecording(to url: URL, words: String) async throws -> Bool {
         #if DEBUG && targetEnvironment(simulator)
         if let fixture {
             try fixture.startRecording(to: url)
+            if Self.fixtureChoice == "early-words", !words.isEmpty {
+                onWords?(words)
+                return true
+            }
             return false
         }
         #endif
@@ -198,7 +202,7 @@ final class MiraCameraCapture {
             try audio.setCategory(.playAndRecord, mode: .videoRecording, options: .defaultToSpeaker)
             try audio.setActive(true)
             microphoneActive = true
-            let active = try await pipeline.startRecording(to: url, speechLocale: recognizeWords ? speechLocale : nil)
+            let active = try await pipeline.startRecording(to: url, speechLocale: words.isEmpty ? nil : speechLocale)
             guard isCurrent(id) else { throw MiraCameraFailure.interrupted }
             supportsSpeech = active
             return active
@@ -227,18 +231,19 @@ final class MiraCameraCapture {
     }
 
     @concurrent nonisolated static func saveToPhotos(_ url: URL) async -> Bool {
-        let access: PHAuthorizationStatus
-        if usesVideoFixture {
-            if fixtureChoice == "photos-pending" {
-                try? await Task.sleep(for: .seconds(120))
-            }
-            access = fixtureChoice == "photos-denied" ? .denied : .authorized
-        } else {
-            access = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        #if DEBUG && targetEnvironment(simulator)
+        switch fixtureChoice {
+        case "photos-pending":
+            try? await Task.sleep(for: .seconds(120))
+            return false
+        case "photos-denied": return false
+        case "video", "early-words": return FileManager.default.isReadableFile(atPath: url.path)
+        default: break
         }
-        guard access == .authorized || access == .limited else { return false }
-        guard FileManager.default.isReadableFile(atPath: url.path) else { return false }
-        if usesVideoFixture { return true }
+        #endif
+        let access = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard access == .authorized || access == .limited,
+            FileManager.default.isReadableFile(atPath: url.path) else { return false }
 
         do {
             try await PHPhotoLibrary.shared().performChanges { @Sendable in

@@ -191,7 +191,7 @@ struct MiraShootingView: View {
     @State private var openedCamera = false
     @State private var showingCamera = false
     @State private var cameraIndex = 0
-    @State private var recoveredClip: MiraClip?
+    @State private var recoveredPhoto: MiraPendingCameraPhoto?
     @State private var photoCopyFailed = false
     @State private var cameraFinished = false
 
@@ -270,13 +270,19 @@ struct MiraShootingView: View {
                 openCamera(at: min(max(0, project.shotIndex), board.shots.count - 1))
             }
             .fullScreenCover(isPresented: $showingCamera, onDismiss: cameraDismissed) {
-                if let project = store.project(projectID), project.canFilm,
+                if let pending = recoveredPhoto, let project = store.project(projectID),
+                    let clip = project.delivery?.clips.first(where: { $0.id == pending.clipID }) {
+                    MiraCameraPhotosView(
+                        clip: clip, media: media, store: store, projectID: projectID,
+                        title: recoveryTitle(pending, in: project), recovering: true, onDone: advanceCamera
+                    )
+                } else if let project = store.project(projectID), project.canFilm,
                     let board = project.storyboard, board.shots.indices.contains(cameraIndex) {
                     let shot = board.shots[cameraIndex]
                     MiraCameraView(
                         shot: shot, index: cameraIndex, total: board.shots.count, language: store.document.profile.language,
                         projectID: projectID, boardID: board.id, store: store, media: media,
-                        recoveredClip: recoveredClip, photoCopyFailed: photoCopyFailed,
+                        photoCopyFailed: photoCopyFailed,
                         onClose: { showingCamera = false }, onAdvance: advanceCamera
                     )
                     .id([board.id, shot.id])
@@ -291,21 +297,21 @@ struct MiraShootingView: View {
 
     private func openCamera(at index: Int) {
         openedCamera = true
-        let project = store.project(projectID)
-        let pending = project?.delivery?.pendingCameraPhoto
-        recoveredClip = project?.delivery?.clips.first { $0.id == pending?.clipID }
-        if let pending, project?.storyboard?.id == pending.boardID,
-            let original = project?.storyboard?.shots.firstIndex(where: { $0.id == pending.shotID }) {
-            cameraIndex = original
-        } else {
-            cameraIndex = index
-        }
+        recoveredPhoto = store.project(projectID)?.delivery?.pendingCameraPhoto
+        cameraIndex = index
         showingCamera = true
     }
 
+    private func recoveryTitle(_ pending: MiraPendingCameraPhoto, in project: MiraProject) -> String {
+        guard let board = project.storyboards.first(where: { $0.id == pending.boardID }),
+            let index = board.shots.firstIndex(where: { $0.id == pending.shotID }) else { return "Your saved clip" }
+        return "Shot \(index + 1) of \(board.shots.count)"
+    }
+
     private func advanceCamera(photoCopyFailed: Bool) {
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
         self.photoCopyFailed = photoCopyFailed
-        recoveredClip = nil
+        recoveredPhoto = nil
         guard let project = store.project(projectID) else {
             showingCamera = false
             return

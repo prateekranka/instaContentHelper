@@ -26,13 +26,12 @@ struct MiraCameraView: View {
     @AppStorage(MiraCameraPreferences.voiceKey, store: MiraCameraPreferences.defaults) private var voiceOn = true
     @State private var coach: MiraCameraCoach
     @State private var storedClip: MiraClip?
-    @State private var showPhotos: Bool
+    @State private var showPhotos = false
     @State private var replacingClipID: UUID?
     @State private var onScreen = false
-    let isRecoveringPhoto: Bool
 
     init(shot: MiraShot, index: Int, total: Int, language: MiraLanguage, projectID: UUID, boardID: UUID,
-         store: MiraStore, media: MiraReelMedia, recoveredClip: MiraClip?, photoCopyFailed: Bool,
+         store: MiraStore, media: MiraReelMedia, photoCopyFailed: Bool,
          onClose: @escaping () -> Void, onAdvance: @escaping (Bool) -> Void) {
         self.shot = shot
         self.index = index
@@ -49,9 +48,6 @@ struct MiraCameraView: View {
         _replacingClipID = State(initialValue: assigned)
         _coach = State(initialValue: MiraCameraCoach(shot: shot, projectID: projectID, boardID: boardID,
             mediaDirectory: media.directory, assignedClipID: assigned))
-        _storedClip = State(initialValue: recoveredClip)
-        _showPhotos = State(initialValue: recoveredClip != nil)
-        isRecoveringPhoto = recoveredClip != nil
     }
 
     var body: some View {
@@ -60,7 +56,7 @@ struct MiraCameraView: View {
             if showPhotos, let clip = storedClip {
                 MiraCameraPhotosView(
                     clip: clip, media: media, store: store, projectID: projectID,
-                    header: header, recovering: isRecoveringPhoto, onDone: advance
+                    title: shotTitle, recovering: false, onDone: onAdvance
                 )
             } else {
                 switch coach.stage {
@@ -118,14 +114,10 @@ struct MiraCameraView: View {
         }
     }
 
+    private var shotTitle: String { "Shot \(index + 1) of \(total)" }
+
     private var header: some View {
-        Text("Shot \(index + 1) of \(total)")
-            .font(.headline.monospacedDigit())
-            .accessibilityAddTraits(.isHeader)
-            .accessibilityIdentifier("mira.camera.shot")
-            .padding(.horizontal, 16).padding(.vertical, 10)
-            .background(.black.opacity(0.75), in: Capsule())
-            .frame(maxWidth: .infinity)
+        MiraCameraShotHeading(title: shotTitle)
             .overlay(alignment: .leading) {
                 if canGoBack {
                     Button(action: onClose) {
@@ -429,10 +421,19 @@ struct MiraCameraView: View {
             }
         }
     }
+}
 
-    private func advance(photoCopyFailed: Bool) {
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
-        onAdvance(photoCopyFailed)
+private struct MiraCameraShotHeading: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(.headline.monospacedDigit())
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("mira.camera.shot")
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            .background(.black.opacity(0.75), in: Capsule())
+            .frame(maxWidth: .infinity)
     }
 }
 
@@ -450,12 +451,12 @@ struct MiraCameraPhotosNotice: View {
     }
 }
 
-private struct MiraCameraPhotosView<Header: View>: View {
+struct MiraCameraPhotosView: View {
     let clip: MiraClip
     let media: MiraReelMedia
     let store: MiraStore
     let projectID: UUID
-    let header: Header
+    let title: String
     let recovering: Bool
     let onDone: (Bool) -> Void
     @State private var busy = false
@@ -465,7 +466,7 @@ private struct MiraCameraPhotosView<Header: View>: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            header
+            MiraCameraShotHeading(title: title)
             Spacer()
             if busy || (!recovering && !finishing) {
                 ProgressView("Saving your clip").font(.title2)
@@ -484,6 +485,11 @@ private struct MiraCameraPhotosView<Header: View>: View {
             if busy { Spacer() }
         }
         .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .foregroundStyle(.white)
+        .background(Color.black.ignoresSafeArea())
+        .preferredColorScheme(.dark)
+        .statusBarHidden()
         .onAppear {
             visible = true
             if !recovering && !finishing { saveCopy() }
