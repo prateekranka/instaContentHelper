@@ -208,6 +208,10 @@ struct MiraProfileView: View {
     @Environment(AppState.self) private var appState
     @Environment(AppServices.self) private var services
     @Environment(MiraProblemReports.self) private var problemReports
+    @Environment(MiraDependencies.self) private var dependencies
+    @State private var confirmingDeletion = false
+    @State private var deletingAccount = false
+    @State private var deletionError: String?
     var body: some View {
         MiraPage {
             MiraHistoryRows(surface: .profile)
@@ -290,6 +294,16 @@ struct MiraProfileView: View {
                 Text(services.aiConsentStatusCopy)
                 NavigationLink("Review AI data permission") { MiraConsentReviewView() }
                 Button("Sign out") { Task { await appState.signOut() } }
+                    .disabled(deletingAccount)
+                Button("Delete my account") { confirmingDeletion = true }
+                    .disabled(deletingAccount)
+                    .accessibilityIdentifier("mira.profile.deleteAccount")
+                if deletingAccount {
+                    ProgressView("Deleting your account")
+                }
+                if let deletionError {
+                    Text(deletionError).font(.callout)
+                }
             } else {
                 NavigationLink("Connect account") { SignInView() }
                 Text(
@@ -307,6 +321,40 @@ struct MiraProfileView: View {
         }
         .toolbarVisibility(.hidden, for: .navigationBar)
         .onDisappear { store.save() }
+        .alert("Delete your account?", isPresented: $confirmingDeletion) {
+            Button("Delete account", role: .destructive) { Task { await deleteAccount() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This deletes your Reels, your saved ideas and your Mira account. This cannot be undone.")
+        }
+    }
+
+    private func deleteAccount() async {
+        guard !deletingAccount else { return }
+        deletingAccount = true
+        deletionError = nil
+        do {
+            try await appState.deleteAccount { await clearLocalMiraData() }
+        } catch {
+            deletionError = error.localizedDescription
+        }
+        deletingAccount = false
+    }
+
+    private func clearLocalMiraData() async {
+        store.delete(Set(store.document.projects.map(\.id)))
+        var fresh = MiraDocument()
+        fresh.sequence = store.document.sequence
+        store.document = fresh
+        await store.flush()
+        let files = FileManager.default
+        let media = dependencies.reelMedia.directory
+        let library = media.deletingLastPathComponent()
+        try? files.removeItem(at: media)
+        let names = (try? files.contentsOfDirectory(atPath: library.path)) ?? []
+        for name in names where name == "mira-backup.json" || name.hasPrefix("mira-corrupt-") {
+            try? files.removeItem(at: library.appendingPathComponent(name))
+        }
     }
 
     private var problemReportsRow: some View {

@@ -110,6 +110,16 @@ final class AppState {
         finishLocalSignOut()
     }
 
+    func deleteAccount(clearLocalData: @MainActor () async -> Void) async throws {
+        if let session = runtime.mode.liveSession {
+            try await authenticationService.deleteAccount(deviceSession: session)
+        }
+        await clearLocalData()
+        authenticationError = nil
+        try? await authenticationService.signOut(deviceSession: nil)
+        finishLocalSignOut()
+    }
+
     func observeAuthenticationChanges() async {
         for await event in authenticationService.authenticationEvents() {
             switch event {

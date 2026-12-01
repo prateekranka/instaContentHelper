@@ -424,3 +424,6 @@ s3_secret_key = "env(S3_SECRET_KEY)"
 
 [functions.mira-history]
 verify_jwt = false
+
+[functions.delete-account]
+verify_jwt = false

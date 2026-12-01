@@ -8,7 +8,14 @@ protocol AuthenticationServicing: Sendable {
     func signInWithApple(idToken: String, fullName: String?) async throws -> PairedDeviceSession
     func restoreSession() async throws -> PairedDeviceSession?
     func signOut(deviceSession: PairedDeviceSession?) async throws
+    func deleteAccount(deviceSession: PairedDeviceSession) async throws
     func authenticationEvents() -> AsyncStream<AuthenticationSessionEvent>
+}
+
+extension AuthenticationServicing {
+    func deleteAccount(deviceSession: PairedDeviceSession) async throws {
+        throw AuthenticationServiceError.backend("account_delete_failed")
+    }
 }
 
 enum AuthenticationServiceError: LocalizedError, Equatable {
@@ -44,6 +51,8 @@ enum AuthenticationServiceError: LocalizedError, Equatable {
             "Signed in, but device access could not be created. Try again."
         case "session_revoke_failed":
             "The server could not revoke this device session."
+        case "account_delete_failed", "member_lookup_failed":
+            "Mira could not delete your account. Check your internet and try again."
         default:
             "Authentication failed. Try again."
         }
@@ -151,6 +160,21 @@ final class SupabaseAuthenticationService: AuthenticationServicing, @unchecked S
         }
     }
 
+    func deleteAccount(deviceSession: PairedDeviceSession) async throws {
+        let client = try configuredClient()
+        do {
+            try await client.functions.invoke(
+                "delete-account",
+                options: FunctionInvokeOptions(
+                    headers: ["x-mco-device-token": deviceSession.deviceToken],
+                    body: DeleteAccountRequest(confirm: true)
+                )
+            )
+        } catch {
+            throw mappedFunctionError(error)
+        }
+    }
+
     func authenticationEvents() -> AsyncStream<AuthenticationSessionEvent> {
         guard let client else {
             return AsyncStream { $0.finish() }
@@ -234,6 +258,10 @@ final class SupabaseAuthenticationService: AuthenticationServicing, @unchecked S
         }
         return AuthenticationServiceError.backend(code)
     }
+}
+
+private struct DeleteAccountRequest: Encodable, Sendable {
+    var confirm: Bool
 }
 
 private func debugAuthLog(_ message: String) {
