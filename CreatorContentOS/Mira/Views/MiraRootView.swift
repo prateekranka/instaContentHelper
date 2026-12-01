@@ -78,16 +78,10 @@ struct MiraRootView: View {
                         }.navigationTitle("Script")
                             .toolbar { Button("Close") { sheet = nil } }
                     }
-                case .dealDraft:
-                    MiraDealDraftView(text: "") { request in
-                        let id = store.newProject(briefText: request)
-                        open(id, tab: .myBrand)
-                        sheet = nil
-                    }
                 case .dealBrief:
                     MiraDealBriefView(store: store, needsConsent: dealConsentNeeded, onRead: readDealBrief,
                                       onReviewConsent: { services.setAIConsentSheetPresented(true) },
-                                      onConfirm: confirmDeal)
+                                      onConfirm: confirmDeal, onSaveAsReel: saveBriefAsReel)
                     .environment(\.miraTabBarClearance, 0)
                 case .reelLibrary(let tab):
                     MiraReelLibraryView(store: store, onOpen: { id in
@@ -267,7 +261,7 @@ struct MiraRootView: View {
 
     private var dealsSection: some View {
         MiraDealsView(store: store, sharedBriefWaiting: sharedBriefWaiting,
-                      onPaste: { sheet = .dealDraft }, onEditBrief: openDealBrief,
+                      onEditBrief: openDealBrief,
                       onOpen: { sheet = .deal($0) })
     }
 
@@ -419,8 +413,8 @@ struct MiraRootView: View {
     private func loadLibrary() async {
         #if DEBUG
         let fixture: MiraDocument? = if DebugLaunchFlags.forceFixtureUI, DebugLaunchConfiguration.fixtureSession != nil,
-            let seed = DebugLaunchConfiguration.value(for: "MCO_QA_TF1_SEED"), ["library", "legacy-deals"].contains(seed) {
-            MiraDocument.tf1Fixture(restoringDeals: seed == "legacy-deals")
+            let seed = DebugLaunchConfiguration.value(for: "MCO_QA_TF1_SEED"), ["library", "legacy-deals", "legacy-request"].contains(seed) {
+            MiraDocument.tf1Fixture(seed)
         } else {
             nil
         }
@@ -439,7 +433,8 @@ struct MiraRootView: View {
         defer { checkingSharedBriefs = false }
         do {
             var items = try MiraSharedBriefInbox.pending(matching: DebugLaunchFlags.forceFixtureUI ? fixtureText : nil)
-            let imported = Set(store.deals.map(\.id) + [store.dealBriefState.record?.id].compactMap { $0 })
+            let imported = Set(store.deals.map(\.id) + store.document.projects.map(\.id)
+                               + [store.dealBriefState.record?.id].compactMap { $0 })
             let duplicates = items.filter { imported.contains($0.id) }
             if !duplicates.isEmpty, await store.flush() {
                 for item in duplicates { try MiraSharedBriefInbox.markImported(item.id) }
@@ -520,6 +515,13 @@ struct MiraRootView: View {
         } catch {
             store.reportError(error.localizedDescription)
         }
+    }
+
+    private func saveBriefAsReel() {
+        guard let id = store.saveBriefAsReel() else { return }
+        open(id, tab: .myBrand)
+        sheet = nil
+        Task { await checkSharedBriefs(openDeals: false) }
     }
 
     private func confirmDeal() {
@@ -862,10 +864,11 @@ struct MiraRootView: View {
         } catch { store.reportError(error.localizedDescription) }
     }
     private func delete(_ ids: [UUID]) async {
+        var candidates: [UUID] = []
         for id in ids {
             guard let project = store.project(id) else { continue }
-            guard canDeleteDuringDelivery(project) else {
-                store.reportError("Mira needs to finish checking this Reel or writing its brand note\nYour Reel is still here")
+            if let issue = deletionBlocker(project) {
+                store.reportError(issue)
                 continue
             }
             let cards = (project.todayCards ?? []).filter { store.requestState($0.job).pending }
@@ -880,14 +883,29 @@ struct MiraRootView: View {
                     continue
                 }
             }
-            guard let current = store.project(id) else { continue }
-            guard canDeleteDuringDelivery(current), !store.requestState(current.job).pending,
-                !(current.todayCards ?? []).contains(where: { store.requestState($0.job).pending }) else {
-                store.reportError("Mira could not confirm the request stopped\nYour Reel is still here")
-                continue
-            }
-            store.delete(id)
+            candidates.append(id)
         }
+        var confirmed = Set<UUID>()
+        for id in candidates {
+            guard let current = store.project(id) else { continue }
+            if let issue = deletionBlocker(current) {
+                store.reportError(issue)
+            } else if store.requestState(current.job).pending
+                        || (current.todayCards ?? []).contains(where: { store.requestState($0.job).pending }) {
+                store.reportError("Mira could not confirm the request stopped\nYour Reel is still here")
+            } else {
+                confirmed.insert(id)
+            }
+        }
+        store.delete(confirmed)
+    }
+
+    private func deletionBlocker(_ project: MiraProject) -> String? {
+        if store.isImportingClips(project.id) || store.isRenderingReel(project.id) {
+            return "Mira is still saving your video\nTry again when it finishes"
+        }
+        return canDeleteDuringDelivery(project) ? nil
+            : "Mira needs to finish checking this Reel or writing its brand note\nYour Reel is still here"
     }
 
     private func canDeleteDuringDelivery(_ project: MiraProject) -> Bool {
@@ -1115,14 +1133,11 @@ struct MiraTodayHome: View {
     }
 
     private var todayForm: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Nothing planned today").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-            MiraFeedCard {
-                MiraSectionTitle(text: "Nothing planned today\nWant an idea?")
-                    .accessibilityIdentifier("mira.home.idea")
-                ideaRequest
-                MiraInlineAction { makeButton }
-            }
+        MiraFeedCard {
+            MiraSectionTitle(text: "Nothing planned today\nWant an idea?")
+                .accessibilityIdentifier("mira.home.idea")
+            ideaRequest
+            MiraInlineAction { makeButton }
         }
     }
 

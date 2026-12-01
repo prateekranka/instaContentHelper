@@ -254,7 +254,6 @@ enum MiraSheet: Identifiable {
     case askToday(UUID, UUID, note: String = "")
     case todayScript(UUID, UUID)
     case adjustIdea(UUID, UUID)
-    case dealDraft
     case dealBrief
     case reelLibrary(MiraMainTab)
     case renameReel(UUID, String)
@@ -270,7 +269,6 @@ enum MiraSheet: Identifiable {
         case .askToday(let id, let card, _): "ask-today-\(id)-\(card)"
         case .todayScript(let id, let card): "today-script-\(id)-\(card)"
         case .adjustIdea(let id, let idea): "adjust-\(id)-\(idea)"
-        case .dealDraft: "deal-draft"
         case .dealBrief: "deal-brief"
         case .reelLibrary: "reel-library"
         case .renameReel(let id, _): "rename-reel-\(id)"

@@ -3,7 +3,6 @@ import SwiftUI
 struct MiraDealsView: View {
     let store: MiraStore
     let sharedBriefWaiting: Bool
-    let onPaste: () -> Void
     let onEditBrief: () -> Void
     let onOpen: (UUID) -> Void
 
@@ -20,12 +19,9 @@ struct MiraDealsView: View {
                 Text("Share a brand brief to Mira").font(.headline)
                 Text("Share text or a PDF to Mira, or paste the brief here")
             }
-            Button("Paste a brand brief", action: onPaste)
+            Button(store.dealBriefState.record == nil ? "Paste a brand brief" : "Continue brief", action: onEditBrief)
                 .buttonStyle(MiraPrimaryStyle())
                 .accessibilityIdentifier("mira.deals.compose")
-            Button(store.dealBriefState.record == nil ? "Read a brief with Mira" : "Continue brief", action: onEditBrief)
-                .buttonStyle(.bordered)
-                .controlSize(.large)
             ForEach(store.deals) { deal in
                 MiraDealSummary(deal: deal) { onOpen(deal.id) }
             }
@@ -39,6 +35,7 @@ struct MiraDealBriefView: View {
     let onRead: () -> Void
     let onReviewConsent: () -> Void
     let onConfirm: () -> Void
+    let onSaveAsReel: () -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -87,9 +84,11 @@ struct MiraDealBriefView: View {
 
     private func editor(_ draft: MiraDealBriefDraft) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            MiraField(title: "Brand brief", text: Binding(
+            MiraTextInput(title: "Brand brief", text: Binding(
                 get: { store.dealBriefState.record?.text ?? draft.text },
-                set: { text in store.editDealBrief(text) }))
+                set: { store.editDealBrief($0) }), axis: .vertical)
+                .lineLimit(8...18)
+                .accessibilityLabel("Brand brief")
             PasteButton(payloadType: String.self) { strings in
                 store.editDealBrief(strings.joined(separator: "\n\n"))
             }
@@ -100,6 +99,8 @@ struct MiraDealBriefView: View {
             }
             if let issue = draft.issue { Text(issue) }
             MiraInlineAction { readButton(draft) }
+            Button("Save as a Reel brief", action: onSaveAsReel)
+                .disabled(draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
     }
 

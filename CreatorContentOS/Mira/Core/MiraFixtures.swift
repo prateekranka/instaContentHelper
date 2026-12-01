@@ -334,6 +334,9 @@ struct MiraFixtureGenerationService: MiraGenerationService {
         return MiraJobResponse(job: result)
     }
     func status(_ job: MiraJob) async throws -> MiraJobResponse {
+        if job.input.request == Self.unknownStopRequest, job.input.angle?.hasPrefix("A personal") == true {
+            throw MiraError.notFound
+        }
         if slowShotUpdate, job.input.operation == .reviseStoryboard {
             try await Task.sleep(for: .seconds(18))
             return try await MiraFixtureGenerationService(
@@ -366,7 +369,7 @@ struct MiraFixtureGenerationService: MiraGenerationService {
 
 #if DEBUG
 extension MiraDocument {
-    static func tf1Fixture(restoringDeals: Bool) -> Self {
+    static func tf1Fixture(_ seed: String) -> Self {
         var document = Self()
         document.deals = MiraDeliveryFixture.sampleDocument(singleShot: true).deals
         document.projects = (1...5).map { index in
@@ -382,10 +385,17 @@ extension MiraDocument {
             project.isDemo = true
             return project
         }
-        if restoringDeals, let last = document.projects.last {
+        if seed == "legacy-request" {
+            let input = MiraGenerationInput(
+                operation: .todayIdea, profile: document.profile, constraints: MiraConstraints(),
+                request: MiraFixtureGenerationService.unknownStopRequest, recentIdeas: [], angle: "A personal story")
+            document.projects[0].todayCards = [MiraTodayCard(job: MiraJob(inputRevision: 0, input: input))]
+        }
+        if seed == "legacy-deals", let last = document.projects.last {
             document.navigation = MiraNavigation(tab: .deals, projects: [.project(last.id)])
             document.position = MiraPosition(projectID: last.id)
         }
+        document.projects.reverse()
         return document
     }
 }

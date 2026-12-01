@@ -8,6 +8,7 @@ enum MiraDealBriefEvent {
     case interrupted(String)
     case received(MiraDealBriefReply)
     case confirmed
+    case saveAsReel
 }
 
 enum MiraDealBriefState {
@@ -66,6 +67,8 @@ enum MiraDealBriefState {
                 ? "Mira has reached today's limit for reading briefs. Try again tomorrow."
                 : "Mira couldn't read this brief. Your text is still here."
             return .failed(draft)
+        case (.editing(let draft), .saveAsReel), (.failed(let draft), .saveAsReel):
+            return draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : .empty
         case (.reviewing, .confirmed):
             return .empty
         default:

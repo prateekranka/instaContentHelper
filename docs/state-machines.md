@@ -274,6 +274,8 @@ Remove clears the Reel from all saved paths and section histories
 Home and My Brand use the existing `today` and `projects` saved paths and tab values
 Profile keeps the last saved Reel tab and paths
 Legacy `deals` opens the Deals section of My Brand and keeps the saved Reel paths
+A background save keeps Deals active across restart
+Switching away keeps the old Reel path hidden until the user returns to My Brand
 A shared brief or Home deal action opens the same section without discarding the saved My Brand path
 When a Reel path restores, Mira applies the saved section to that Reel
 A concrete destination such as filming still opens at its own screen
@@ -655,6 +657,8 @@ stateDiagram-v2
     failed --> reading: retry
     failed --> editing: edit
     reviewing --> editing: edit
+    editing --> empty: save as a Reel brief
+    failed --> empty: save as a Reel brief
     reviewing --> empty: confirm and save card
 ```
 
@@ -663,10 +667,10 @@ The store saves the draft and request ID before it sends a new request. A reconn
 | State | Allowed events | Next state | Next step |
 | --- | --- | --- | --- |
 | `empty` | Begin with pasted or shared text | `editing` | Paste a brief |
-| `editing` | Edit. Read valid text. Open a shared brief when the draft is empty. | `editing`, `reading` | Read this brief |
+| `editing` | Edit, read, or save as a Reel brief. Open a shared brief when the draft is empty. | `editing`, `reading`, `empty` | Read this brief |
 | `reading` | Receive a matching terminal reply. Record an interruption. | `reviewing`, `failed` or `reconnect` | Wait |
 | `reconnect` | Resume | `reading` | Reconnect |
-| `failed` | Edit. Read valid text with a new request. | `editing`, `reading` | Try again |
+| `failed` | Edit, retry, or save as a Reel brief. | `editing`, `reading`, `empty` | Try again |
 | `reviewing` | Edit. Confirm with the card transition. | `editing`, `empty` | Looks right |
 
 ## `MiraDealCardState`

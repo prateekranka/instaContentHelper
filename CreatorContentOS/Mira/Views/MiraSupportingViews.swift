@@ -610,26 +610,6 @@ struct MiraAskBar: View {
     }
 }
 
-struct MiraDealDraftView: View {
-    @State var text: String
-    let onSave: (String) -> Void
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        MiraPage {
-            MiraTextInput(title: "Original brand requirements", text: $text, axis: .vertical)
-                .lineLimit(8...18)
-                .accessibilityLabel("Original brand requirements")
-        }.miraBottomAction {
-            let request = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            Button("Save as a Reel brief") { onSave(request) }
-                .buttonStyle(MiraPrimaryStyle()).disabled(request.isEmpty)
-        }
-        .navigationTitle("Brand brief")
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
-    }
-}
-
 struct MiraRenameReelView: View {
     @State var title: String
     let onSave: (String) -> Void

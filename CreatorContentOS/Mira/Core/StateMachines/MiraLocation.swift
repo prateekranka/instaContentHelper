@@ -105,7 +105,7 @@ enum MiraLocationState {
         }
     }
 
-    var savedTab: MiraTab { history.savedTab }
+    var savedTab: MiraTab { showsDeals ? .deals : history.savedTab }
     var current: MiraLocation? { showsDeals ? nil : history.paths[tab]?.last }
     var dealsFocus: UUID? { history.dealsFocus }
     private var showsDeals: Bool { tab == .myBrand && dealsFocus != nil }
@@ -135,6 +135,7 @@ enum MiraLocationState {
         var selected = tab
         switch event {
         case .selectTab(let tab):
+            if tab == .myBrand { history.dealsFocus = nil }
             selected = tab
         case .openDeals:
             selected = .myBrand

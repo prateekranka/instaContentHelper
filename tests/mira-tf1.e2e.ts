@@ -4,7 +4,7 @@ import { expect, type Locator, type Screen } from 'e2e';
 import { d2FixtureArguments, fixtureSessionArguments, launchArguments } from '../e2e.mira.config';
 import { miraTabControl } from './mira-e2-support';
 import {
-  dialogByText, expectFieldValue, scrollToControl, tapMenuItem, tapVisibleControl, waitForMobileApp,
+  dialogByText, expectFieldValue, mobileScrollViews, scrollToControl, tapMenuItem, tapVisibleControl, waitForMobileApp,
 } from './mobile-support';
 
 const bundleId = process.env.MIRA_E2E_BUNDLE ?? 'com.prateekranka.creatorcontenthelper.codexverify';
@@ -130,15 +130,38 @@ async function openDealsList(screen: Screen) {
 }
 
 async function observeHomeOrder(screen: Screen, controls: Locator[]) {
-  let previous: Locator | undefined;
-  for (const control of controls) {
-    const box = await scrollToControl(screen, control, previous ? 'down' : 'up');
-    await expect(control).toHaveCount(1);
-    if (previous && await previous.isVisible()) {
-      expect((await bounds(previous)).y).toBeLessThan(box.y);
+  await scrollToControl(screen, controls[0], 'up');
+  const feed = (await mobileScrollViews(screen)).filter({ has: controls[0] });
+  await expect(feed).toHaveCount(1);
+  const frame = await bounds(feed);
+  const ask = await bounds(screen.getByTestId('mira.ask.home'));
+  const top = Math.max(0, frame.y);
+  const bottom = Math.min(frame.y + frame.height, ask.y);
+  const height = bottom - top;
+  expect(height).toBeGreaterThan(0);
+  const x = frame.x + frame.width / 2;
+  let next = 0;
+  for (let page = 0; page < 30; page += 1) {
+    const rows = await Promise.all(controls.map(async (control, index) => {
+      const matches = await control.count();
+      expect(matches).toBeLessThanOrEqual(1);
+      if (!matches) return [];
+      const box = await bounds(control);
+      const middle = box.y + box.height / 2;
+      return box.height > 0 && middle >= top && middle < bottom ? [{ index, y: middle }] : [];
+    }));
+    for (const row of rows.flat().sort((a, b) => a.y - b.y)) {
+      if (row.index < next) continue;
+      expect(row.index).toBe(next);
+      next += 1;
     }
-    previous = control;
+    if (next === controls.length) return;
+    await screen.swipe({
+      from: { x, y: top + height * 0.72 },
+      to: { x, y: top + height * 0.46 },
+    });
   }
+  expect(next).toBe(controls.length);
 }
 
 test('TF1 puts Home, My Brand and Profile in tab order', core, async ({ screen, device }) => {
@@ -213,18 +236,25 @@ test('TF1 Home shows three newest Reels and See all opens the complete list', { 
   await expect(inProgress(screen)).toBeVisible();
   await app.screenshot('tf1-home');
   for (const index of [0, 1, 2]) {
-    await scrollToControl(screen, homeReel(screen, index));
-    await expect(homeReel(screen, index)).toBeVisible();
+    const card = homeReel(screen, index);
+    const box = await scrollToControl(screen, card);
+    await expect(card).toHaveCount(1);
+    if (index > 0) expect((await bounds(homeReel(screen, index - 1))).y).toBeLessThan(box.y);
   }
-  await scrollToControl(screen, seeAll(screen));
+  const allBox = await scrollToControl(screen, seeAll(screen));
+  const third = await bounds(homeReel(screen, 2));
+  expect(third.y).toBeGreaterThanOrEqual(0);
+  expect(third.y + third.height).toBeLessThan(allBox.y);
   await expect(homeReel(screen, 3)).toHaveCount(0);
   await expect(homeReel(screen, 4)).toHaveCount(0);
   await openAll(screen);
   await expect(listReel(screen, 0)).toBeVisible();
   await app.screenshot('tf1-see-all');
   for (const index of [0, 1, 2, 3, 4]) {
-    await scrollToControl(screen, listReel(screen, index));
-    await expect(listReel(screen, index)).toHaveCount(1);
+    const row = listReel(screen, index);
+    const box = await scrollToControl(screen, row);
+    await expect(row).toHaveCount(1);
+    if (index > 0) expect((await bounds(listReel(screen, index - 1))).y).toBeLessThan(box.y);
   }
   await selectControl(screen).tap();
   await selectRow(screen, 4);
@@ -279,8 +309,8 @@ test('TF1 long press offers Delete and Archive and a tap still opens the Reel', 
   await row.longPress();
   const deleteItem = screen.getByRole('menuitem', 'Delete', { exact: true, visible: true });
   const archiveItem = screen.getByRole('menuitem', 'Archive', { exact: true, visible: true });
-  await expect.poll(async () => await deleteItem.count() || await button(screen, 'Delete').count()).toBe(1);
-  await expect.poll(async () => await archiveItem.count() || await button(screen, 'Archive').count()).toBe(1);
+  await expect.poll(async () => await deleteItem.count() + await button(screen, 'Delete').count()).toBe(1);
+  await expect.poll(async () => await archiveItem.count() + await button(screen, 'Archive').count()).toBe(1);
   await tapMenuItem(screen, 'Delete');
   const dialog = await deletePrompt(screen);
   await dialog.getByRole('button', 'Cancel', { exact: true }).tap();
@@ -322,22 +352,59 @@ test('TF1 Select archives two Reels and confirms the count before deleting two',
   await expect(selectControl(screen)).toHaveAccessibleName('Select');
 });
 
+test('TF1 bulk Delete keeps a legacy Reel when this account cannot confirm its request stopped', tf1, async ({ screen, device }) => {
+  const session = fixtureSession();
+  const extra = ['-MCO_QA_FIXTURE_CREATOR', '89725BE6-737E-4F48-A2D9-78A11B720D7F'];
+  await open(device, screen, { session, extra, seed: 'legacy-request' });
+  await openAll(screen);
+  await selectControl(screen).tap();
+  await selectRow(screen, 0);
+  await selectRow(screen, 1);
+  const deleteSelected = screen.getByTestId('mira.reels.delete', { visible: true });
+  await expect(deleteSelected).toHaveAccessibleName('Delete (2)');
+  await deleteSelected.tap();
+  const confirm = await deletePrompt(screen, 2);
+  await confirm.getByRole('button', 'Delete', { exact: true }).tap();
+  await expect(screen.getByText(/Your Reel is still here/)).toBeVisible();
+  const retained = await dialogByText(screen, 'Mira');
+  await expect(retained).toHaveCount(1);
+  await retained.getByRole('button', 'OK', { exact: true }).tap();
+  await expect(listReel(screen, 0)).toHaveCount(1);
+  await expect(listReel(screen, 1)).toHaveCount(0);
+  await device.home();
+  await open(device, screen, { session, extra });
+  await openAll(screen, 4);
+  await expect(listReel(screen, 0)).toBeVisible();
+  await expect(listReel(screen, 1)).toHaveCount(0);
+  await expect(listReel(screen, 2)).toHaveCount(1);
+});
+
 test('TF1 restores an old Deals tab in My Brand and keeps saved Reels', core, async ({ screen, device }) => {
   const session = fixtureSession();
   await open(device, screen, { seed: 'legacy-deals', session });
   await expect(await miraTabControl(screen, 'My Brand')).toBeSelected();
   await expect(deals(screen)).toBeVisible();
   await expect(screen.getByTestId('mira.deals.compose')).toBeVisible();
-  await openTab(screen, 'Home');
-  await openTab(screen, 'My Brand');
   await device.home();
   await open(device, screen, { session });
-  await expect(screen.getByTestId('Your Reel')).toBeVisible();
+  await expect(await miraTabControl(screen, 'My Brand')).toBeSelected();
+  await expect(deals(screen)).toBeVisible();
+  await openTab(screen, 'Home');
+  await expect(await miraTabControl(screen, 'Home')).toBeSelected();
+  await openTab(screen, 'My Brand');
+  const name = screen.getByRole('textbox', 'Project name', { exact: true });
+  await expect(name).toHaveCount(1);
+  await expectFieldValue(name, titles[4]);
+  await device.home();
+  await open(device, screen, { session });
+  await expect(name).toHaveCount(1);
+  await expectFieldValue(name, titles[4]);
   await screen.getByTestId('BackButton', { visible: true }).tap();
   await tapVisibleControl(screen, button(screen, 'All Reels'));
   await expect(listReel(screen, 0)).toBeVisible();
   await tapVisibleControl(screen, listReel(screen, 4));
-  await expect(screen.getByTestId('Your Reel')).toBeVisible();
+  await expect(name).toHaveCount(1);
+  await expectFieldValue(name, titles[4]);
 });
 
 test('TF1 Home deal card opens its detail and returns to Deals in My Brand', tf1, async ({ app, screen, device }) => {

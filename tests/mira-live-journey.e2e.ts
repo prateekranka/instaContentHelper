@@ -841,7 +841,7 @@ test('E3 live brief reads, confirms and opens the deal from Home', {
   const review = button(screen, 'Looks right');
   if (!await e3DealLink(screen).count()) {
     if (!await draft.count()) {
-      const editor = button(screen, /^(Read a brief with Mira|Continue brief)$/);
+      const editor = screen.getByTestId('mira.deals.compose');
       await tapVisibleControl(screen, editor);
     }
     if (!await review.count()) {

@@ -5,7 +5,8 @@ Branch `claude/mira-tf1-home-tabs` starts at `186da275118029fed32eb59a17af27052e
 ## Changes
 
 - Home, My Brand and Profile are the three root tabs
-- My Brand shows Deals and keeps its separate brief reader and paste-to-Reel flow
+- My Brand shows Deals with one button: Paste a brand brief or Continue brief
+- The brief editor keeps typed text, offers the consent-gated reader and can save the same text as a Reel locally
 - Home deal cards and the shared brief inbox select My Brand and bring its Deals section into view
 - Profile keeps its controls and saves changes on edit, exit and background
 - Home puts How you're doing and Mira noticed above the idea and work
@@ -18,7 +19,7 @@ Branch `claude/mira-tf1-home-tabs` starts at `186da275118029fed32eb59a17af27052e
 
 ## Saved work
 
-Legacy `deals` navigation opens My Brand at Deals and keeps the saved Reel paths
+Legacy `deals` navigation reopens My Brand at Deals after restart and keeps the saved Reel paths
 Profile keeps the last saved Reel tab so a relaunch can still resume work
 Deletion waits for confirmed cancellation of pending generation and idea-card jobs
 If a delivery request is active or interrupted, Mira keeps the Reel so the request can finish or reconnect
@@ -49,7 +50,7 @@ The run directory is `~/scratch/mira-tf-20261201/TF1`
 The failure modes are in `failure-modes.md`
 The deferred Instagram deployment command is in `live-steps.md`
 
-## Results on 1 Dec 2026
+## Builder results on 1 Dec 2026
 
 All times use IST
 
@@ -77,3 +78,25 @@ The GitHub attachment download matched the uploaded bytes
 
 The physical iPhone, signed share-extension handoff, VoiceOver operation and live Instagram result remain unverified
 Live AI use was zero text requests and zero pictures
+
+## Independent review on 1 Dec 2026
+
+The review started at `ce41b06` on PR #62
+
+- Deals now opens one saved brief. The same button reads **Paste a brand brief** or **Continue brief**. She can ask Mira to read it or save it as a Reel without AI
+- The editor keeps her text after she closes it or restarts the app. Creating a Reel consumes the draft once
+- Leaving Deals keeps the saved My Brand Reel hidden until she returns to that tab. Home keeps its tab bar
+- An unknown legacy request keeps its Reel if the current account cannot confirm the request stopped. Bulk Delete rechecks pending work and writes one final notebook snapshot. An active local clip import or export keeps its Reel
+- Home uses one empty-state heading. The order test reads the headings in one downward pass. The Reel list fixture uses a different storage order from its display order
+
+The first full review run had 34 passes and two failures. One exposed a hidden Home tab bar after a legacy restore. The other used a swipe option unavailable in the locked runner. Both corrections passed together on the next build
+
+The film shows the two button states, the editor and the review of a fixture brief
+
+https://github.com/user-attachments/assets/134aa4b5-6e5e-463d-ba89-18ff54363558
+
+The corrected Debug build passed at 11:58:49 IST with one existing SwiftUI closure warning. All eight source rules passed, all 19 historical reproductions were rejected and all 26 state tables matched. The backend type check passed
+
+The final uninterrupted `@tf1,@core` round ran from 12:02:49 to 12:16:09 IST. All 36 scenarios passed with zero skips. Both Sim Guard iPhones were released. The review used zero live text requests and zero pictures
+
+Four P2 issues remain. A finished Reel can leave unreferenced media on disk. The app fixture supplies post types directly. A partial Graph field rejection can suppress labels. My Brand can show the interview action above the single Deals action. Device accessibility, long-video peak memory, signed sharing, and live Instagram remain unverified

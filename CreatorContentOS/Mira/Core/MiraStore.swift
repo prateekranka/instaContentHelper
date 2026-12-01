@@ -132,7 +132,7 @@ final class MiraStore {
         return true
     }
 
-    func navigate(_ event: MiraLocationEvent) {
+    func navigate(_ event: MiraLocationEvent, persist: Bool = true) {
         switch event {
         case .selectTab(let tab) where tab == location.tab: return
         case .setPath(let tab, let path) where path == location.presentedPath(tab): return
@@ -143,7 +143,7 @@ final class MiraStore {
             let screen = current.screen(in: project, remembering: location.rememberedScreen(project.id))
             location = location.handle(.remember(project.id, screen, makeCurrent: true))
         }
-        save()
+        if persist { save() }
         if case .words(let id) = location.current { advanceWordsIfVisible(id) }
     }
 
@@ -412,8 +412,8 @@ final class MiraStore {
             return false
         }
     }
-    func newProject(briefText: String = "") -> UUID {
-        var project = MiraProject()
+    func newProject(briefText: String = "", id: UUID = UUID()) -> UUID {
+        var project = MiraProject(id: id)
         if let brief = project.briefState.handle(.textChanged(briefText)), !briefText.isEmpty {
             project.brief = brief.record
         }
@@ -433,17 +433,21 @@ final class MiraStore {
         save()
         return project.id
     }
-    func delete(_ id: UUID) {
-        if let project = project(id) {
+    func delete(_ ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        for project in document.projects where ids.contains(project.id) {
             for job in [project.job].compactMap({ $0 }) + (project.todayCards ?? []).map(\.job) {
                 generationTasks[job.id]?.cancel()
                 requestStates[job.id] = nil
                 waitingStarts[job.id] = nil
             }
+            reelJoins[project.id] = nil
+            editingDrafts[project.id] = nil
+            wordsStates[project.id] = nil
+            navigate(.remove(project.id), persist: false)
         }
-        document.projects.removeAll { $0.id == id }
-        wordsStates[id] = nil
-        navigate(.remove(id))
+        document.projects.removeAll { ids.contains($0.id) }
+        save()
     }
     func setConstraint<T>(_ path: WritableKeyPath<MiraConstraints, T>, to value: T, in id: UUID) {
         guard let project = project(id) else { return }
@@ -910,10 +914,20 @@ final class MiraStore {
         await generationTasks[job.id]?.value
         guard currentJob(id, cardID: cardID, matching: job.id) != nil else { return }
         do {
-            var result = try await service.cancel(job).job
+            if let owner = job.creatorID, owner != service.creatorID { throw MiraError.anotherAccount }
+            var result: MiraJob
+            if job.creatorID == nil, service.creatorID != nil {
+                result = try await service.status(job).job
+                try validateReply(result, for: job)
+                if result.state == .working { result = try await service.cancel(job).job }
+            } else {
+                result = try await service.cancel(job).job
+            }
             try validateReply(result, for: job)
-            result.creatorID = job.creatorID
+            result.creatorID = job.creatorID ?? service.creatorID
             finishStop(id, cardID: cardID, pending: job, result: result)
+        } catch MiraError.notFound where job.creatorID == nil && service.creatorID != nil {
+            needsReconnect(id, cardID: cardID, job: job, message: MiraError.unknownAccount.localizedDescription)
         } catch MiraError.notFound {
             stopped(id, cardID: cardID, job: job)
         } catch MiraError.anotherAccount {
@@ -1332,6 +1346,12 @@ extension MiraStore {
         }
     }
 
+    func saveBriefAsReel() -> UUID? {
+        guard let draft = dealBriefState.record, project(draft.id) == nil,
+            transitionDealBrief(.saveAsReel) else { return nil }
+        return newProject(briefText: draft.text.trimmingCharacters(in: .whitespacesAndNewlines), id: draft.id)
+    }
+
     func confirmDeal() -> UUID? {
         guard let proposedDeal,
             case .saved(let deal) = proposedDeal.handle(.confirm(at: Date())),
@@ -1545,7 +1565,7 @@ extension MiraStore {
         return .ready(recipe)
     }
 
-    private func isRenderingReel(_ id: UUID) -> Bool {
+    func isRenderingReel(_ id: UUID) -> Bool {
         if case .rendering = reelJoins[id] { return true }
         return false
     }

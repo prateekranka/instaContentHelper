@@ -161,17 +161,23 @@ test('E1 shows a Continue card and the words action for each unfinished Reel', {
   await chooseTodayCard(screen, 1, 'A quick movement break');
   await chooseTodayCard(screen, 2, 'My simple breakfast');
   await openToday(screen);
-  const cards = screen.getByTestId('mira.today.continue');
-  await expect(cards).toHaveCount(2);
-  await expect(cards.first()).toHaveAccessibleName('Approve your words');
-  await expect(cards.last()).toHaveAccessibleName('Approve your words');
-  const progress = screen.getByLabel('Reel progress', { exact: true }).first();
-  await expect(progress).toBeAttached();
+  const cardFor = (title: string) => screen.getByRole('listitem').filter({
+    has: screen.getByText(title, { exact: true }),
+  });
+  const movement = cardFor('A quick movement break');
+  const breakfast = cardFor('My simple breakfast');
+  for (const card of [breakfast, movement]) {
+    await expect(card).toHaveCount(1);
+    const action = card.getByTestId('mira.today.continue');
+    await expect(action).toHaveCount(1);
+    await expect(action).toHaveAccessibleName('Approve your words');
+    await expect(card.getByLabel('Reel progress', { exact: true })).toHaveCount(1);
+  }
   const inProgress = screen.getByText('In progress', { exact: true });
   await scrollToControl(screen, inProgress);
   await expect(inProgress).toBeVisible();
   await app.screenshot('e1-home-with-work');
-  await tap(screen, cards.first());
+  await tap(screen, breakfast.getByTestId('mira.today.continue'));
   await expect(screen.getByText('2 / 6', { exact: true })).toBeVisible();
   await expect(screen.getByTestId('mira.words.approve')).toBeAttached();
 });
@@ -251,15 +257,26 @@ test('E1 tabs show the Home request and My Brand keeps archived Reels reachable'
   await expect(brandBar).toHaveCount(1);
   await expect(brandBar).toHaveAccessibleName('Ask Mira for a Reel idea');
   await bottomAboveTabs(app, screen, compose, 'mira.ask.brand', 'e1-my-brand-deals-clearance');
+  await expect(compose).toHaveAccessibleName('Paste a brand brief');
   await tap(screen, compose);
-  const draft = screen.getByRole('textbox', 'Original brand requirements', { exact: true });
+  const draft = screen.getByRole('textbox', 'Brand brief', { exact: true });
   await fillText(draft, 'Caption: Sample breakfast at home');
   await closeKeyboard(screen, draft);
+  await expectFieldValue(draft, 'Caption: Sample breakfast at home');
+  await e3Button(screen, 'Close').tap();
+  await device.home();
+  await launchMira(app, screen, device);
+  await openTab(screen, 'My Brand');
+  await scrollToControl(screen, compose);
+  await expect(compose).toHaveAccessibleName('Continue brief');
+  await tap(screen, compose);
   await expectFieldValue(draft, 'Caption: Sample breakfast at home');
   await app.screenshot('e1-deals-brief-draft');
   await tap(screen, screen.getByRole('button', 'Save as a Reel brief', { exact: true }));
   await expect(screen.getByText('1 / 6', { exact: true })).toBeVisible();
   await backOut(screen);
+  await scrollToControl(screen, compose, 'either');
+  await expect(compose).toHaveAccessibleName('Paste a brand brief');
   await scrollToControl(screen, screen.getByRole('button', 'All Reels', { exact: true }), 'either');
   await openMiraReelsList(screen);
   const archive = screen.getByRole('button', 'Archive', { exact: true });
@@ -662,7 +679,7 @@ test('Today has one question, chips, Continue rules and start options in Profile
   await app.screenshot(`d1-today-chips-${look}`);
   await fillText(request, '');
   await expect.poll(visibleKeyboards).toBe(1);
-  await screen.getByText('Nothing planned today', { exact: true, visible: true }).tap();
+  await screen.getByTestId('mira.home.idea', { visible: true }).tap();
   await expect.poll(visibleKeyboards).toBe(0);
 
   await openTab(screen, 'Profile');
@@ -1482,7 +1499,13 @@ const e3Text = (screen: Screen, value: string) => screen.getByText(value, { exac
 
 async function pasteDeal(screen: Screen, device: Device, brief: string) {
   await openTab(screen, 'My Brand');
-  await tap(screen, e3Button(screen, 'Read a brief with Mira'));
+  const compose = screen.getByTestId('mira.deals.compose');
+  await scrollToControl(screen, compose);
+  await expect(compose).toHaveCount(1);
+  await expect(compose).toHaveAccessibleName('Paste a brand brief');
+  await expect(e3Button(screen, 'Read a brief with Mira')).toHaveCount(0);
+  await expect(e3Button(screen, 'Continue brief')).toHaveCount(0);
+  await tap(screen, compose);
   await expect(e3Button(screen, 'Read this brief')).toBeDisabled();
   await device.setClipboard(brief);
   await expect(screen.getByTestId('mira.deals.paste')).toBeEnabled();
@@ -1499,7 +1522,7 @@ async function confirmSampleDeal(screen: Screen, device: Device) {
   await tap(screen, e3Button(screen, 'Looks right'));
 }
 
-test('E3 paste reads six deliverables, shows unresolved terms and saves only on confirmation', { tags: ['@deals', '@home'] }, async ({ app, screen, device }) => {
+test('E3 paste reads six deliverables, shows unresolved terms and saves only on confirmation', { tags: ['@deals', '@home', '@tf1'], video: 'on' }, async ({ app, screen, device }) => {
   await launchMira(app, screen, device);
   await pasteDeal(screen, device, e3Brief);
   await app.screenshot('e3-paste-brief');
@@ -1521,7 +1544,11 @@ test('E3 paste reads six deliverables, shows unresolved terms and saves only on 
   await openToday(screen);
   await expect(e3Button(screen, 'Open deal for Peak Sip')).toHaveCount(0);
   await openTab(screen, 'My Brand');
-  await tap(screen, e3Button(screen, 'Continue brief'));
+  const compose = screen.getByTestId('mira.deals.compose');
+  await scrollToControl(screen, compose);
+  await expect(compose).toHaveAccessibleName('Continue brief');
+  await expect(e3Button(screen, 'Paste a brand brief')).toHaveCount(0);
+  await tap(screen, compose);
   await tap(screen, e3Button(screen, 'Looks right'));
   await expect(e3Text(screen, 'Peak Sip')).toBeVisible();
   await launchMira(app, screen, device);
@@ -1609,7 +1636,7 @@ test('E2 and E3 Home sends the reviewed deal and opens its mapped shot list', { 
   await expect(mapping).toBeVisible();
 });
 
-test('E3 a failed read keeps the pasted brief available for correction', { tags: ['@deals'] }, async ({ app, screen, device }) => {
+test('E3 a failed read keeps the pasted brief available for correction', { tags: ['@deals', '@tf1'] }, async ({ app, screen, device }) => {
   await launchMira(app, screen, device);
   const field = await pasteDeal(screen, device, 'Peak Sip sent the fee but did not include the terms.');
   await tap(screen, e3Button(screen, 'Read this brief'));
