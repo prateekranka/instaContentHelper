@@ -32,6 +32,20 @@ struct MiraReelMedia {
         directory.appendingPathComponent(clip.filename)
     }
 
+    func removeFiles(for project: MiraProject) {
+        let files = FileManager.default
+        if let delivery = project.delivery {
+            for clip in delivery.clips where clip.photoTrim == nil {
+                try? files.removeItem(at: url(for: clip))
+            }
+            for export in delivery.plans.values.compactMap(\.export) {
+                try? files.removeItem(at: url(for: export))
+            }
+        }
+        try? files.removeItem(at: directory.appendingPathComponent("CameraTakes", isDirectory: true)
+            .appendingPathComponent(project.id.uuidString, isDirectory: true))
+    }
+
     @MainActor func importClips(
         _ items: [PhotosPickerItem], known: [MiraClip], minimumDuration: Int? = nil, onIssue: (String) -> Void
     ) async throws -> [MiraClip] {
@@ -261,7 +275,7 @@ struct MiraReelMedia {
         let vertical: CGFloat = 22
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
-        paragraph.lineBreakMode = .byCharWrapping
+        paragraph.lineBreakMode = .byWordWrapping
         let bounds = CGSize(width: size.width - 2 * horizontal, height: .greatestFiniteMagnitude)
         var fontSize = font
         var attributed = NSAttributedString()

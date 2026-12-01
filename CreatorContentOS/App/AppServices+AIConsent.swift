@@ -26,10 +26,8 @@ extension AppServices {
     }
 
     func setAIConsentSheetPresented(_ presented: Bool) {
-        if !presented, isAIConsentSheetPresented, aiConsent != .allowed, aiConsent != .declined
-        {
-            saveAIConsentDecision(.declined)
-            logAIConsentEvent("declined")
+        if !presented, isAIConsentSheetPresented, aiConsent != .allowed, aiConsent != .declined {
+            logAIConsentEvent("dismissed")
         }
         isAIConsentSheetPresented = presented
     }

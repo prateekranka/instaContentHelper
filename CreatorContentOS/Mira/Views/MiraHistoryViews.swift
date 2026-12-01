@@ -94,6 +94,7 @@ struct MiraHistoryScope: ViewModifier {
                     await MiraHistoryWatcher.shared.watchNext(using: MiraHistoryService(session: session), language: language) {
                     continue
                 }
+                if model.status?.isSettled == true { return }
                 let interval = model.status?.isReading == true ? 3 : 15
                 try? await Task.sleep(for: .seconds(interval))
             }

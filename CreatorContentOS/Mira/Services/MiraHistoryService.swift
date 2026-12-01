@@ -33,6 +33,10 @@ struct MiraHistoryStatus: Decodable, Equatable {
 
     var isWatching: Bool { isReading && stage == "watch" }
 
+    var isSettled: Bool {
+        !available || decision == .declined || stage == "complete" || issue == "instagram_reconnect"
+    }
+
     var progressText: String {
         if isWatching {
             if let watchProcessed, let watchTotal {

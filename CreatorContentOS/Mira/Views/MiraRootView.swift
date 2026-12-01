@@ -896,7 +896,11 @@ struct MiraRootView: View {
                 confirmed.insert(id)
             }
         }
+        let removed = confirmed.compactMap { store.project($0) }.filter { !$0.isDemo }
         store.delete(confirmed)
+        for project in removed where store.project(project.id) == nil {
+            dependencies.reelMedia.removeFiles(for: project)
+        }
     }
 
     private func deletionBlocker(_ project: MiraProject) -> String? {

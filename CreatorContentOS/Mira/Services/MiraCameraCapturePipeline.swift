@@ -157,12 +157,12 @@ final class MiraCameraCapturePipeline: NSObject, @unchecked Sendable {
         }
     }
 
-    static func orient(_ connection: AVCaptureConnection?) {
+    static func orient(_ connection: AVCaptureConnection?, mirrored: Bool) {
         guard let connection else { return }
         if connection.isVideoOrientationSupported { connection.videoOrientation = .portrait }
         if connection.isVideoMirroringSupported {
             connection.automaticallyAdjustsVideoMirroring = false
-            connection.isVideoMirrored = true
+            connection.isVideoMirrored = mirrored
         }
     }
 
@@ -182,8 +182,8 @@ final class MiraCameraCapturePipeline: NSObject, @unchecked Sendable {
         session.addOutput(videoOutput)
         videoOutput.alwaysDiscardsLateVideoFrames = true
         videoOutput.setSampleBufferDelegate(self, queue: videoQueue)
-        Self.orient(movieOutput.connection(with: .video))
-        Self.orient(videoOutput.connection(with: .video))
+        Self.orient(movieOutput.connection(with: .video), mirrored: false)
+        Self.orient(videoOutput.connection(with: .video), mirrored: true)
         return movieOutput.connection(with: .video) != nil && videoOutput.connection(with: .video) != nil
     }
 

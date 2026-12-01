@@ -147,10 +147,13 @@ final class MiraCameraCapture {
         guard await AVCaptureDevice.requestAccess(for: .video), isCurrent(id) else { return .denied(.camera) }
         guard await AVAudioApplication.requestRecordPermission(), isCurrent(id) else { return .denied(.microphone) }
         if needsSpeech {
-            guard await Self.speechAllowed(), isCurrent(id) else { return .denied(.speech) }
-            speechLocale = locale
-            if let recognizer = SFSpeechRecognizer(locale: Locale(identifier: locale)) {
-                supportsSpeech = recognizer.supportsOnDeviceRecognition && recognizer.isAvailable
+            let speechAllowed = await Self.speechAllowed()
+            guard isCurrent(id) else { return .denied(.speech) }
+            if speechAllowed {
+                speechLocale = locale
+                if let recognizer = SFSpeechRecognizer(locale: Locale(identifier: locale)) {
+                    supportsSpeech = recognizer.supportsOnDeviceRecognition && recognizer.isAvailable
+                }
             }
         }
 
@@ -280,7 +283,7 @@ final class MiraCameraCapture {
     }
 
     static func orientPreview(_ connection: AVCaptureConnection?) {
-        MiraCameraCapturePipeline.orient(connection)
+        MiraCameraCapturePipeline.orient(connection, mirrored: true)
     }
 
     private func observeInterruptions(in session: AVCaptureSession, attempt: UUID) {
