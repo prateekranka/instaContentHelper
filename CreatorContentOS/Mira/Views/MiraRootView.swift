@@ -266,7 +266,6 @@ struct MiraRootView: View {
     }
 
     private func openDealBrief() {
-        if store.dealBriefState.record == nil { store.beginDealBrief() }
         sheet = .dealBrief
     }
 

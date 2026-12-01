@@ -72,6 +72,10 @@ final class MiraStore {
             sendBrandDocument(.read(document.brandDoc))
             location = MiraLocationState(document: document)
             transitionLibrary(.opened)
+            if let draft = document.dealBriefDraft, !MiraDealBriefInput.hasText(draft.text) {
+                document.dealBriefDraft = nil
+                save()
+            }
         } catch MiraError.newerVersion {
             transitionLibrary(.openFailed(.newerVersion))
         } catch let failure as MiraLibraryOpenFailure {
@@ -1282,14 +1286,18 @@ extension MiraStore {
     }
 
     @discardableResult
-    func beginDealBrief(id: UUID = UUID(), text: String = "") -> Bool {
+    func beginDealBrief(id: UUID = UUID(), text: String) -> Bool {
         guard transitionDealBrief(.begin(id, text)) else { return false }
         save(immediate: false)
         return true
     }
 
     func editDealBrief(_ text: String) {
-        if transitionDealBrief(.edit(text)) { save(immediate: false) }
+        if dealBriefState.record == nil {
+            beginDealBrief(text: text)
+        } else if transitionDealBrief(.edit(text)) {
+            save(immediate: document.dealBriefDraft == nil)
+        }
     }
 
     @discardableResult

@@ -647,7 +647,7 @@ In any state, a changed text, a changed existing detail, removal, extraction, or
 ```mermaid
 stateDiagram-v2
     [*] --> empty
-    empty --> editing: begin
+    empty --> editing: enter, paste or share text
     editing --> editing: edit
     editing --> reading: read
     reading --> reconnect: interruption or reopen
@@ -657,20 +657,20 @@ stateDiagram-v2
     failed --> reading: retry
     failed --> editing: edit
     reviewing --> editing: edit
-    editing --> empty: save as a Reel brief
-    failed --> empty: save as a Reel brief
+    editing --> empty: clear text or save as a Reel brief
+    failed --> empty: clear text or save as a Reel brief
     reviewing --> empty: confirm and save card
 ```
 
-The store saves the draft and request ID before it sends a new request. A reconnect checks the same ID. If the server does not know that ID, Mira sends the original input with the same ID. Start requires current AI permission. Mira checks the job owner and matches each reply to the job ID, revision and input. The result must quote the source. The creator checks it before the deal appears in Deals or Home.
+Opening the editor does not create a draft. Mira saves a draft when the text has more than spaces or line breaks. On startup, Mira removes a saved draft if its text is blank. The editor shows Cancel when the draft is empty and Close when it has text. The store saves the draft and request ID before it sends a new request. A reconnect checks the same ID. If the server does not know that ID, Mira sends the original input with the same ID. Start requires current AI permission. Mira checks the job owner and matches each reply to the job ID, revision and input. The result must quote the source. The creator checks it before the deal appears in Deals or Home.
 
 | State | Allowed events | Next state | Next step |
 | --- | --- | --- | --- |
-| `empty` | Begin with pasted or shared text | `editing` | Paste a brief |
-| `editing` | Edit, read, or save as a Reel brief. Open a shared brief when the draft is empty. | `editing`, `reading`, `empty` | Read this brief |
+| `empty` | Enter, paste or share text | `editing` | Paste a brand brief |
+| `editing` | Edit or clear the text, read, or save as a Reel brief. | `editing`, `reading`, `empty` | Read this brief |
 | `reading` | Receive a matching terminal reply. Record an interruption. | `reviewing`, `failed` or `reconnect` | Wait |
 | `reconnect` | Resume | `reading` | Reconnect |
-| `failed` | Edit, retry, or save as a Reel brief. | `editing`, `reading`, `empty` | Try again |
+| `failed` | Edit or clear the text, retry, or save as a Reel brief. | `editing`, `reading`, `empty` | Try again |
 | `reviewing` | Edit. Confirm with the card transition. | `editing`, `empty` | Looks right |
 
 ## `MiraDealCardState`

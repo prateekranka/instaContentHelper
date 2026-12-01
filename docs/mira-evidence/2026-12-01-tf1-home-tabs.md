@@ -100,3 +100,11 @@ The corrected Debug build passed at 11:58:49 IST with one existing SwiftUI closu
 The final uninterrupted `@tf1,@core` round ran from 12:02:49 to 12:16:09 IST. All 36 scenarios passed with zero skips. Both Sim Guard iPhones were released. The review used zero live text requests and zero pictures
 
 Four P2 issues remain. A finished Reel can leave unreferenced media on disk. The app fixture supplies post types directly. A partial Graph field rejection can suppress labels. My Brand can show the interview action above the single Deals action. Device accessibility, long-video peak memory, signed sharing, and live Instagram remain unverified
+
+## Empty brand brief repair on 1 Dec 2026
+
+Opening the editor leaves the notebook alone. The editor shows **Cancel** while the field is empty or contains only whitespace. Real text keeps the draft and changes the button to **Close**. At startup, Mira removes a stored blank draft without changing saved deals.
+
+The TesterArmy recording shows Cancel, Continue brief after saving text, the same text after restart, and Paste a brand brief after clearing the field.
+
+https://github.com/user-attachments/assets/1f73553a-0df0-4ed8-9695-031cf894c659

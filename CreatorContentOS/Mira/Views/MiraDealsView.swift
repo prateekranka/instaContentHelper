@@ -37,14 +37,13 @@ struct MiraDealBriefView: View {
     let onConfirm: () -> Void
     let onSaveAsReel: () -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var blankText = ""
 
     var body: some View {
         MiraPage {
             switch store.dealBriefState {
-            case .empty:
-                EmptyView()
-            case .editing(let draft), .failed(let draft):
-                editor(draft)
+            case .empty, .editing, .failed:
+                editor(store.dealBriefState.record)
             case .reading:
                 ProgressView("Reading your brief…")
             case .reconnect(let draft):
@@ -66,13 +65,20 @@ struct MiraDealBriefView: View {
             }
         }.miraBottomAction(whileEditing: true) {
             switch store.dealBriefState {
-            case .editing(let draft), .failed(let draft): readButton(draft)
+            case .empty, .editing, .failed: readButton(store.dealBriefState.record)
             default: EmptyView()
             }
         }
         .navigationTitle("Brand brief")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button(store.dealBriefState.record == nil ? "Cancel" : "Close") {
+                    if store.dealBriefState.record != nil { store.save() }
+                    dismiss()
+                }
+            }
+        }
         .alert("Mira", isPresented: Binding(
             get: { store.library.alert != nil }, set: { if !$0 { store.dismissError() } }
         )) {
@@ -82,32 +88,38 @@ struct MiraDealBriefView: View {
         }
     }
 
-    private func editor(_ draft: MiraDealBriefDraft) -> some View {
+    private func editor(_ draft: MiraDealBriefDraft?) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             MiraTextInput(title: "Brand brief", text: Binding(
-                get: { store.dealBriefState.record?.text ?? draft.text },
-                set: { store.editDealBrief($0) }), axis: .vertical)
+                get: { store.dealBriefState.record?.text ?? blankText },
+                set: edit), axis: .vertical)
                 .lineLimit(8...18)
                 .accessibilityLabel("Brand brief")
             PasteButton(payloadType: String.self) { strings in
-                store.editDealBrief(strings.joined(separator: "\n\n"))
+                edit(strings.joined(separator: "\n\n"))
             }
             .labelStyle(.titleOnly)
             .accessibilityIdentifier("mira.deals.paste")
-            if draft.text.utf16.count > 12_000 {
+            if let draft, draft.text.utf16.count > 12_000 {
                 Text("Shorten the brief to 12,000 characters or fewer")
             }
-            if let issue = draft.issue { Text(issue) }
+            if let issue = draft?.issue { Text(issue) }
             MiraInlineAction { readButton(draft) }
             Button("Save as a Reel brief", action: onSaveAsReel)
-                .disabled(draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(draft == nil)
         }
     }
 
-    private func readButton(_ draft: MiraDealBriefDraft) -> some View {
-        Button(store.dealBriefState.nextAction.title, action: onRead)
+    private func edit(_ text: String) {
+        blankText = MiraDealBriefInput.hasText(text) ? "" : text
+        store.editDealBrief(text)
+    }
+
+    private func readButton(_ draft: MiraDealBriefDraft?) -> some View {
+        let action = draft == nil ? MiraNextAction.readDealBrief : store.dealBriefState.nextAction
+        return Button(action.title, action: onRead)
             .buttonStyle(MiraPrimaryStyle())
-            .disabled(!MiraDealBriefInput.canRead(draft.text))
+            .disabled(!MiraDealBriefInput.canRead(draft?.text ?? ""))
     }
 }
 

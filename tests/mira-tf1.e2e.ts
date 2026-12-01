@@ -418,6 +418,61 @@ test('TF1 Home deal card opens its detail and returns to Deals in My Brand', tf1
   await app.screenshot('tf1-my-brand-deals');
 });
 
+test('TF1 closes blank briefs without saving and keeps real text after restart', { ...core, video: 'on' }, async ({ app, screen, device }) => {
+  const session = fixtureSession();
+  const compose = screen.getByTestId('mira.deals.compose');
+  const field = screen.getByRole('textbox', 'Brand brief', { exact: true });
+  const cancel = button(screen, 'Cancel');
+  const close = button(screen, 'Close');
+  const paste = screen.getByTestId('mira.deals.paste');
+  const brief = 'Caption: A sample for the brand';
+  await open(device, screen, { seed: 'library', session });
+  await openTab(screen, 'My Brand');
+  await scrollToControl(screen, compose);
+  await expect(compose).toHaveAccessibleName('Paste a brand brief');
+  await tapVisibleControl(screen, compose);
+  await expect(field).toHaveCount(1);
+  await expect(cancel).toHaveCount(1);
+  await expect(close).toHaveCount(0);
+  await app.screenshot('tf1-empty-brief-cancel');
+  await cancel.tap();
+  await expect(compose).toHaveAccessibleName('Paste a brand brief');
+
+  await tapVisibleControl(screen, compose);
+  await device.setClipboard('   ');
+  await tapVisibleControl(screen, paste);
+  await expectFieldValue(field, '   ');
+  await expect(cancel).toHaveCount(1);
+  await cancel.tap();
+  await expect(compose).toHaveAccessibleName('Paste a brand brief');
+
+  await tapVisibleControl(screen, compose);
+  await device.setClipboard(brief);
+  await tapVisibleControl(screen, paste);
+  await expectFieldValue(field, brief);
+  await expect(close).toHaveCount(1);
+  await expect(cancel).toHaveCount(0);
+  await app.screenshot('tf1-typed-brief-close');
+  await close.tap();
+  await expect(compose).toHaveAccessibleName('Continue brief');
+  await open(device, screen, { session });
+  await scrollToControl(screen, compose);
+  await expect(compose).toHaveAccessibleName('Continue brief');
+  await tapVisibleControl(screen, compose);
+  await expectFieldValue(field, brief);
+
+  await device.setClipboard('   ');
+  await tapVisibleControl(screen, paste);
+  await expect(cancel).toHaveCount(1);
+  await cancel.tap();
+  await expect(compose).toHaveAccessibleName('Paste a brand brief');
+  await open(device, screen, { session });
+  await scrollToControl(screen, compose);
+  await expect(compose).toHaveAccessibleName('Paste a brand brief');
+  await scrollToControl(screen, button(screen, `Open deal for ${dealTitle}`));
+  await expect(button(screen, `Open deal for ${dealTitle}`)).toHaveCount(1);
+});
+
 test('TF1 What worked labels the three post types and keeps a legacy post usable', tf1, async ({ screen, device }) => {
   await fixture('E5', { begin: true, action: 'none', insights: 'post-types' });
   await open(device, screen, { extra: ['-MCO_QA_E5_NOTE', '1', '-MCO_QA_INSTAGRAM_RESULTS', 'allow'] });
