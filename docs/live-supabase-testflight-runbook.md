@@ -60,39 +60,9 @@ curl -X PATCH "https://api.supabase.com/v1/projects/$PROJECT_REF/config/auth" \
 
 Confirm Sign in with Apple is enabled on the App ID in Apple Developer (Capabilities). Native-only does not require a rotating Apple OAuth secret; add a Services ID + secret only if you later enable web OAuth.
 
-## 2. Smoke live read/write boundary
+## 2. Smoke the live app paths
 
-Required for read-only smoke:
-
-```sh
-export MCO_SUPABASE_URL=https://your-project-ref.supabase.co
-export MCO_SUPABASE_PUBLISHABLE_KEY=your-publishable-or-anon-key
-export MCO_LIVE_CREATOR_ID=live-creator-creator-id
-export MCO_LIVE_DEVICE_TOKEN=owner-or-editor-device-token
-```
-
-Run:
-
-```sh
-deno run --allow-env --allow-net scripts/live-write-boundary-smoke.ts
-```
-
-To also mutate live data through `write-content`, set:
-
-```sh
-export MCO_LIVE_WRITE_SMOKE=1
-export MCO_LIVE_DAILY_CARD_ID=live-daily-card-id
-export MCO_LIVE_DECISION_STATUS=saved_for_tomorrow
-export MCO_LIVE_OUTPUT_LINE="Live smoke: write boundary decision"
-```
-
-To prove idea selection and creator-role rejection:
-
-```sh
-export MCO_LIVE_IDEA_ID=live-open-idea-id
-export MCO_LIVE_WEEKLY_PLAN_ID=live-current-weekly-plan-id
-export MCO_LIVE_CREATOR_ROLE_DEVICE_TOKEN=creator-role-device-token
-```
+The read/write boundary smoke scripts served the retired Pocket functions and were removed on 2026-12-01. Check live Mira behavior with the phone round in [Mira test rounds](mira-testing.md).
 
 ## 3. Rebuild live-configured TestFlight
 

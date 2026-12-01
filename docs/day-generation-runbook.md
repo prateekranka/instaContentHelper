@@ -1,5 +1,7 @@
 # Day Generation Runbook
 
+> Retired 2026-12-01: the Pocket and weekly Edge Functions this document describes were removed from `supabase/functions/`. Kept for history only.
+
 Operational guide for `generate_day`, `regenerate_day`, and async `status`
 polling on the `generate-week` Edge Function. Weekly plan storage and publish
 still use `weekly_plan_id` as the draft container for per-day cards.

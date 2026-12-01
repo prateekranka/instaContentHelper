@@ -1,5 +1,7 @@
 # Live E2E QA Runbook
 
+> Retired 2026-12-01: the Pocket and weekly Edge Functions this document describes were removed from `supabase/functions/`. Kept for history only.
+
 This suite validates the Creator Content OS live Supabase boundaries with an
 isolated QA workspace. It does not use the production creator workspace.
 

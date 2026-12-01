@@ -2,7 +2,7 @@ import { readCompletion } from "./stream.ts";
 import {
   type PlanIdeaProvider,
   resolvePlanIdeaProviders,
-} from "../generate-plan-ideas/plan-ideas.ts";
+} from "../_shared/plan-ideas.ts";
 
 type Env = { get(name: string): string | undefined };
 

@@ -1,5 +1,7 @@
 # Day generation under 60 seconds
 
+> Retired 2026-12-01: the Pocket and weekly Edge Functions this document describes were removed from `supabase/functions/`. Kept for history only.
+
 ## Decision summary
 
 **Production path (2026-07-28+): async thumbs.** Day generation marks the run
