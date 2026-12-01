@@ -145,12 +145,11 @@ async function makePicture(
     {
       contentType: "image/jpeg",
       cacheControl: "0",
-      upsert: true,
+      upsert: false,
     },
   );
   if (stored.error) {
     console.error(`mira_picture_upload_failed ${row.job_id}`);
-    await setStatus("failed");
     return;
   }
   await setStatus("ready");
