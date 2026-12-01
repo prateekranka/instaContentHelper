@@ -20,6 +20,7 @@ final class MiraSpeechInput: MiraSpeechInputService {
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var timer: Task<Void, Never>?
     private var tapInstalled = false
+    private var previousAudio: (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)?
 
     @discardableResult
     private func transition(_ event: MiraVoiceInputEvent) -> Bool {
@@ -57,7 +58,8 @@ final class MiraSpeechInput: MiraSpeechInputService {
         do {
             transcript = ""
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.record, mode: .measurement, options: [.duckOthers])
+            previousAudio = (session.category, session.mode, session.categoryOptions)
+            try session.setCategory(.record, mode: .measurement)
             try session.setActive(true)
             let request = SFSpeechAudioBufferRecognitionRequest()
             request.requiresOnDeviceRecognition = true
@@ -65,6 +67,9 @@ final class MiraSpeechInput: MiraSpeechInputService {
             self.request = request
             let input = engine.inputNode
             let format = input.outputFormat(forBus: 0)
+            guard format.channelCount > 0, format.sampleRate > 0 else {
+                throw MiraError.invalid("The microphone is unavailable. You can type your request.")
+            }
             input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
                 request.append(buffer)
             }
@@ -139,6 +144,13 @@ final class MiraSpeechInput: MiraSpeechInputService {
         recognition?.cancel()
         recognition = nil
         request = nil
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        let session = AVAudioSession.sharedInstance()
+        if let (category, mode, options) = previousAudio {
+            if session.category == .record, session.mode == .measurement {
+                try? session.setActive(false, options: .notifyOthersOnDeactivation)
+                try? session.setCategory(category, mode: mode, options: options)
+            }
+            previousAudio = nil
+        }
     }
 }

@@ -22,7 +22,7 @@ export const editInputSchemas = {
       new Set(versions.map(({ id }) => id)).size === 3
     ),
     evidence: z.object({
-      source: z.enum(["history", "recent"]),
+      source: z.literal("recent"),
       notes: z.string().trim().min(1).max(1600),
     }).strict().optional(),
   }).strict(),

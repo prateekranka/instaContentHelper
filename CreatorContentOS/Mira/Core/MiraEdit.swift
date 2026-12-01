@@ -17,10 +17,10 @@ struct MiraEditTimeline: Codable, Equatable, Sendable {
         let sourceIndex: Int
         let duration: Double
         let punch: Double?
-        let words: [MiraEditWord]
+        var words: [MiraEditWord]
     }
 
-    let segments: [Segment]
+    var segments: [Segment]
     let hook: String
     let showShotText: Bool
     let zoom: Double
@@ -34,6 +34,34 @@ struct MiraEditSource: Identifiable, Sendable {
     let boardID: UUID
     let recipe: MiraRenderRecipe
     let shots: [MiraEditShot]
+}
+
+struct MiraEditVersion: Codable, Equatable, Identifiable, Sendable {
+    let id: Int
+    let initial: MiraEditSettings
+    let hook: String
+}
+
+struct MiraEditTake: Codable, Equatable, Sendable {
+    let settings: MiraEditSettings
+    var export: MiraReelExport
+}
+
+struct MiraEditReview: Codable, Equatable, Identifiable, Sendable {
+    let version: MiraEditVersion
+    var current: MiraEditTake
+    var previous: MiraEditTake?
+    var id: Int { version.id }
+}
+
+struct MiraEditDraft: Codable, Equatable, Sendable {
+    var reviews: [MiraEditReview]
+    var position: Int
+
+    func matches(_ recipe: MiraRenderRecipe) -> Bool {
+        reviews.count == 3 && reviews.indices.contains(position)
+            && reviews.allSatisfy { $0.current.export.recipe.sourceRecipe == recipe }
+    }
 }
 
 struct MiraEditShot: Codable, Equatable, Sendable, Identifiable {

@@ -53,7 +53,7 @@ struct MiraRootView: View {
                         Text("Use your Instagram results to pick ideas")
                             .font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
                             .accessibilityIdentifier("mira.instagramResults.question")
-                        Text("If you allow this, Mira can share your Instagram results with its AI providers for your brand doc, Reel ideas and Mira noticed.")
+                        Text("If you allow this, Mira can share your Instagram results with its AI providers for your brand doc, Reel ideas, edit choices and Mira noticed.")
                         Button("Allow") { chooseInstagramResults(true, prompt: prompt) }
                             .buttonStyle(MiraPrimaryStyle())
                             .accessibilityIdentifier("mira.instagramResults.allow")
@@ -732,7 +732,9 @@ struct MiraRootView: View {
                     if cameraPhotosNoticeProject == id { cameraPhotosNoticeProject = nil }
                 }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    askBar("Ask Mira to change the plan", identifier: "mira.ask.done") { sheet = .ask(id, .reviseStoryboard, nil, note: $0) }
+                    if !store.isRenderingReel(id) {
+                        askBar("Ask Mira to change the plan", identifier: "mira.ask.done") { sheet = .ask(id, .reviseStoryboard, nil, note: $0) }
+                    }
                 }
                 .modifier(MiraInputScope())
         }

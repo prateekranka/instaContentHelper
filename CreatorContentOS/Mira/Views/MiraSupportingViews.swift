@@ -598,7 +598,7 @@ struct MiraAskBar: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 speech?.refreshPermissions()
-            } else {
+            } else if phase == .background || speech?.state.isRecording == true {
                 speech?.stop()
             }
         }

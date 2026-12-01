@@ -25,7 +25,7 @@ const envelope = z.object({
   creatorID: z.uuid(),
   inputRevision: z.number().int().nonnegative().optional(),
   input: inputSchema.optional(),
-  consentVersion: z.literal(1).optional(),
+  consentVersion: z.literal([1, 2]).optional(),
   pictures: z.boolean().optional(),
   useHistoryGuidance: z.boolean().optional(),
 }).strict();
@@ -87,7 +87,7 @@ export async function handleMira(
   if (body.action === "start") {
     if (
       !body.input || body.inputRevision === undefined ||
-      body.consentVersion !== 1
+      body.consentVersion !== (isEditInput(body.input) ? 2 : 1)
     ) return jsonResponse({ error: "input_and_consent_required" }, 400);
     const startInput = body.input;
     if (
@@ -137,10 +137,18 @@ export async function handleMira(
       p_creator: body.creatorID,
       p_member: session.memberID,
       p_revision: body.inputRevision,
-      p_input: body.useHistoryGuidance === true &&
-          ["pickIdea", "script", "reviseScript"].includes(startInput.operation)
-        ? { ...startInput, useHistoryGuidance: true }
-        : startInput,
+      p_input: {
+        ...startInput,
+        ...(isEditInput(startInput)
+          ? { editConsentVersion: body.consentVersion }
+          : {}),
+        ...(body.useHistoryGuidance === true &&
+            ["pickIdea", "script", "reviseScript", "editRank"].includes(
+              startInput.operation,
+            )
+          ? { useHistoryGuidance: true }
+          : {}),
+      },
     });
     if (result.error) {
       const reason = result.error.message;
@@ -271,9 +279,19 @@ async function runJob(
   let output: MiraOutput;
   let input: MiraInput;
   try {
-    const { useHistoryGuidance, ...creativeInput } = row.input;
+    const { useHistoryGuidance, editConsentVersion, ...creativeInput } =
+      row.input;
     input = inputSchema.parse(creativeInput);
     const signal = providerDeadline(input.operation, row.lease_until);
+    if (isEditInput(input)) {
+      if (editConsentVersion !== 2) throw Error("edit_consent_required");
+      const limit = await admin.rpc("mira_operation_daily_limit", {
+        p_operation: input.operation,
+      });
+      if (limit.error || !Number.isInteger(limit.data) || limit.data < 1) {
+        throw Error("edit_budget_unavailable");
+      }
+    }
     const started = await update({ provider_started: true })
       .gt("lease_until", new Date().toISOString()).select("id").maybeSingle();
     if (started.error) {
@@ -288,7 +306,9 @@ async function runJob(
       if (result.error) console.error(`mira_step_persist_failed ${id}`);
     };
     const history = useHistoryGuidance === true &&
-        ["pickIdea", "script", "reviseScript"].includes(input.operation)
+        ["pickIdea", "script", "reviseScript", "editRank"].includes(
+          input.operation,
+        )
       ? await readHistoryGuidance(admin, row.workspace_id, row.creator_id)
       : undefined;
     signal.throwIfAborted();

@@ -120,6 +120,9 @@ const admin = {
     },
   },
   rpc(name: string, args: Row, mode: string) {
+    if (name === 'mira_operation_daily_limit' && ['editRank', 'editRequest'].includes(String(args.p_operation))) {
+      return Promise.resolve({ data: mode === 'e-edit-disabled' ? 0 : 1, error: null });
+    }
     if (name === 'mira_enqueue') {
       const id = String(args.p_id);
       const key = [args.p_id, args.p_workspace, args.p_creator, args.p_member].join(':');
@@ -272,7 +275,13 @@ Deno.serve({ hostname: '127.0.0.1', port: Number(Deno.env.get('MIRA_FIXTURE_PORT
     const input = JSON.parse(payload.messages?.[1]?.content ?? payload.contents?.[0]?.parts?.[0]?.text ?? '{}');
     let result: unknown = phaseEFixture(input.operation, mode, input) ?? output;
     const oneIdea = ['todayIdea', 'pickIdea'].includes(input.operation);
-    if (input.operation === 'script' && mode === 'e-history-allowed') {
+    if (input.operation === 'editRank') {
+      result = { bestID: 2, reason: 'The opening shows the finished dish.' };
+    } else if (input.operation === 'editRequest') {
+      result = mode === 'e-edit-bad-shot'
+        ? { operations: [{ type: 'opening', shotID: crypto.randomUUID() }] }
+        : { operations: [{ type: 'pace', value: 'fast' }] };
+    } else if (input.operation === 'script' && mode === 'e-history-allowed') {
       result = { script: recordedToday.script, conflicts: [] };
     } else if (mode === 'astra-recorded-today') {
       const idea = { ...output.ideas[0], title: 'A quick sled routine', hook: recordedToday.script.hook };

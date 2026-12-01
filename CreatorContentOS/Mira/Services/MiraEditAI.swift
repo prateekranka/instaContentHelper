@@ -2,18 +2,19 @@ import Foundation
 
 @MainActor
 enum MiraEditAI {
+    static let localRank = MiraEditRank(bestID: 2, reason: "This version gives the opening shot a moment before moving on.")
+
     static func rank(
         _ versions: [MiraEditVersion], shots: [MiraEditShot], evidence: MiraEditRankInput.Evidence?,
-        using service: MiraSupabaseGenerationService?, fixture: Bool
+        using service: MiraSupabaseGenerationService?, fixture: Bool, useHistory: Bool = false
     ) async -> MiraEditRank {
-        let fallback = MiraEditRank(bestID: 2, reason: "This version gives the opening shot a moment before moving on.")
         if fixture && shots.count > 1 {
             return MiraEditRank(bestID: 2, reason: "This version starts with a different shot and gets moving sooner.")
         }
-        guard let service else { return fallback }
+        guard let service else { return localRank }
         let input = MiraEditRankInput(versions: versions.map { $0.descriptor(shots: shots) }, evidence: evidence)
-        guard let result = try? await service.editRank(input), versions.contains(where: { $0.id == result.bestID }),
-            let reason = result.reason.nilIfBlank else { return fallback }
+        guard let result = try? await service.editRank(input, useHistory: useHistory), versions.contains(where: { $0.id == result.bestID }),
+            let reason = result.reason.nilIfBlank else { return localRank }
         return .init(bestID: result.bestID, reason: reason)
     }
 

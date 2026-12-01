@@ -70,7 +70,8 @@ private struct LaunchAIConsentStore: AIConsentStoring {
                 consentVersion: scenario == "out-of-date" ? "contenthelper-ai-consent-previous" : AIConsentPolicy.currentVersion,
                 decision: scenario == "declined" ? .declined : .accepted,
                 decidedAt: SupabaseDateFormatting.isoTimestampString(),
-                destinationsAcknowledged: AIConsentPolicy.destinations)
+                destinationsAcknowledged: AIConsentPolicy.destinations,
+                editConsentVersion: scenario == "allowed" ? AIConsentPolicy.currentEditVersion : nil)
         default:
             return nil
         }

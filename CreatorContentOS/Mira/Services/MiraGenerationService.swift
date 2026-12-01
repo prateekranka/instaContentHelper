@@ -66,7 +66,7 @@ final class MiraDependencies {
             if start { try runtime.services.requireAIConsent() }
             let permission = store?.document.instagramResultsPermission
             return start && permission?.creatorID == session.creatorID && permission?.allowed == true
-        })
+        }, editConsent: { [weak appState] in appState?.runtime.services.allowsReelEditAI == true })
     }
 
     static func fixtureGeneration(
@@ -103,6 +103,8 @@ struct MiraSupabaseGenerationService: MiraGenerationService, MiraDealBriefServic
     let session: PairedDeviceSession
     var urlSession: URLSession = .shared
     var authorize: (@MainActor @Sendable (Bool) throws -> Bool)?
+    var editConsent: (@MainActor @Sendable () -> Bool)?
+    var historyPermission: (@MainActor @Sendable () -> Bool)?
     var creatorID: UUID? { authorize == nil ? nil : session.creatorID }
     private struct Request<Input: Encodable>: Encodable {
         var action: String
@@ -163,22 +165,41 @@ struct MiraSupabaseGenerationService: MiraGenerationService, MiraDealBriefServic
         try await sendDelivery(job, start: start)
     }
 
-    func editRank(_ input: MiraEditRankInput) async throws -> MiraEditRank {
-        try await finishEdit(MiraDeliveryJob(creatorID: creatorID, input: input))
+    func editRank(_ input: MiraEditRankInput, useHistory: Bool) async throws -> MiraEditRank {
+        try await finishEdit(MiraDeliveryJob(creatorID: creatorID, input: input), useHistory: useHistory)
     }
 
     func editRequest(_ input: MiraEditRequest) async throws -> MiraEditProposal {
         try await finishEdit(MiraDeliveryJob(creatorID: creatorID, input: input))
     }
 
-    private func finishEdit<Input, Output: Decodable & Sendable>(_ job: MiraDeliveryJob<Input>) async throws -> Output {
-        var reply: MiraDeliveryReply<Input, Output> = try await sendDelivery(job, start: true)
+    private func finishEdit<Input, Output: Decodable & Sendable>(
+        _ job: MiraDeliveryJob<Input>, useHistory: Bool = false
+    ) async throws -> Output {
+        @MainActor func checkPermission() throws {
+            let resultsAllowed = try authorize?(true)
+            guard editConsent?() == true else { throw AIConsentRequired() }
+            let evidence = (job.input as? MiraEditRankInput)?.evidence
+            if (evidence != nil || useHistory) && resultsAllowed != true { throw AIConsentRequired() }
+            if useHistory, historyPermission?() != true { throw AIConsentRequired() }
+        }
+        func read(_ start: Bool) async throws -> MiraDeliveryReply<Input, Output> {
+            try await send(Request(
+                action: start ? "start" : "status", id: job.id, creatorID: session.creatorID,
+                inputRevision: start ? job.revision : nil, input: start ? job.input : nil,
+                consentVersion: start ? AIConsentPolicy.currentEditVersion : nil, useHistoryGuidance: start && useHistory ? true : nil),
+                checkPermission: { try await checkPermission() })
+        }
+        var reply = try await read(true)
         for _ in 0..<28 {
             guard reply.matches(job) else { throw MiraError.invalid("Mira could not match this edit.") }
-            if let output = reply.output, reply.state == .succeeded { return output }
+            if let output = reply.output, reply.state == .succeeded {
+                try await checkPermission()
+                return output
+            }
             guard reply.state == .working else { break }
             try await Task.sleep(for: .seconds(1))
-            reply = try await sendDelivery(job, start: false)
+            reply = try await read(false)
         }
         throw MiraError.invalid("Mira could not read this edit request. Try again.")
     }
@@ -198,7 +219,9 @@ struct MiraSupabaseGenerationService: MiraGenerationService, MiraDealBriefServic
                                consentVersion: input == nil ? nil : 1))
     }
 
-    private func send<Input: Encodable, Reply: Decodable>(_ body: Request<Input>) async throws -> Reply {
+    private func send<Input: Encodable, Reply: Decodable>(
+        _ body: Request<Input>, checkPermission: (() async throws -> Void)? = nil
+    ) async throws -> Reply {
         let needsConsent = body.action == "start" || body.pictures == true
         let url = session.projectURL.appendingPathComponent("functions/v1/mira-generation")
         var request = URLRequest(url: url)
@@ -211,6 +234,7 @@ struct MiraSupabaseGenerationService: MiraGenerationService, MiraDealBriefServic
         func authorizedBody() async throws -> Data {
             var approved = body
             if try await authorize?(needsConsent) != true { approved.useHistoryGuidance = nil }
+            try await checkPermission?()
             return try JSONEncoder().encode(approved)
         }
         let (data, response): (Data, URLResponse)
@@ -223,7 +247,7 @@ struct MiraSupabaseGenerationService: MiraGenerationService, MiraDealBriefServic
             do {
                 request.httpBody = try await authorizedBody()
             } catch let consent as AIConsentRequired {
-                guard body.action == "start" else { throw consent }
+                guard body.action == "start", checkPermission == nil else { throw consent }
                 do {
                     return try await send(Request<Input>(action: "status", id: body.id, creatorID: body.creatorID))
                 } catch MiraError.notFound {

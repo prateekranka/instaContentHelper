@@ -1,11 +1,7 @@
 import AVFoundation
 import Foundation
 
-struct MiraEditVersion: Identifiable {
-    let id: Int
-    let initial: MiraEditSettings
-    let hook: String
-
+extension MiraEditVersion {
     static func choices(for source: MiraEditSource) -> [Self] {
         var used: Set<String> = []
         let paces: [MiraEditSettings.Pace] = [.calm, .balanced, .fast]
@@ -44,7 +40,12 @@ struct MiraEditSession {
     init(source: MiraEditSource, media: MiraReelMedia) {
         self.source = source
         self.media = media
-        directory = FileManager.default.temporaryDirectory.appendingPathComponent("MiraEdit-\(source.id)", isDirectory: true)
+        directory = Self.reviewDirectory(media: media, boardID: source.boardID)
+    }
+
+    static func reviewDirectory(media: MiraReelMedia, boardID: UUID) -> URL {
+        media.directory.appendingPathComponent("EditReviews", isDirectory: true)
+            .appendingPathComponent(boardID.uuidString, isDirectory: true)
     }
 
     func prepare(language: MiraLanguage, isDemo: Bool) async throws -> [Clip] {
@@ -104,28 +105,59 @@ struct MiraEditSession {
         return try await media.renderEdited(recipe, into: directory, assets: clips.map(\.asset))
     }
 
-    func choose(_ export: MiraReelExport, accept: () -> Bool) throws -> Bool {
-        let from = MiraReelMedia(directory: directory)
-        guard let cover = from.coverURL(for: export), let destination = media.coverURL(for: export) else { return false }
+    func prepareDirectory(keeping draft: MiraEditDraft?) throws {
+        var folder = directory
         let manager = FileManager.default
-        try manager.createDirectory(at: media.directory, withIntermediateDirectories: true)
-        try manager.moveItem(at: cover, to: destination)
-        do {
-            try manager.moveItem(at: from.url(for: export), to: media.url(for: export))
-        } catch {
-            try? manager.moveItem(at: destination, to: cover)
-            throw error
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        var flags = URLResourceValues()
+        flags.isExcludedFromBackup = true
+        try folder.setResourceValues(flags)
+        let exports = (draft?.reviews ?? []).flatMap { [$0.current.export, $0.previous?.export].compactMap { $0 } }
+        let kept = Set(exports.flatMap { [$0.filename, $0.coverFilename].compactMap { $0 } })
+        for file in try manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            where !kept.contains(file.lastPathComponent) {
+            try manager.removeItem(at: file)
         }
-        if accept() { return true }
-        try? manager.moveItem(at: destination, to: cover)
-        try? manager.moveItem(at: media.url(for: export), to: from.url(for: export))
-        return false
+    }
+
+    func hasFiles(for export: MiraReelExport) -> Bool {
+        let staged = MiraReelMedia(directory: directory)
+        guard let cover = staged.coverURL(for: export) else { return false }
+        return (try? staged.fileBytes(staged.url(for: export))) == export.bytes
+            && (try? staged.fileBytes(cover)) != nil
+    }
+
+    func choose(_ export: MiraReelExport, accept: () async throws -> Bool) async throws -> Bool {
+        let staged = MiraReelMedia(directory: directory)
+        guard let cover = staged.coverURL(for: export), let destination = media.coverURL(for: export) else {
+            throw MiraError.invalid("Mira could not open this cover.")
+        }
+        let manager = FileManager.default
+        var linked: [URL] = []
+        var accepted = false
+        defer {
+            if !accepted {
+                for url in linked { try? manager.removeItem(at: url) }
+            }
+        }
+        for (source, final) in [(cover, destination), (staged.url(for: export), media.url(for: export))] {
+            if manager.fileExists(atPath: final.path) {
+                guard try staged.fileBytes(source) == media.fileBytes(final) else {
+                    throw MiraError.invalid("Mira could not save this version.")
+                }
+            } else {
+                try manager.linkItem(at: source, to: final)
+                linked.append(final)
+            }
+        }
+        accepted = try await accept()
+        return accepted
     }
 
     func discard(_ export: MiraReelExport) {
-        let from = MiraReelMedia(directory: directory)
-        try? FileManager.default.removeItem(at: from.url(for: export))
-        if let cover = from.coverURL(for: export) { try? FileManager.default.removeItem(at: cover) }
+        let staged = MiraReelMedia(directory: directory)
+        try? FileManager.default.removeItem(at: staged.url(for: export))
+        if let cover = staged.coverURL(for: export) { try? FileManager.default.removeItem(at: cover) }
     }
 
     func clear() {
@@ -137,14 +169,17 @@ struct MiraEditSession {
     }
 
     private func trim(_ clip: Clip, pace: MiraEditSettings.Pace, isOpening: Bool) -> Double {
-        let minimum = min(clip.duration, isOpening ? 2 : 0.45)
+        let minimum = min(isOpening ? 2 : 0.45, clip.duration * MiraEditSettings.Pace.fast.fraction)
         let target = max(minimum, clip.duration * pace.fraction)
+        let tolerance = min(0.4, clip.duration * 0.07)
+        let window = max(minimum, target - tolerance)...min(clip.duration, target + tolerance)
         let analysis = clip.analysis
         let marks = analysis.hasMusic ? analysis.beats : analysis.pauses
-        let choices = marks.filter { $0 >= minimum && $0 <= clip.duration }
+        let choices = marks.filter { window.contains($0) }
         if let closest = choices.min(by: { abs($0 - target) < abs($1 - target) }) { return closest }
         if let word = analysis.words.first(where: { $0.start < target && $0.end > target }) {
-            return min(clip.duration, word.end)
+            if window.contains(word.end) { return word.end }
+            if window.contains(word.start) { return word.start }
         }
         return target
     }

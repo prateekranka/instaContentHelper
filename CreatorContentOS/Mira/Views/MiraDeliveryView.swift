@@ -52,10 +52,21 @@ struct MiraDeliveryView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .environment(\.miraTabBarClearance, 0)
+        .task(id: projectID) {
+            guard editSource == nil else { return }
+            if let project = store.project(projectID), project.currentReelExport?.recipe.edit != nil,
+                let boardID = project.storyboard?.id, project.delivery?.plans[boardID]?.editDraft == nil {
+                let staged = MiraEditSession.reviewDirectory(media: media, boardID: boardID)
+                try? FileManager.default.removeItem(at: staged)
+            } else {
+                editSource = store.resumeReelEdit(projectID)
+            }
+        }
+        .accessibilityHidden(editSource != nil)
         .fullScreenCover(item: $editSource) { source in
             MiraEditView(session: MiraEditSession(source: source, media: media), projectID: projectID,
                 language: store.document.profile.language, isDemo: store.project(projectID)?.isDemo == true,
-                onChoose: { store.acceptReelEdit(projectID, source: source, output: $0) })
+                onChoose: { try await store.acceptReelEdit(projectID, source: source, output: $0) })
                 .onDisappear { store.closeReelEdit(projectID, source: source) }
         }
         .fullScreenCover(item: $preview) { export in

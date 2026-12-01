@@ -30,6 +30,7 @@ struct MiraClipPlan: Codable, Equatable, Sendable {
     var finder: MiraClipFinderPlan?
     var extraText: String?
     var export: MiraReelExport?
+    var editDraft: MiraEditDraft?
 }
 
 struct MiraRenderRecipe: Codable, Equatable, Sendable {
@@ -57,7 +58,7 @@ struct MiraRenderRecipe: Codable, Equatable, Sendable {
 
 struct MiraReelExport: Codable, Equatable, Identifiable, Sendable {
     let id: UUID
-    let recipe: MiraRenderRecipe
+    var recipe: MiraRenderRecipe
     let bytes: Int64
     var filename: String { "\(id.uuidString).mp4" }
     var coverFilename: String? { recipe.edit.map { _ in "\(id.uuidString).jpg" } }

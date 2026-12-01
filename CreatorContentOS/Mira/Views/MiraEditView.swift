@@ -3,23 +3,11 @@ import OSLog
 import SwiftUI
 
 struct MiraEditView: View {
-    private struct Take {
-        let settings: MiraEditSettings
-        let export: MiraReelExport
-    }
-
-    private struct Review: Identifiable {
-        let version: MiraEditVersion
-        var current: Take
-        var previous: Take?
-        var id: Int { version.id }
-    }
-
     let session: MiraEditSession
     let projectID: UUID
     let language: MiraLanguage
     let isDemo: Bool
-    let onChoose: (MiraReelExport) -> Bool
+    let onChoose: (MiraReelExport) async throws -> Bool
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -28,18 +16,34 @@ struct MiraEditView: View {
     @Environment(AppState.self) private var appState
     @Environment(AppServices.self) private var services
     @Environment(MiraDependencies.self) private var dependencies
-    @State private var reviews: [Review] = []
+    @State private var ready = false
     @State private var clips: [MiraEditSession.Clip] = []
-    @State private var position = 0
+    private struct RankScope {
+        let session: PairedDeviceSession
+        let usedResults: Bool
+        let historyConnection: String?
+    }
+
+    @State private var reviewRuntime: AppRuntimeMode?
+    @State private var rankScope: RankScope?
     @State private var reason = ""
     @State private var issue: String?
     @State private var retry = 0
     @State private var requestTask: Task<Void, Never>?
+    @State private var requestText = ""
     @State private var recording = false
+    @State private var playbackChoice: (id: UUID, plays: Bool)?
+
+    private var draft: MiraEditDraft? {
+        dependencies.store.reelEditDraft(projectID, source: session.source)
+    }
+
+    private var reviews: [MiraEditReview] { draft?.reviews ?? [] }
+    private var position: Int { draft?.position ?? 0 }
 
     var body: some View {
         Group {
-            if reviews.indices.contains(position) {
+            if ready, reviews.indices.contains(position) {
                 let review = reviews[position]
                 playback(review.current.export)
                     .safeAreaInset(edge: .bottom, spacing: 0) { controls(review) }
@@ -62,10 +66,12 @@ struct MiraEditView: View {
         }
         .preferredColorScheme(.dark)
         .modifier(MiraInputScope())
-        .task(id: retry) { await makeVersions() }
+        .task(id: retry) {
+            if reviewRuntime == nil { reviewRuntime = appState.runtime.mode }
+            await makeVersions()
+        }
         .onDisappear {
             requestTask?.cancel()
-            session.clear()
         }
     }
 
@@ -87,17 +93,31 @@ struct MiraEditView: View {
     private func playback(_ export: MiraReelExport) -> some View {
         let staged = MiraReelMedia(directory: session.directory)
         let duration = export.recipe.edit?.duration ?? 0
+        let automatic = !reduceMotion && UIAccessibility.isVideoAutoplayEnabled
+        let plays = playbackChoice.flatMap { $0.id == export.id ? $0.plays : nil } ?? automatic
+        let canPlay = !recording && requestTask == nil && scenePhase == .active
+        let togglePlayback = { playbackChoice = (export.id, !plays) }
         return MiraEditPlayback(url: staged.url(for: export), cover: staged.coverURL(for: export),
-            paused: recording || requestTask != nil || scenePhase != .active)
+            paused: !canPlay || !plays)
             .id(export.id)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay {
+                if !plays && canPlay {
+                    Image(systemName: "play.circle.fill")
+                        .font(.largeTitle).foregroundStyle(.white)
+                        .shadow(radius: 3)
+                }
+            }
             .contentShape(Rectangle())
+            .onTapGesture { if canPlay { togglePlayback() } }
             .gesture(DragGesture(minimumDistance: 24).onEnded { value in
                 guard abs(value.translation.width) > abs(value.translation.height) else { return }
                 changeVersion(by: value.translation.width < 0 ? 1 : -1)
             })
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Reel preview")
+            .accessibilityHint(plays ? "Double-tap to pause. Swipe up or down for another version." : "Double-tap to play. Swipe up or down for another version.")
+            .accessibilityAction { if canPlay { togglePlayback() } }
             .accessibilityValue("\(duration.formatted(.number.precision(.fractionLength(1)))) sec")
             .accessibilityIdentifier("mira.edit.player")
             .accessibilityAdjustableAction { direction in
@@ -109,7 +129,7 @@ struct MiraEditView: View {
             }
     }
 
-    private func controls(_ review: Review) -> some View {
+    private func controls(_ review: MiraEditReview) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Version \(position + 1) of \(reviews.count)")
@@ -124,7 +144,7 @@ struct MiraEditView: View {
             }
             .font(.subheadline.weight(.semibold))
             if position == 0, review.previous == nil {
-                Text(reason)
+                Text(visibleReason(for: review))
                     .font(.body)
                     .accessibilityIdentifier("mira.edit.reason")
             }
@@ -146,7 +166,7 @@ struct MiraEditView: View {
         .background(MiraTheme.paper)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             MiraAskBar(placeholder: "Ask Mira to change this Reel", identifier: "mira.edit.request",
-                language: language, enabled: requestTask == nil, sendIdentifier: "mira.edit.send",
+                language: language, enabled: requestTask == nil, draft: $requestText, sendIdentifier: "mira.edit.send",
                 onRecordingChange: { recording = $0 }, onSend: request)
         }
     }
@@ -155,33 +175,48 @@ struct MiraEditView: View {
         let next = position + offset
         guard reviews.indices.contains(next), requestTask == nil, !recording else { return }
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
-            position = next
+            dependencies.store.selectReelEdit(next, for: projectID, source: session.source)
             issue = nil
         }
     }
 
     private func makeVersions() async {
         issue = nil
-        session.clear()
-        let versions = MiraEditVersion.choices(for: session.source)
+        let saved = draft
         do {
-            let prepared = try await session.prepare(language: language, isDemo: isDemo)
-            var choices: [Review] = []
-            for version in versions {
-                let output = try await session.render(version, settings: version.initial, clips: prepared)
-                choices.append(Review(version: version, current: Take(settings: version.initial, export: output)))
+            try session.prepareDirectory(keeping: saved)
+            if var saved {
+                for index in saved.reviews.indices {
+                    saved.reviews[index].current = try await restore(saved.reviews[index].current)
+                    if let previous = saved.reviews[index].previous {
+                        saved.reviews[index].previous = try await restore(previous)
+                    }
+                }
+                if saved != draft { try await save(saved) }
+                reason = "This version opens with “\(saved.reviews[0].version.hook)”."
+            } else {
+                let versions = MiraEditVersion.choices(for: session.source)
+                let prepared = try await session.prepare(language: language, isDemo: isDemo)
+                var choices: [MiraEditReview] = []
+                for version in versions {
+                    let output = try await session.render(version, settings: version.initial, clips: prepared)
+                    choices.append(.init(version: version, current: .init(settings: version.initial, export: output)))
+                }
+                func ranked(_ id: Int) -> MiraEditDraft {
+                    let ordered = choices.filter { $0.id == id } + choices.filter { $0.id != id }
+                    return MiraEditDraft(reviews: ordered, position: 0)
+                }
+                try await save(ranked(MiraEditAI.localRank.bestID))
+                try Task.checkCancellation()
+                let best = await recommend(versions)
+                try Task.checkCancellation()
+                if best.bestID != MiraEditAI.localRank.bestID { try await save(ranked(best.bestID)) }
+                reason = best.reason
+                clips = prepared
             }
-            let best = await recommend(versions)
             try Task.checkCancellation()
-            if let index = choices.firstIndex(where: { $0.id == best.bestID }) {
-                let choice = choices.remove(at: index)
-                choices.insert(choice, at: 0)
-            }
-            reason = best.reason
-            clips = prepared
-            reviews = choices
+            ready = true
         } catch {
-            session.clear()
             if !Task.isCancelled {
                 Self.logFailure(error, operation: "Make versions")
                 issue = "Mira couldn’t make the versions. Check that the clips still play, then try again."
@@ -189,8 +224,19 @@ struct MiraEditView: View {
         }
     }
 
+    private func restore(_ take: MiraEditTake) async throws -> MiraEditTake {
+        if session.hasFiles(for: take.export) { return take }
+        let export = try await session.media.renderEdited(take.export.recipe, into: session.directory)
+        return .init(settings: take.settings, export: export)
+    }
+
+    private func save(_ draft: MiraEditDraft) async throws {
+        try Task.checkCancellation()
+        try await dependencies.store.saveReelEditDraft(draft, for: projectID, source: session.source)
+    }
+
     private func request(_ text: String) {
-        guard requestTask == nil, reviews.indices.contains(position) else { return }
+        guard requestTask == nil, var changed = draft else { return }
         let index = position
         let review = reviews[index]
         issue = nil
@@ -207,11 +253,13 @@ struct MiraEditView: View {
                     issue = plan.isEmpty ? "Try asking for a different opening, pace or fewer words." : "This version already has that change."
                     return
                 }
+                if clips.isEmpty { clips = try await session.prepare(language: language, isDemo: isDemo) }
                 let output = try await session.render(review.version, settings: settings, clips: clips)
-                try Task.checkCancellation()
+                changed.reviews[index].previous = review.current
+                changed.reviews[index].current = .init(settings: settings, export: output)
+                try await save(changed)
+                requestText = ""
                 if let prior = review.previous { session.discard(prior.export) }
-                reviews[index].previous = review.current
-                reviews[index].current = Take(settings: settings, export: output)
             } catch {
                 if !Task.isCancelled {
                     Self.logFailure(error, operation: "Change version")
@@ -222,23 +270,37 @@ struct MiraEditView: View {
     }
 
     private func undo() {
-        guard requestTask == nil, let previous = reviews[position].previous else { return }
-        session.discard(reviews[position].current.export)
-        reviews[position].current = previous
-        reviews[position].previous = nil
+        guard requestTask == nil, var changed = draft, let previous = changed.reviews[position].previous else { return }
+        let discarded = changed.reviews[position].current.export
+        changed.reviews[position].current = previous
+        changed.reviews[position].previous = nil
         issue = nil
+        requestTask = Task {
+            defer { requestTask = nil }
+            do {
+                try await save(changed)
+                session.discard(discarded)
+            } catch {
+                if !Task.isCancelled { issue = "Mira couldn’t save Undo. Try again." }
+            }
+        }
     }
 
     private func choose(_ export: MiraReelExport) {
-        do {
-            if try session.choose(export, accept: { onChoose(export) }) {
-                dismiss()
-            } else {
-                issue = "Your clips changed. Close this preview to make new versions."
+        guard requestTask == nil else { return }
+        requestTask = Task {
+            defer { requestTask = nil }
+            do {
+                if try await session.choose(export, accept: { try await onChoose(export) }) {
+                    session.clear()
+                    dismiss()
+                } else {
+                    issue = "Your clips changed. Close this preview to make new versions."
+                }
+            } catch {
+                Self.logFailure(error, operation: "Save version")
+                issue = "Mira couldn’t save this version. Try again."
             }
-        } catch {
-            Self.logFailure(error, operation: "Save version")
-            issue = "Mira couldn’t save this version. Try again."
         }
     }
 
@@ -255,34 +317,55 @@ struct MiraEditView: View {
     }
 
     private var generation: MiraSupabaseGenerationService? {
-        guard !isDemo, services.aiConsent == .allowed else { return nil }
+        guard !isDemo, reviewRuntime == appState.runtime.mode, services.aiConsent == .allowed, services.allowsReelEditAI else { return nil }
         let service = try? dependencies.generationService(for: dependencies.store.project(projectID), appState: appState)
         return service as? MiraSupabaseGenerationService
     }
 
     private func recommend(_ versions: [MiraEditVersion]) async -> MiraEditRank {
-        let evidence = generation != nil ? await rankEvidence() : nil
-        return await MiraEditAI.rank(versions, shots: session.source.shots, evidence: evidence,
-            using: generation, fixture: isDemo)
+        rankScope = nil
+        guard var service = generation else {
+            return await MiraEditAI.rank(versions, shots: self.session.source.shots, evidence: nil, using: nil, fixture: isDemo)
+        }
+        let session = service.session
+        let access = history
+        let connection = access?.status?.connectionVersion
+        service.historyPermission = {
+            guard let connection, let access, access.session == session, let status = access.status else { return false }
+            return status.available && status.decision == .allowed && status.connectionVersion == connection
+        }
+        let useHistory = mayUseResults(for: session) && service.historyPermission?() == true
+        let hasNotes = useHistory && access?.status?.points.isEmpty == false
+        let evidence = hasNotes ? nil : await recentEvidence(for: session)
+        rankScope = RankScope(session: session, usedResults: useHistory || evidence != nil,
+            historyConnection: useHistory ? connection : nil)
+        return await MiraEditAI.rank(versions, shots: self.session.source.shots, evidence: evidence,
+            using: service, fixture: isDemo, useHistory: useHistory)
     }
 
-    private func rankEvidence() async -> MiraEditRankInput.Evidence? {
-        guard case .live(let session) = appState.runtime.mode else { return nil }
-        if let history, history.session == session, let status = history.status,
-            status.available, status.decision == .allowed {
-            let points = status.points.map(\.text).compactMap(\.nilIfBlank)
-            if !points.isEmpty {
-                return .init(source: .history, notes: MiraEditText.bounded(points.joined(separator: "\n"), to: 1_600))
-            }
+    private func visibleReason(for review: MiraEditReview) -> String {
+        guard let scope = rankScope else { return reason }
+        let local = "This version opens with “\(review.version.hook)”."
+        guard case .live(let current) = appState.runtime.mode, current == scope.session,
+            services.aiConsent == .allowed, services.allowsReelEditAI,
+            !scope.usedResults || mayUseResults(for: current) else { return local }
+        if let connection = scope.historyConnection {
+            guard history?.session == current, let status = history?.status, status.available,
+                status.decision == .allowed, status.connectionVersion == connection else { return local }
         }
-        func mayUseResults() -> Bool {
-            guard case .live(let current) = appState.runtime.mode, current == session,
-                let permission = dependencies.store.document.instagramResultsPermission else { return false }
-            return permission.creatorID == session.creatorID && permission.allowed
-        }
-        guard mayUseResults(),
+        return reason
+    }
+
+    private func mayUseResults(for session: PairedDeviceSession) -> Bool {
+        guard case .live(let current) = appState.runtime.mode, current == session,
+            let permission = dependencies.store.document.instagramResultsPermission else { return false }
+        return permission.creatorID == session.creatorID && permission.allowed
+    }
+
+    private func recentEvidence(for session: PairedDeviceSession) async -> MiraEditRankInput.Evidence? {
+        guard mayUseResults(for: session),
             let response = try? await MiraSupabaseInsightsService(session: session).fetchInsights(),
-            mayUseResults(), case .ready(let report) = response, report.source == .api else { return nil }
+            mayUseResults(for: session), case .ready(let report) = response, report.source == .api else { return nil }
         let posts = (report.snapshots?.last?.topPosts ?? []).prefix(10).filter { !$0.pattern.isEmpty && !$0.counts.isEmpty }
         let lines = posts.map { post in
             MiraBriefCheckInput.limit(post.pattern, 190) + " (" + post.counts.map { "\($0.value) \($0.label.lowercased())" }
@@ -319,6 +402,8 @@ private struct MiraEditPlayback: UIViewRepresentable {
         init(url: URL, cover: URL?) {
             super.init(frame: .zero)
             if let cover { poster.image = UIImage(contentsOfFile: cover.path) }
+            poster.isAccessibilityElement = false
+            poster.accessibilityElementsHidden = true
             poster.contentMode = .scaleAspectFit
             addSubview(poster)
             video.player = player

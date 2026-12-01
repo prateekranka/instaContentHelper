@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreImage
+import Synchronization
 import UIKit
 
 extension MiraReelMedia {
@@ -44,7 +45,7 @@ extension MiraReelMedia {
             let timeline = CMTimeRange(start: cursor, duration: duration)
             instructions.append(MiraEditInstruction(
                 sourceTrackID: video.trackID, timeRange: timeline, transform: transform,
-                punch: segment.punch, zoom: edit.zoom,
+                punch: segment.punch, zoom: edit.zoom, words: segment.words,
                 overlays: MiraEditRenderer.overlays(recipe: recipe, edit: edit, cut: cut,
                     segment: segment, start: cursor.seconds)))
             cursor = timeline.end
@@ -57,23 +58,35 @@ extension MiraReelMedia {
         layout.customVideoCompositorClass = MiraEditCompositor.self
 
         let id = UUID()
-        let output = outputDirectory.appendingPathComponent("\(id.uuidString).mp4")
-        let cover = outputDirectory.appendingPathComponent("\(id.uuidString).jpg")
-        try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+        let manager = FileManager.default
+        let staging = manager.temporaryDirectory.appendingPathComponent("MiraExport-\(id.uuidString)", isDirectory: true)
+        try manager.createDirectory(at: staging, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: staging) }
+        var movie = staging.appendingPathComponent("\(id.uuidString).mp4")
+        var cover = staging.appendingPathComponent("\(id.uuidString).jpg")
         guard let exporter = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality)
         else { throw MiraError.invalid("Mira could not start the export.") }
         exporter.videoComposition = layout
         exporter.shouldOptimizeForNetworkUse = true
+        try await exporter.export(to: movie, as: .mp4)
+        try Task.checkCancellation()
+        try await MiraEditRenderer.cover(from: movie, at: max(0, min(edit.coverTime, cursor.seconds - 0.04)), to: cover)
+        var flags = URLResourceValues()
+        flags.isExcludedFromBackup = true
+        try movie.setResourceValues(flags)
+        try cover.setResourceValues(flags)
+        let result = MiraReelExport(id: id, recipe: recipe, bytes: try fileBytes(movie))
+        try Task.checkCancellation()
+        try manager.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+        let savedCover = outputDirectory.appendingPathComponent(cover.lastPathComponent)
+        try manager.moveItem(at: cover, to: savedCover)
         do {
-            try await exporter.export(to: output, as: .mp4)
-            try Task.checkCancellation()
-            try await MiraEditRenderer.cover(from: output, at: max(0, min(edit.coverTime, cursor.seconds - 0.04)), to: cover)
-            return MiraReelExport(id: id, recipe: recipe, bytes: try fileBytes(output))
+            try manager.moveItem(at: movie, to: outputDirectory.appendingPathComponent(movie.lastPathComponent))
         } catch {
-            try? FileManager.default.removeItem(at: output)
-            try? FileManager.default.removeItem(at: cover)
+            try? manager.removeItem(at: savedCover)
             throw error
         }
+        return result
     }
 }
 
@@ -96,35 +109,35 @@ private enum MiraEditRenderer {
         try jpeg.write(to: destination, options: .atomic)
     }
 
-    @MainActor static func overlays(
+    static func overlays(
         recipe: MiraRenderRecipe, edit: MiraEditTimeline, cut: MiraRenderRecipe.Cut,
         segment: MiraEditTimeline.Segment, start: Double
     ) -> [MiraEditOverlay] {
-        var overlays: [MiraEditOverlay] = []
-        func add(_ text: String, y: CGFloat, height: CGFloat, font: CGFloat, from: Double, to: Double) {
-            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, to > from else { return }
-            let frame = CGRect(x: 112, y: y, width: 856, height: height)
-            guard let image = MiraReelMedia.textImage(text, size: frame.size, font: font) else { return }
-            overlays.append(MiraEditOverlay(
-                image: CIImage(cgImage: image).transformed(by: CGAffineTransform(translationX: frame.minX, y: frame.minY)),
-                start: from, end: to))
-        }
-        if edit.showShotText {
-            add(cut.text, y: 815, height: 260, font: 60, from: 0, to: segment.duration)
-        }
-        for word in segment.words {
-            add(word.text, y: 375, height: 150, font: 72, from: word.start, to: word.end)
-        }
-        add(edit.hook, y: 1220, height: 352, font: 94, from: 0, to: min(segment.duration, 2 - start))
-        add(recipe.extraText, y: 120, height: 230, font: 60, from: 0, to: segment.duration)
-        return overlays
+        [
+            MiraEditOverlay(text: edit.showShotText ? cut.text : "", style: .shot, until: segment.duration),
+            MiraEditOverlay(text: edit.hook, style: .hook, until: min(segment.duration, 2 - start)),
+            MiraEditOverlay(text: recipe.extraText, style: .extra, until: segment.duration)
+        ].filter { $0.until > 0 && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 }
 
 private struct MiraEditOverlay: Sendable {
-    let image: CIImage
-    let start: Double
-    let end: Double
+    enum Style: Hashable, Sendable {
+        case shot, word, hook, extra
+
+        var layout: (frame: CGRect, font: CGFloat) {
+            switch self {
+            case .shot: (CGRect(x: 112, y: 815, width: 856, height: 260), 60)
+            case .word: (CGRect(x: 112, y: 375, width: 856, height: 150), 72)
+            case .hook: (CGRect(x: 112, y: 1220, width: 856, height: 352), 94)
+            case .extra: (CGRect(x: 112, y: 120, width: 856, height: 230), 60)
+            }
+        }
+    }
+
+    let text: String
+    let style: Style
+    let until: Double
 }
 
 private final class MiraEditInstruction: NSObject, AVVideoCompositionInstructionProtocol, @unchecked Sendable {
@@ -134,6 +147,7 @@ private final class MiraEditInstruction: NSObject, AVVideoCompositionInstruction
     let punch: Double?
     let zoom: Double
     let overlays: [MiraEditOverlay]
+    let words: [MiraEditWord]
 
     let enablePostProcessing = false
     let containsTweening = true
@@ -142,7 +156,7 @@ private final class MiraEditInstruction: NSObject, AVVideoCompositionInstruction
 
     init(
         sourceTrackID: CMPersistentTrackID, timeRange: CMTimeRange, transform: CGAffineTransform,
-        punch: Double?, zoom: Double, overlays: [MiraEditOverlay]
+        punch: Double?, zoom: Double, words: [MiraEditWord], overlays: [MiraEditOverlay]
     ) {
         self.sourceTrackID = sourceTrackID
         self.timeRange = timeRange
@@ -150,16 +164,42 @@ private final class MiraEditInstruction: NSObject, AVVideoCompositionInstruction
         self.punch = punch
         self.zoom = zoom
         self.overlays = overlays
+        self.words = words.sorted { $0.start < $1.start }
+    }
+
+    func word(at time: Double) -> String? {
+        var lower = 0
+        var upper = words.count
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if words[middle].start <= time { lower = middle + 1 }
+            else { upper = middle }
+        }
+        guard lower > 0, time < words[lower - 1].end else { return nil }
+        return words[lower - 1].text
     }
 }
 
 private final class MiraEditCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
+    private let stamps = Mutex<[MiraEditOverlay.Style: (text: String, image: CIImage)]>([:])
     private let context = CIContext(options: [.cacheIntermediates: false])
     private let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)
 
     var sourcePixelBufferAttributes: [String: any Sendable]? { requiredPixelBufferAttributesForRenderContext }
     var requiredPixelBufferAttributesForRenderContext: [String: any Sendable] {
         [kCVPixelBufferPixelFormatTypeKey as String: [kCVPixelFormatType_32BGRA]]
+    }
+
+    private func stamp(_ text: String, style: MiraEditOverlay.Style) -> CIImage? {
+        stamps.withLock { stamps in
+            if let stamp = stamps[style], stamp.text == text { return stamp.image }
+            let (frame, font) = style.layout
+            guard let bitmap = MiraReelMedia.textImage(text, size: frame.size, font: font) else { return nil }
+            let image = CIImage(cgImage: bitmap)
+                .transformed(by: CGAffineTransform(translationX: frame.minX, y: frame.minY))
+            stamps[style] = (text, image)
+            return image
+        }
     }
 
     func renderContextChanged(_ newRenderContext: AVVideoCompositionRenderContext) {}
@@ -181,8 +221,11 @@ private final class MiraEditCompositor: NSObject, AVVideoCompositing, @unchecked
                 image = image.transformed(by: CGAffineTransform(
                     a: scale, b: 0, c: 0, d: scale, tx: bounds.midX * (1 - scale), ty: bounds.midY * (1 - scale)))
             }
-            for overlay in instruction.overlays where overlay.start <= localTime && localTime < overlay.end {
-                image = overlay.image.composited(over: image)
+            for overlay in instruction.overlays where localTime < overlay.until {
+                if let text = stamp(overlay.text, style: overlay.style) { image = text.composited(over: image) }
+            }
+            if let word = instruction.word(at: localTime), let caption = stamp(word, style: .word) {
+                image = caption.composited(over: image)
             }
             context.render(image, to: output, bounds: bounds, colorSpace: colorSpace)
             request.finish(withComposedVideoFrame: output)

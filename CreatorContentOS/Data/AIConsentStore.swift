@@ -10,10 +10,12 @@ struct AIConsentRecord: Codable, Equatable, Sendable {
     var decision: AIConsentDecision
     var decidedAt: String
     var destinationsAcknowledged: [String]
+    var editConsentVersion: Int?
 }
 
 enum AIConsentPolicy {
     static let currentVersion = "contenthelper-ai-consent-v1"
+    static let currentEditVersion = 2
     static let destinations = ["deepseek", "openai", "gemini"]
 
     static func allowsOutbound(_ record: AIConsentRecord?, currentVersion: String = currentVersion) -> Bool {

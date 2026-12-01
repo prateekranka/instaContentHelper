@@ -57,7 +57,7 @@ Core checks:
 6. The Projects shot list asks for word approval before filming.
 7. Sample Instagram insights offer Connect again after permission is missing.
 8. The clip finder matches videos from Photos and starts the edit.
-9. The edit fixture renders three versions from bundled clips. It opens the recommendation, accepts Faster, undoes it and shows the Instagram share action.
+9. The edit fixture renders three versions from bundled clips. It checks decoded openings, playback and actual movie lengths. It accepts Faster with speech denied, reopens the changed version, undoes it, and selects a different movie. After another relaunch, it checks the saved file and Instagram share action.
 
 ```sh
 npx e2e list --tag @core

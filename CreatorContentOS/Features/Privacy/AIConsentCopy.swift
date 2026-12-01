@@ -6,7 +6,7 @@ enum AIConsentCopy {
     static let sheetTitle = "Use AI to write your ideas?"
 
     static let purposeAndDestinations = """
-    Mira shares your creator profile, briefs, scripts, and shot notes with DeepSeek, OpenAI, and Google Gemini. They help write ideas and make pictures.
+    Mira shares your creator profile, briefs, scripts and shot notes with DeepSeek, OpenAI and Google Gemini to write ideas and make pictures. To help edit a Reel, Mira sends the words in your request, shot labels, opening lines and edit settings. If you allow Instagram results, Mira can also use them and your approved history notes to pick a version. Your clips and their sound stay on your phone.
     """
 
     static let allowTitle = "Allow"

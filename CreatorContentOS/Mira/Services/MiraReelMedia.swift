@@ -261,7 +261,7 @@ struct MiraReelMedia {
         root.addSublayer(layer)
     }
 
-    @MainActor static func textImage(_ text: String, size: CGSize, font: CGFloat) -> CGImage? {
+    static func textImage(_ text: String, size: CGSize, font: CGFloat) -> CGImage? {
         let horizontal: CGFloat = 32
         let vertical: CGFloat = 22
         let paragraph = NSMutableParagraphStyle()

@@ -739,7 +739,7 @@ stateDiagram-v2
     finished --> ready: matches changed
 ```
 
-A manual edit needs a usable clip for each shot. After a scan, **Make my Reel** can use the clips it found when a shot is missing. The store holds the render ID and source recipe while Mira builds and reviews three versions. The review keeps its versions and Undo in temporary storage. **Use this one** saves the selected export if its render ID and source recipe still match. Closing review releases the render ID. The chosen export remains current while the approved shot list, clip assignments and overlay text match its source recipe.
+A manual edit needs a usable clip for each shot. After a scan, **Make my Reel** can use the clips it found when a shot is missing. The store holds the render ID and source recipe while Mira builds and reviews three versions. The notebook records the three versions, selection and Undo for the approved shot list. The staged movies and covers stay on the phone. Returning to delivery restores a matching draft without a new rank call. **Use this one** opens delivery after the selected export and its notebook reference save. Closing review releases the render ID and keeps completed edits. The chosen export remains current while the approved shot list, clip assignments and overlay text match its source recipe.
 
 | State | Events | Next state | Next action |
 | --- | --- | --- | --- |

@@ -1,6 +1,7 @@
 @preconcurrency import AVFoundation
 import SoundAnalysis
 @preconcurrency import Speech
+import Synchronization
 import Vision
 
 struct MiraEditAnalysis: Sendable {
@@ -127,7 +128,7 @@ private struct MiraEditSound: Sendable {
         guard (sound.levels.max() ?? 0) > 0.0001 else { return sound }
 
         if let speechLocale {
-            sound.words = await transcribe(buffer, locale: speechLocale, offset: sound.offset)
+            sound.words = await transcribe(buffer, levels: sound.levels, locale: speechLocale, offset: sound.offset)
         }
         try Task.checkCancellation()
         sound.hasMusic = await detectsMusic(buffer)
@@ -291,25 +292,29 @@ private struct MiraEditSound: Sendable {
         return chosen.map { Double($0) * window }
     }
 
-    private static func transcribe(_ buffer: AVAudioPCMBuffer, locale: String, offset: Double) async -> [MiraEditWord] {
+    private static func transcribe(
+        _ buffer: AVAudioPCMBuffer, levels: [Double], locale: String, offset: Double
+    ) async -> [MiraEditWord] {
         guard SFSpeechRecognizer.authorizationStatus() == .authorized,
             let recognizer = SFSpeechRecognizer(locale: Locale(identifier: locale)),
             recognizer.supportsOnDeviceRecognition, recognizer.isAvailable else { return [] }
         let last = Int(buffer.frameLength)
         let chunkLength = Int(44 * sampleRate)
         var words: [MiraEditWord] = []
-        var start = 0
-        var emptyChunks = 0
-        while start < last, emptyChunks < 2, !Task.isCancelled {
+        let samplesPerLevel = Int(window * sampleRate)
+        for start in stride(from: 0, to: last, by: chunkLength - Int(sampleRate)) {
+            guard !Task.isCancelled else { break }
             let end = min(start + chunkLength, last)
-            guard let audio = slice(buffer, start: start, end: end) else { break }
-            let base = offset + Double(start) / sampleRate
-            let output = await recognize(audio, recognizer: recognizer, offset: base)
-            let lastWordEnd = words.last?.end ?? -.infinity
-            words += output.filter { $0.midpoint > lastWordEnd }
-            emptyChunks = output.isEmpty ? emptyChunks + 1 : 0
+            let firstLevel = start / samplesPerLevel
+            let endLevel = min(levels.count, (end + samplesPerLevel - 1) / samplesPerLevel)
+            if firstLevel < endLevel, levels[firstLevel..<endLevel].contains(where: { $0 > 0.0001 }),
+                let audio = slice(buffer, start: start, end: end) {
+                let base = offset + Double(start) / sampleRate
+                let output = await recognize(audio, recognizer: recognizer, offset: base)
+                let lastWordEnd = words.last?.end ?? -.infinity
+                words += output.filter { $0.midpoint > lastWordEnd }
+            }
             if end == last { break }
-            start = end - Int(sampleRate)
         }
         return words
     }
@@ -356,24 +361,25 @@ private struct MiraEditSound: Sendable {
 
     private static func detectsMusic(_ buffer: AVAudioPCMBuffer) async -> Bool {
         let length = Int(buffer.frameLength)
-        let maximum = Int(12 * sampleRate)
-        let midpoint = max(0, (length - maximum) / 2)
-        guard let sample = slice(buffer, start: midpoint, end: min(length, midpoint + maximum)),
-            let request = try? SNClassifySoundRequest(classifierIdentifier: .version1) else { return false }
-        let analyzer = SNAudioStreamAnalyzer(format: sample.format)
+        guard let request = try? SNClassifySoundRequest(classifierIdentifier: .version1) else { return false }
+        let analyzer = SNAudioStreamAnalyzer(format: buffer.format)
         let (results, continuation) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let observer = MiraEditMusicObserver(continuation: continuation)
         do { try analyzer.add(request, withObserver: observer) } catch { return false }
+        defer { analyzer.removeAllRequests() }
+        let framesPerChunk = Int(2 * sampleRate)
+        for start in stride(from: 0, to: length, by: framesPerChunk) {
+            if observer.hasMusic { return true }
+            guard !Task.isCancelled,
+                let chunk = slice(buffer, start: start, end: min(length, start + framesPerChunk)) else { return false }
+            analyzer.analyze(chunk, atAudioFramePosition: AVAudioFramePosition(start))
+        }
+        analyzer.completeAnalysis()
         let timeout = Task {
             do { try await Task.sleep(for: .seconds(4)) } catch { return }
             continuation.finish()
         }
-        defer {
-            timeout.cancel()
-            analyzer.removeAllRequests()
-        }
-        analyzer.analyze(sample, atAudioFramePosition: 0)
-        analyzer.completeAnalysis()
+        defer { timeout.cancel() }
         var iterator = results.makeAsyncIterator()
         let detected = await iterator.next() ?? false
         return withExtendedLifetime(observer) { detected }
@@ -393,6 +399,8 @@ private struct MiraEditSound: Sendable {
 
 private final class MiraEditMusicObserver: NSObject, SNResultsObserving {
     private let continuation: AsyncStream<Bool>.Continuation
+    private let detected = Mutex(false)
+    var hasMusic: Bool { detected.withLock { $0 } }
 
     init(continuation: AsyncStream<Bool>.Continuation) {
         self.continuation = continuation
@@ -403,6 +411,7 @@ private final class MiraEditMusicObserver: NSObject, SNResultsObserving {
             result.classifications.contains(where: {
                 $0.confidence >= 0.55 && ($0.identifier == "music" || $0.identifier == "musical_instrument")
             }) else { return }
+        detected.withLock { $0 = true }
         continuation.yield(true)
         continuation.finish()
     }

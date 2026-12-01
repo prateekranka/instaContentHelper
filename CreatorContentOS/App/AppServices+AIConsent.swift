@@ -34,9 +34,14 @@ extension AppServices {
         isAIConsentSheetPresented = presented
     }
 
+    var allowsReelEditAI: Bool {
+        let record = aiConsentStore.load()
+        return AIConsentPolicy.allowsOutbound(record) && record?.editConsentVersion == AIConsentPolicy.currentEditVersion
+    }
+
     var aiConsentStatusCopy: String {
         switch aiConsent {
-        case .allowed: AIConsentCopy.statusAllowed
+        case .allowed: allowsReelEditAI ? AIConsentCopy.statusAllowed : "Review permission to use AI for Reel edits."
         case .declined: AIConsentCopy.statusDeclined
         case .notAsked: AIConsentCopy.statusUnknown
         case .outOfDate: "Review needed"
@@ -49,7 +54,8 @@ extension AppServices {
                 consentVersion: AIConsentPolicy.currentVersion,
                 decision: decision,
                 decidedAt: SupabaseDateFormatting.isoTimestampString(),
-                destinationsAcknowledged: AIConsentPolicy.destinations))
+                destinationsAcknowledged: AIConsentPolicy.destinations,
+                editConsentVersion: decision == .accepted ? AIConsentPolicy.currentEditVersion : nil))
         refreshAIConsent()
     }
 
