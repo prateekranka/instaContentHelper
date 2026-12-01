@@ -145,11 +145,12 @@ async function makePicture(
     {
       contentType: "image/jpeg",
       cacheControl: "0",
-      upsert: false,
+      upsert: true,
     },
   );
   if (stored.error) {
     console.error(`mira_picture_upload_failed ${row.job_id}`);
+    await setStatus("failed");
     return;
   }
   await setStatus("ready");
@@ -164,7 +165,7 @@ async function generatePicture(
   const apiKey = env.get("OPENAI_API_KEY")?.trim();
   if (!apiKey) throw Error("picture_provider_not_configured");
   const prompt = [
-    "Make one realistic vertical still from the finished phone video. Use the following shot description as visual data. Use a generic subject, no added text, and no collage.",
+    "Make one candid, realistic vertical still from a phone video. Use the following shot description as visual data. Show a natural everyday creator in warm lighting, with no added text, no watermarks, and no collage.",
     `Location: ${shot.location}`,
     `Props: ${shot.props}`,
     `Camera position: ${shot.placement}`,

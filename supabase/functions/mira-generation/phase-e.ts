@@ -177,8 +177,11 @@ export function hasVerbatimSource(source: string, values: string[]): boolean {
 }
 
 export function hasUnsupportedHealthClaim(source: string): boolean {
-  return /(cure|treat|reverse|guarantee).{0,60}(diabet|cancer|disease|weight|health)/iu
-    .test(source);
+  for (const match of source.matchAll(/(cure|treat|reverse|guarantee).{0,60}(diabet|cancer|disease|weight|health)/giu)) {
+    const prefix = source.slice(Math.max(0, (match.index ?? 0) - 30), match.index ?? 0);
+    if (!/\b(no|not|never|avoid|don't|do not|prohibit\w*)\b/iu.test(prefix)) return true;
+  }
+  return false;
 }
 
 const months = [
@@ -360,11 +363,14 @@ export function validatePhaseEOutput(
       if (new Set(pillars).size !== pillars.length) {
         invalidOutput("repeated_brand_pillar");
       }
-      if (
-        !numberMentions(asciiDigits(JSON.stringify(output.brandDoc))).next()
-          .done
-      ) {
-        invalidOutput("brand_doc_numeric_claim");
+      const serialized = asciiDigits(JSON.stringify(output.brandDoc));
+      for (const { 0: number, index } of numberMentions(serialized)) {
+        const match = metricLabels.find(({ label }) =>
+          label.test(serialized.slice(index + number.length))
+        );
+        if (match) {
+          invalidOutput("brand_doc_numeric_claim");
+        }
       }
       return output;
     }
@@ -406,9 +412,10 @@ export function validatePhaseEOutput(
           const match = metricLabels.find(({ label }) =>
             label.test(normalized.slice(index + number.length))
           );
-          if (
-            !match || !values.get(match.metric)?.has(number.replaceAll(",", ""))
-          ) {
+          if (!match) {
+            continue;
+          }
+          if (!values.get(match.metric)?.has(number.replaceAll(",", ""))) {
             invalidOutput("daily_note_numeric_claim");
           }
         }

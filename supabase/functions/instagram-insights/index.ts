@@ -23,6 +23,7 @@ type InsightsRequest = { creator_id?: string };
 
 // Slightly under 7 days so a weekly check-in still finds last week's snapshot.
 const WEEK_BASELINE_MS = 6.5 * 24 * 60 * 60 * 1000;
+const SNAPSHOT_INSERT_MIN_INTERVAL_MS = 60 * 60 * 1000;
 
 type ConnectionRow = {
   id: string;
@@ -155,15 +156,26 @@ async function produceInsights(
     }
     : null;
 
-  await admin.from("creator_account_insight_snapshots").insert({
-    workspace_id: session.workspaceID,
-    creator_id: creatorID,
-    followers_count: snapshot.followersCount,
-    reach_7d: snapshot.reach7d,
-    saves_7d: snapshot.saves7d,
-    metric_source: "api",
-    data_quality: snapshot.saves7d === null ? "partial" : "complete",
-  });
+  const recentCutoff = new Date(Date.now() - SNAPSHOT_INSERT_MIN_INTERVAL_MS).toISOString();
+  const { data: recentRows } = await admin
+    .from("creator_account_insight_snapshots")
+    .select("id")
+    .eq("workspace_id", session.workspaceID)
+    .eq("creator_id", creatorID)
+    .gte("captured_at", recentCutoff)
+    .limit(1);
+
+  if (!recentRows || recentRows.length === 0) {
+    await admin.from("creator_account_insight_snapshots").insert({
+      workspace_id: session.workspaceID,
+      creator_id: creatorID,
+      followers_count: snapshot.followersCount,
+      reach_7d: snapshot.reach7d,
+      saves_7d: snapshot.saves7d,
+      metric_source: "api",
+      data_quality: snapshot.saves7d === null ? "partial" : "complete",
+    });
+  }
 
   const report = buildReadyReport(snapshot, previous, {
     username: conn.username,

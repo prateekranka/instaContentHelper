@@ -80,8 +80,10 @@ export function observeObjectFields(
       if (depth === 1 && (char === "," || char === "}")) {
         const field = text.slice(start, i).trim();
         if (field) {
-          const entries = Object.entries(JSON.parse("{" + field + "}"));
-          for (const [key, value] of entries) onField(key, value);
+          try {
+            const entries = Object.entries(JSON.parse("{" + field + "}"));
+            for (const [key, value] of entries) onField(key, value);
+          } catch {}
         }
         start = i + 1;
       }

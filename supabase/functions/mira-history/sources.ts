@@ -541,8 +541,11 @@ export function rankHistoryReels(
     watch: relativeToMedian(watch, watchMedian),
     shares: relativeToMedian(shares, shareMedian),
     likes: relativeToMedian(likes, likeMedian),
+    score: relativeToMedian(watch, watchMedian) * 0.45 +
+      relativeToMedian(shares, shareMedian) * 0.35 +
+      relativeToMedian(likes, likeMedian) * 0.20,
   })).sort((a, b) =>
-    b.watch - a.watch || b.shares - a.shares || b.likes - a.likes ||
+    b.score - a.score ||
     (b.post.insights?.saves ?? -1) - (a.post.insights?.saves ?? -1) ||
     (b.post.commentCount ?? -1) - (a.post.commentCount ?? -1) ||
     a.post.id.localeCompare(b.post.id)

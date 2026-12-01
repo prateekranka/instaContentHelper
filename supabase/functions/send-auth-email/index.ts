@@ -82,12 +82,12 @@ export async function handleSendAuthEmail(
   }
 
   const message = {
-    from: "ContentHelper <auth@contenthelper.in>",
+    from: "Mira <auth@contenthelper.in>",
     to: [recipient],
-    subject: `${token} is your ContentHelper sign-in code`,
+    subject: `${token} is your Mira sign-in code`,
     html: otpEmailHTML(token),
     text:
-      `Your ContentHelper sign-in code is ${token}. It expires in 10 minutes.`,
+      `Your Mira sign-in code is ${token}. It expires in 10 minutes.`,
   };
   const { error } = dependencies.sendEmail
     ? await dependencies.sendEmail(resendKey, message)
@@ -106,8 +106,8 @@ export async function handleSendAuthEmail(
 function otpEmailHTML(token: string): string {
   return `<!doctype html>
 <html><body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#17263a;line-height:1.5">
-  <h2>Sign in to ContentHelper</h2>
-  <p>Enter this six-digit code in the ContentHelper app:</p>
+  <h2>Sign in to Mira</h2>
+  <p>Enter this six-digit code in the Mira app:</p>
   <p style="font-size:32px;font-weight:700;letter-spacing:8px;margin:24px 0">${token}</p>
   <p>This code expires in 10 minutes and can only be used once.</p>
   <p>If you did not request this code, you can ignore this email.</p>

@@ -1,8 +1,8 @@
 import { readCompletion } from "./stream.ts";
 import {
-  type PlanIdeaProvider,
-  resolvePlanIdeaProviders,
-} from "../generate-plan-ideas/plan-ideas.ts";
+  type AIProviderConfig,
+  resolveConfiguredProviders,
+} from "../_shared/ai-providers.ts";
 
 type Env = { get(name: string): string | undefined };
 
@@ -16,15 +16,18 @@ type JsonGenerationRequest = {
 };
 
 export interface MiraGenerationAdapter {
+  readonly supportsStructuredSchema: boolean;
   generateJson(request: JsonGenerationRequest): Promise<unknown>;
 }
 
 function completionAdapter(
-  provider: PlanIdeaProvider,
+  provider: AIProviderConfig,
   model: string,
+  reasoningEffort: string | undefined,
   fetchFn: typeof fetch,
 ): MiraGenerationAdapter {
   return {
+    supportsStructuredSchema: provider.provider === "openai",
     async generateJson(
       { system, input, schema, signal, onText, imageDataURLs },
     ) {
@@ -66,7 +69,12 @@ function completionAdapter(
             }
             : { type: "json_object" },
           ...(provider.provider === "openai" && /^(gpt-[5-9]|o\d)/.test(model)
-            ? { max_completion_tokens: 7000, reasoning_effort: "low" }
+            ? {
+              max_completion_tokens: 7000,
+              ...(reasoningEffort === "none"
+                ? {}
+                : { reasoning_effort: reasoningEffort || "low" }),
+            }
             : { max_tokens: 7000 }),
         }),
       });
@@ -102,7 +110,21 @@ function geminiAdapter(
   fetchFn: typeof fetch,
 ): MiraGenerationAdapter {
   return {
-    async generateJson({ system, input, signal }) {
+    supportsStructuredSchema: true,
+    async generateJson({ system, input, schema, signal, imageDataURLs }) {
+      const userParts: Array<Record<string, unknown>> = [
+        { text: JSON.stringify(input) },
+      ];
+      if (imageDataURLs?.length) {
+        if (imageDataURLs.length > 6) throw Error("provider_images_unavailable");
+        for (const url of imageDataURLs) {
+          const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/.exec(url);
+          if (!match) throw Error("provider_images_unavailable");
+          userParts.push({
+            inlineData: { mimeType: match[1], data: match[2] },
+          });
+        }
+      }
       const response = await fetchFn(
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
         {
@@ -116,10 +138,11 @@ function geminiAdapter(
             systemInstruction: { parts: [{ text: system }] },
             contents: [{
               role: "user",
-              parts: [{ text: JSON.stringify(input) }],
+              parts: userParts,
             }],
             generationConfig: {
               responseMimeType: "application/json",
+              responseJsonSchema: schema,
               maxOutputTokens: 7000,
             },
           }),
@@ -170,8 +193,9 @@ export function resolveMiraGenerationAdapter(
         name === "MCO_AI_PROVIDER_ORDER" ? selected : env.get(name),
     }
     : env;
-  const provider = resolvePlanIdeaProviders(providerEnv)[0];
+  const provider = resolveConfiguredProviders(providerEnv)[0];
   if (!provider) throw Error("provider_not_configured");
   const model = env.get("MIRA_MODEL")?.trim() || provider.model;
-  return completionAdapter(provider, model, fetchFn);
+  const reasoningEffort = env.get("MIRA_REASONING_EFFORT")?.trim().toLowerCase();
+  return completionAdapter(provider, model, reasoningEffort, fetchFn);
 }

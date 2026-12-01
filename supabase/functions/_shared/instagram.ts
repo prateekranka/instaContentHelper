@@ -319,10 +319,12 @@ export async function fetchAccountSnapshot(
   igUserID: string,
   accessToken: string,
 ): Promise<AccountSnapshot> {
-  const followersCount = await fetchFollowers(igUserID, accessToken);
-  const reach7d = await fetchReach7d(igUserID, accessToken);
-  const saves7d = await fetchRecentSaves(igUserID, accessToken).catch(() => null);
-  const topPosts = await fetchLatestPosts(igUserID, accessToken).catch(() => undefined);
+  const [followersCount, reach7d, saves7d, topPosts] = await Promise.all([
+    fetchFollowers(igUserID, accessToken),
+    fetchReach7d(igUserID, accessToken),
+    fetchRecentSaves(igUserID, accessToken).catch(() => null),
+    fetchLatestPosts(igUserID, accessToken).catch(() => undefined),
+  ]);
   return { followersCount, reach7d, saves7d, topPosts };
 }
 
@@ -330,7 +332,7 @@ async function fetchFollowers(igUserID: string, accessToken: string): Promise<nu
   const url = new URL(`${GRAPH}/${igUserID}`);
   url.searchParams.set("fields", "followers_count");
   url.searchParams.set("access_token", accessToken);
-  const res = await fetch(url);
+  const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
   await throwIfPermission(res);
   if (!res.ok) return null;
   const json = await res.json() as { followers_count?: number };
@@ -346,7 +348,7 @@ async function fetchReach7d(igUserID: string, accessToken: string): Promise<numb
   url.searchParams.set("since", String(now - 7 * 24 * 60 * 60));
   url.searchParams.set("until", String(now));
   url.searchParams.set("access_token", accessToken);
-  const res = await fetch(url);
+  const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
   await throwIfPermission(res);
   if (!res.ok) return null;
   const json = await res.json() as {
@@ -417,11 +419,11 @@ function classifyPost(media: MediaRow): PostInsight["postType"] {
 }
 
 async function fetchMediaRows(url: URL, fallbackFields: string[] = []): Promise<MediaRow[] | null> {
-  let res = await fetch(url);
+  let res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
   for (const fields of fallbackFields) {
     if (res.status !== 400) break;
     url.searchParams.set("fields", fields);
-    res = await fetch(url);
+    res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
   }
   if (!res.ok) return null;
   const json = await res.json() as { data?: MediaRow[] };

@@ -413,6 +413,12 @@ function beginWatch(work: Job["work"], caps: Caps): Partial<Job> {
 }
 
 async function rank(admin: Admin, job: Job, caps: Caps) {
+  const existing = await summary(admin, job.id);
+  if (existing?.edited_at) {
+    await cleanComments(admin, job);
+    await complete(admin, job);
+    return;
+  }
   const { top, bottom } = await loadRankedPosts(admin, job);
   const own = Array.from(new Set([...top, ...bottom].map(({ id }) => id)));
   await cleanComments(admin, job, own);
@@ -925,7 +931,7 @@ export async function runHistory(admin: Admin, id: string, env: Env) {
         await finish(admin, job, { issue: null });
         continue;
       }
-      const stepBudget = Math.min(110_000, started + 130_000 - Date.now());
+      const stepBudget = Math.max(5_000, Math.min(50_000, deadline - Date.now()));
       if (
         job.comments_missing && !job.comments_checked_at &&
         job.stage !== "comments"
