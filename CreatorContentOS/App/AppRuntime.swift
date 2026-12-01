@@ -28,13 +28,25 @@ struct AppRuntime {
                 aiConsentStore: fixtureConsentStore(context: context)))
     }
 
-    static func live(session: PairedDeviceSession) -> AppRuntime {
+    static func live(session: PairedDeviceSession, defaults: UserDefaults = .standard) -> AppRuntime {
         AppRuntime(
             mode: .live(session),
             services: AppServices(
                 isLiveSupabaseRuntime: true,
-                aiConsentStore: UserDefaultsAIConsentStore(workspaceID: session.workspaceID, creatorID: session.creatorID)))
+                aiConsentStore: UserDefaultsAIConsentStore(
+                    workspaceID: session.workspaceID, creatorID: session.creatorID, defaults: defaults)))
     }
+
+    #if DEBUG
+    static func pairedFixture(endpoint: URL) -> AppRuntime {
+        let id = UUID()
+        let context = WorkspaceContext.creatorFixture
+        return live(session: PairedDeviceSession(
+            projectURL: endpoint, publishableKey: "fixture", workspaceID: context.workspaceID, creatorID: context.creatorID,
+            memberID: id, deviceInstallationID: id, deviceToken: "tf2-fixture", memberRole: "owner", pairedAt: Date()
+        ), defaults: DebugLaunchConfiguration.fixtureDefaults)
+    }
+    #endif
 
     private static func fixtureConsentStore(context: WorkspaceContext) -> any AIConsentStoring {
         #if DEBUG

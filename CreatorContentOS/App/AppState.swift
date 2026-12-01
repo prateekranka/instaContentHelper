@@ -39,6 +39,9 @@ final class AppState {
         arguments: [String] = ProcessInfo.processInfo.arguments
     ) -> AppState {
 #if DEBUG
+        if let endpoint = DebugLaunchConfiguration.pairedFixtureEndpoint {
+            return AppState(runtime: .pairedFixture(endpoint: endpoint), authenticationPhase: .live)
+        }
         if DebugLaunchConfiguration.isEnabled(
             "MCO_FORCE_FIXTURE_UI", environment: environment, arguments: arguments
         ) {

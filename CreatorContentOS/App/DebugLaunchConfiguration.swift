@@ -28,6 +28,7 @@ enum DebugLaunchConfiguration {
         "MCO_QA_GHOST_REDUCE_MOTION",
         "MCO_QA_FIXTURE_CREATOR",
         "MCO_QA_INSTAGRAM_RESULTS",
+        "MCO_QA_PAIRED_FIXTURE",
         "MCO_QA_SESSION",
         "MCO_QA_SHARE_BRIEF",
         "MCO_QA_TF1_SEED"
@@ -64,6 +65,14 @@ enum DebugLaunchConfiguration {
         value(for: key, environment: environment, arguments: arguments) == "1"
     }
 
+    static var pairedFixtureEndpoint: URL? {
+        guard isEnabled("MCO_QA_PAIRED_FIXTURE"), fixtureSession != nil,
+            let value = value(for: "MCO_QA_D2_ENDPOINT"), let endpoint = URL(string: value),
+            endpoint.scheme == "https", endpoint.host == "127.0.0.1", endpoint.port != nil
+        else { return nil }
+        return endpoint
+    }
+
     /// Optional e2e namespace. The namespace never uses the app's standard
     /// defaults suite, so fixture state cannot overwrite a creator's state.
     static var fixtureSession: String? {
@@ -93,6 +102,7 @@ enum DebugLaunchConfiguration {
     ) -> Bool { false }
 
     static var fixtureSession: String? { nil }
+    static var pairedFixtureEndpoint: URL? { nil }
     static var fixtureDefaults: UserDefaults { .standard }
 }
 #endif

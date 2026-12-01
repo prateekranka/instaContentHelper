@@ -1,6 +1,6 @@
 import { test } from '@e2e-dev/mobile';
 import { expect } from 'e2e';
-import { switchMiraTab } from './mira-e2-support';
+import { miraAIPermission, switchMiraTab } from './mira-e2-support';
 import { scrollToControl, tapVisibleControl } from './mobile-support';
 
 test('One live Make today’s Reel request returns three cards', { tags: ['@home', '@d2', '@shots', '@phone-only'] }, async ({ app, screen, device }) => {
@@ -15,16 +15,17 @@ test('One live Make today’s Reel request returns three cards', { tags: ['@home
 
   await switchMiraTab(screen, 'Profile');
 
-  const account = screen.getByText(/^(Account connected|Connect account)$/);
-  await scrollToControl(screen, account);
-  const connected = screen.getByText('Account connected', { exact: true });
-  if (!await connected.isVisible()) {
-    await tapVisibleControl(screen, screen.getByText('Connect account', { exact: true }));
+  const connected = miraAIPermission(screen);
+  const connect = screen.getByText('Connect account', { exact: true });
+  await expect.poll(async () => await connected.count() + await connect.count()).toBe(1);
+  if (!await connected.count()) {
+    await tapVisibleControl(screen, connect);
     await expect(signIn).toBeVisible();
     await app.screenshot('live-needs-sign-in');
     test.skip('live: needs Bobby to sign in');
   }
 
+  await scrollToControl(screen, connected);
   await app.screenshot('live-account-connected');
   await switchMiraTab(screen, 'Home');
   const make = screen.getByTestId('mira.today.make');

@@ -27,11 +27,12 @@ struct MiraBrandView<Library: View>: View {
             }
         case .idle:
             MiraPage {
-                document
                 switch store.brandDocumentState {
-                case .reviewing: EmptyView()
+                case .reviewing:
+                    document
                 case .empty, .confirmed:
-                    MiraHistoryRows(surface: .brand)
+                    aboutYou
+                    document
                     library
                 }
             }.miraBottomAction {
@@ -45,22 +46,48 @@ struct MiraBrandView<Library: View>: View {
         }
     }
 
+    private var aboutYou: some View {
+        NavigationLink {
+            MiraAboutYouView(store: store)
+        } label: {
+            MiraFeedCard {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("About you").font(.title2.weight(.semibold))
+                        if let name = store.document.profile.name.nilIfBlank {
+                            Text(name).font(.callout).foregroundStyle(MiraTheme.secondaryInk)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(MiraTheme.secondaryInk)
+                        .accessibilityHidden(true)
+                }
+            }.contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("About you")
+        .accessibilityValue(store.document.profile.name)
+        .accessibilityIdentifier("mira.brand.aboutYou")
+    }
+
     @ViewBuilder private var document: some View {
         switch store.brandDocumentState {
         case .empty:
             MiraFeedCard {
-                MiraSectionTitle(text: "Tell Mira about your brand")
-                Text("Answer six questions. Then review and edit what Mira writes.")
+                MiraSectionTitle(text: "Brand doc")
+                Text("Answer six questions\nThen review what Mira writes")
                 Button(store.brandDocumentState.nextAction.title, action: onStart)
                     .buttonStyle(MiraPrimaryStyle())
                     .accessibilityIdentifier("mira.brand.start")
             }
         case .reviewing(let draft):
-            MiraSectionTitle(text: "Your brand doc")
+            MiraSectionTitle(text: "Brand doc")
             editor(draft)
             Button("Cancel") { store.sendBrandDocument(.read(store.document.brandDoc)) }
         case .confirmed(let saved):
-            MiraSectionTitle(text: "Your brand doc")
+            MiraSectionTitle(text: "Brand doc")
             VStack(alignment: .leading, spacing: 12) {
                 group("What you post", saved.pillars)
                 group("How you sound", [saved.tone])
@@ -332,7 +359,6 @@ struct MiraReelLibraryView: View {
     let onOpen: (UUID) -> Void
     let onDelete: @MainActor ([UUID]) async -> Void
     var inProgressOnly = false
-    var onRename: ((MiraProject) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicType
@@ -368,13 +394,8 @@ struct MiraReelLibraryView: View {
                 if selecting {
                     reelButton(project)
                 } else {
-                    VStack(alignment: .leading, spacing: 12) {
-                        reelButton(project)
-                        if let onRename {
-                            rowButtons(project, onRename: onRename)
-                        }
-                    }
-                    .miraReelActions(id: project.id, archived: project.archived, store: store, actions: actions)
+                    reelButton(project)
+                        .miraReelActions(id: project.id, archived: project.archived, store: store, actions: actions)
                 }
             }
             .listRowBackground(MiraTheme.surface)
@@ -456,20 +477,6 @@ struct MiraReelLibraryView: View {
         .accessibilityValue("\(project.stage.title) · \(project.nextAction)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("mira.reels.row.\(project.id.uuidString)")
-    }
-
-    private func rowButtons(_ project: MiraProject, onRename: @escaping (MiraProject) -> Void) -> some View {
-        let row = dynamicType.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-            : AnyLayout(HStackLayout(spacing: 12))
-        return row {
-            Button("Rename") { onRename(project) }
-            Button(project.archived ? "Unarchive" : "Archive") {
-                actions.setArchived([project.id], to: !project.archived, store: store)
-            }
-            Button("Delete", role: .destructive) { actions.requestDeletion([project.id]) }
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.large)
     }
 
     private func selectionActions(_ ids: [UUID]) -> some View {

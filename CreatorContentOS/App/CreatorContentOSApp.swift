@@ -9,7 +9,7 @@ enum MiraLook: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .system: "Same as phone"
+        case .system: "Phone"
         case .light: "Light"
         case .dark: "Dark"
         }

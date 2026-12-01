@@ -369,6 +369,15 @@ struct MiraFixtureGenerationService: MiraGenerationService {
 
 #if DEBUG
 extension MiraDocument {
+    static var tf2ProfileFixture: Self {
+        var document = Self()
+        document.profile = MiraProfile(
+            name: "Mamta Sharma", themes: "Strength and fitness", audience: "Women who train",
+            language: .hinglish, writingSystem: .devanagari, tone: "Friendly and calm", avoid: "No quick fixes",
+            samples: "One small step at a time", solo: false)
+        return document
+    }
+
     static func tf1Fixture(_ seed: String) -> Self {
         var document = Self()
         document.deals = MiraDeliveryFixture.sampleDocument(singleShot: true).deals

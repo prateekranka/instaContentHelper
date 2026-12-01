@@ -3,7 +3,7 @@ import Observation
 
 struct AIConsentRequired: LocalizedError {
     var errorDescription: String? {
-        "Allow AI to write ideas first\nYou can also allow this later in Profile → Review AI data permission"
+        "Allow AI to write ideas first\nYou can also allow this later in Profile → AI permission"
     }
 }
 

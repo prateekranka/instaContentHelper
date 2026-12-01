@@ -43,6 +43,13 @@ enum InstagramInsightsState: Sendable, Equatable {
     case permissionNeeded     // connected, but insights scope not granted / pending
     case noData               // connected + permitted, nothing to show yet
     case ready(InstagramInsightsReport)
+
+    var isConnected: Bool {
+        switch self {
+        case .notConnected: false
+        case .connectedPersonal, .permissionNeeded, .noData, .ready: true
+        }
+    }
 }
 
 /// Sample numbers used both for the "Sample data" fallback (pre-approval / not a

@@ -2,9 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { test, type Device } from '@e2e-dev/mobile';
 import { expect, type Locator, type Screen } from 'e2e';
 import { d2FixtureArguments, fixtureSessionArguments, launchArguments } from '../e2e.mira.config';
-import { miraTabControl } from './mira-e2-support';
+import { miraTabControl, openMiraAboutYou } from './mira-e2-support';
 import {
-  dialogByText, expectFieldValue, mobileScrollViews, scrollToControl, tapMenuItem, tapVisibleControl, waitForMobileApp,
+  backOut, dialogByText, expectFieldValue, mobileScrollViews, scrollToControl, tapMenuItem, tapVisibleControl, waitForMobileApp,
 } from './mobile-support';
 
 const bundleId = process.env.MIRA_E2E_BUNDLE ?? 'com.prateekranka.creatorcontenthelper.codexverify';
@@ -180,25 +180,28 @@ test('TF1 puts Home, My Brand and Profile in tab order', core, async ({ screen, 
   await expect(navBar.getByText('My Brand', { exact: true })).toHaveCount(0);
 });
 
-test('TF1 Profile saves a typed change on tab switch and restores it after relaunch', core, async ({ app, screen, device }) => {
+test('TF1 About you saves a typed change on tab switch and restores it after relaunch', {
+  tags: [...core.tags, '@tf2'],
+}, async ({ app, screen, device }) => {
   const session = fixtureSession();
   await open(device, screen, { session });
-  await openTab(screen, 'Profile');
+  await openMiraAboutYou(screen);
   const name = screen.getByRole('textbox', 'Your name', { exact: true });
   await scrollToControl(screen, name);
   await expect(name).toHaveCount(1);
   await name.fill('Mira sample creator');
-  await device.dismissKeyboard();
+  await expectFieldValue(name, 'Mira sample creator');
+  await backOut(screen);
   await openTab(screen, 'Home');
-  await openTab(screen, 'Profile');
+  await openMiraAboutYou(screen);
   await scrollToControl(screen, name);
   await expectFieldValue(name, 'Mira sample creator');
   await expect(button(screen, 'Done')).toHaveCount(0);
-  await app.screenshot('tf1-profile');
+  await app.screenshot('tf1-about-you');
   await name.fill('Mira background sample');
   await device.home();
   await open(device, screen, { session });
-  await openTab(screen, 'Profile');
+  await openMiraAboutYou(screen);
   await scrollToControl(screen, name);
   await expectFieldValue(name, 'Mira background sample');
 });
@@ -293,7 +296,7 @@ test('TF1 swipe right archives a Home Reel and Undo restores it', tf1, async ({ 
   await expect(seeAll(screen)).toBeVisible();
 });
 
-test('TF1 long press offers Delete and Archive and a tap still opens the Reel', tf1, async ({ screen, device }) => {
+test('TF1 long press offers Delete and Archive and a tap still opens the Reel', { tags: [...tf1.tags, '@tf2'] }, async ({ screen, device }) => {
   await open(device, screen, { seed: 'library' });
   await openAll(screen);
   const row = listReel(screen, 0);
@@ -317,11 +320,11 @@ test('TF1 long press offers Delete and Archive and a tap still opens the Reel', 
   await expect(dialog).not.toBeVisible();
   await row.tap();
   await expect(selectControl(screen)).not.toBeVisible();
-  await expect(screen.getByTestId('Your Reel')).toBeVisible();
+  await expect(screen.getByTestId('mira.reel.rename', { visible: true })).toBeVisible();
   await expect(screen.getByRole('tablist', 'Tab Bar', { exact: true, visible: true })).not.toBeVisible();
 });
 
-test('TF1 Select archives two Reels and confirms the count before deleting two', tf1, async ({ screen, device }) => {
+test('TF1 Select archives two Reels and confirms the count before deleting two', { tags: [...tf1.tags, '@tf2'] }, async ({ screen, device }) => {
   await open(device, screen, { seed: 'library' });
   await openAll(screen);
   await selectControl(screen).tap();

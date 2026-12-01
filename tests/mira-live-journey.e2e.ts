@@ -3,7 +3,7 @@ import { expect, type App, type Locator, type Screen } from 'e2e';
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { e3Brief, e3Deliverables } from './fixtures/mira-deal-brief';
-import { answerBrandInterview, openLegacyIdeas, openPickedShotList, miraTabControl, miraReelRows, openMiraReelsList, switchMiraTab as tab } from './mira-e2-support';
+import { answerBrandInterview, miraAIPermission, openLegacyIdeas, openMiraAboutYou, openPickedShotList, miraTabControl, miraReelRows, openMiraReelsList, selectMiraLook, switchMiraTab as tab } from './mira-e2-support';
 import {
   backOut, closeKeyboard, dialogByText, dismissPopover, expectFieldValue, fieldValue, mobileScrollViews,
   scrollToControl, swipeMobileControl, tapMenuItem, tapVisibleControl, waitForMobileApp,
@@ -639,17 +639,18 @@ test('5 Projects Plan step by step makes a live filming plan', { tags: ['@brand'
   await expectFieldValue(projectName, title);
 });
 
-test('Profile can leave the keyboard and switch tabs without editing the saved name', { tags: ['@consent', '@phone-smoke', '@phone-only'] }, async ({ app, screen, device }) => {
+test('About you can close the keyboard and switch tabs without editing the saved name', { tags: ['@brand', '@phone-smoke', '@phone-only'] }, async ({ app, screen, device }) => {
   await launch(app, screen, device);
   await root(screen, 'Home');
-  await tab(screen, 'Profile');
+  await openMiraAboutYou(screen);
   const field = screen.getByRole('textbox', 'Your name', { exact: true });
   await fit(screen, field);
   const value = await fieldValue(field);
   await field.tap();
-  await closeWithDone(app, screen, field, value, 'profile-name-keyboard');
+  await closeWithDone(app, screen, field, value, 'about-you-name-keyboard');
+  await backOut(screen);
   await tab(screen, 'Home');
-  await tab(screen, 'Profile');
+  await openMiraAboutYou(screen);
   await scrollToControl(screen, field, 'either');
   await expectFieldValue(field, value);
 });
@@ -670,12 +671,8 @@ test('6 Profile changes Look from Dark to Light and shows Problem reports', { ta
   await launch(app, screen, device);
   await root(screen, 'Home');
   await tab(screen, 'Profile');
-  const look = screen.getByTestId('mira.profile.look');
-  await expect(look).toBeVisible();
-  for (const appearance of ['Dark', 'Light']) {
-    const choice = look.getByRole('button', appearance, { exact: true });
-    await choice.tap();
-    await expect(choice).toBeSelected();
+  for (const appearance of ['Dark', 'Light'] as const) {
+    await selectMiraLook(screen, appearance);
     await app.screenshot(`look-${appearance.toLowerCase()}`);
   }
   const reports = screen.getByTestId('mira.profile.problemReports');
@@ -744,9 +741,9 @@ test('S2 All Reels scrolls its final row fully into view', { tags: ['@brand', '@
   const list = (await mobileScrollViews(screen)).first();
   const listBox = await list.boundingBox();
   const swipe = () => swipeMobileControl(list, 'down');
-  const lastDelete = screen.getByRole('button', 'Delete', { exact: true, visible: true }).last();
+  const lastRow = screen.getByTestId(/^mira\.reels\.row\./, { visible: true }).last();
   const rowPosition = async () => {
-    const box = await lastDelete.boundingBox();
+    const box = await lastRow.boundingBox();
     return box!.y + box!.height;
   };
   for (let step = 0; step < 16; step += 1) await swipe();
@@ -1118,9 +1115,9 @@ test('Smoke Keep preserves AI permission and the connected Instagram account', {
   await waitForNavigation(screen);
   await root(screen, 'Home');
   await tab(screen, 'Profile');
-  const status = screen.getByText(/^(Allowed|Not decided yet|Not allowed yet|Review needed|Connect account)$/);
-  await scrollToControl(screen, status);
-  await expect(screen.getByText('Allowed', { exact: true, visible: true })).toHaveCount(1);
+  const permission = miraAIPermission(screen);
+  await scrollToControl(screen, permission);
+  await expect(permission).toHaveValue('Allowed');
   await app.screenshot('profile-ai-permission');
   const insights = screen.getByTestId('mira.profile.insights');
   await scrollToControl(screen, insights, 'up');
@@ -1168,7 +1165,7 @@ test('Smoke opens and cancels the share sheet for a saved Reel', {
   await expect(sheet.getByRole('listitem', 'Copy', { exact: true })).toHaveCount(1);
   await app.screenshot('share-sheet-open');
   await dismissPopover(screen, sheet);
-  await expect(text(screen, 'Your Reel')).toBeVisible();
+  await expect(screen.getByTestId('mira.reel.rename', { visible: true })).toBeVisible();
   await app.screenshot('share-sheet-cancelled');
 });
 

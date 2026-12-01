@@ -1,5 +1,5 @@
 import { expect, type App, type Locator, type Screen } from 'e2e';
-import { backOut, closeKeyboard, scrollToControl, tapVisibleControl } from './mobile-support';
+import { backOut, closeKeyboard, scrollToControl, tapMenuItem, tapVisibleControl } from './mobile-support';
 
 const questionLabels = [
   'What do you post about?',
@@ -21,10 +21,18 @@ export const interviewAnswers = [
 
 export async function denySpeechPermission(screen: Screen, mic: Locator) {
   const prompt = screen.getByTestId('kTCCServiceSpeechRecognition-alert', { visible: true });
+  const microphone = screen.getByTestId('kTCCServiceMicrophone-alert', { visible: true });
   const denied = screen.getByText(
     'To use voice input, allow Speech Recognition and Microphone in Settings. You can still type.', { exact: true },
   );
   await mic.tap();
+  await expect.poll(async () => await denied.isVisible() || await prompt.isVisible() || await microphone.isVisible()).toBe(true);
+  if (await microphone.isVisible()) {
+    const deny = microphone.getByTestId('kTCCServiceMicrophone-deny-button', { visible: true });
+    await expect(deny).toHaveCount(1);
+    await deny.tap();
+    await expect(microphone).not.toBeVisible();
+  }
   await expect.poll(async () => await denied.isVisible() || await prompt.isVisible()).toBe(true);
   if (await prompt.isVisible()) {
     const deny = prompt.getByTestId('kTCCServiceSpeechRecognition-deny-button', { visible: true });
@@ -111,6 +119,21 @@ export async function miraTabControl(screen: Screen, name: string) {
   return await tab.count() === 1 ? tab : button;
 }
 
+export const miraAIPermission = (screen: Screen) => screen.getByTestId('mira.profile.aiPermission');
+
+export async function openMiraAboutYou(screen: Screen) {
+  await switchMiraTab(screen, 'My Brand');
+  await backOut(screen);
+  await tapVisibleControl(screen, screen.getByTestId('mira.brand.aboutYou'));
+}
+
+export async function selectMiraLook(screen: Screen, appearance: 'Phone' | 'Light' | 'Dark') {
+  const look = screen.getByTestId('mira.profile.look');
+  await tapVisibleControl(screen, look);
+  await tapMenuItem(screen, appearance);
+  await expect(look).toHaveValue(appearance);
+}
+
 export const miraReelRows = (screen: Screen) => screen.getByTestId(/^mira\.reels\.row\./);
 
 export async function openMiraReelsList(screen: Screen) {
@@ -130,6 +153,13 @@ async function closeMiraReelsList(screen: Screen) {
 
 export async function switchMiraTab(screen: Screen, name: string) {
   await closeMiraReelsList(screen);
+  const dealSheet = screen.getByTestId('Deal', { visible: true });
+  const closeDeal = dealSheet.getByRole('button', 'Close', { exact: true, visible: true });
+  if (await closeDeal.count()) {
+    await expect(closeDeal).toHaveCount(1);
+    await closeDeal.tap();
+    await expect(dealSheet).not.toBeVisible();
+  }
   const tabs = screen.getByRole('tablist', 'Tab Bar', { exact: true, visible: true });
   const back = screen.getByTestId('BackButton', { visible: true });
   await expect.poll(async () => await tabs.isVisible() || await back.isVisible()).toBe(true);

@@ -140,10 +140,10 @@ struct MiraHistoryRows: View {
                     }
                 }
             }
-            if surface != .home, status.available, status.decision == .allowed, !status.points.isEmpty {
+            if surface == .brand, status.available, status.decision == .allowed, !status.points.isEmpty {
                 NavigationLink("What works for you") { MiraHistorySummaryView(access: access) }
                     .buttonStyle(.bordered).controlSize(.large)
-                    .accessibilityIdentifier(surface == .profile ? "mira.history.profile.summary" : "mira.history.brand.summary")
+                    .accessibilityIdentifier("mira.history.brand.summary")
             }
             if surface == .profile {
                 profileRows(access: access, status: status)
@@ -290,6 +290,23 @@ private struct MiraHistoryPoolView: View {
             if current != version { dismiss() }
         }
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct MiraHistoryProfileSummary: View {
+    @Environment(\.miraHistory) private var access
+
+    var body: some View {
+        Group {
+            if let access, let status = access.status, status.available, status.decision == .allowed, !status.points.isEmpty {
+                MiraHistorySummaryView(access: access)
+            } else {
+                MiraPage { Text("No summary yet").font(.title3) }
+                    .navigationTitle("What works for you")
+                    .navigationBarTitleDisplayMode(.inline)
+            }
+        }
+        .toolbarVisibility(.visible, for: .navigationBar)
     }
 }
 

@@ -4,5 +4,5 @@ import Foundation
 enum PrivacyPolicyLinks {
     static let privacyPolicyURL: URL? = nil
     static let rowTitle = "Privacy policy"
-    static let unpublishedSubtitle = "Policy page not published yet"
+    static let termsURL: URL? = nil
 }

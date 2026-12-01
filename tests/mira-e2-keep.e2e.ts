@@ -1,6 +1,6 @@
 import { test } from '@e2e-dev/mobile';
 import { expect } from 'e2e';
-import { switchMiraTab } from './mira-e2-support';
+import { miraAIPermission, switchMiraTab } from './mira-e2-support';
 import { scrollToControl, tapVisibleControl, waitForMobileApp } from './mobile-support';
 
 test('Normal launch preserves AI permission and the connected Instagram account', { tags: ['@consent', '@insights', '@phone-only'] }, async ({ app, screen, device }) => {
@@ -13,11 +13,10 @@ test('Normal launch preserves AI permission and the connected Instagram account'
     await alert.getByRole('button', 'Not Now', { exact: true }).tap();
   }
   await switchMiraTab(screen, 'Profile');
-  const status = screen.getByText(/^(Allowed|Not decided yet|Not allowed yet|Review needed|Connect account)$/);
-  await scrollToControl(screen, status);
+  const permission = miraAIPermission(screen);
+  await scrollToControl(screen, permission);
+  await expect(permission).toHaveValue('Allowed');
   await app.screenshot('profile-ai-permission');
-  const allowed = await screen.getByText('Allowed', { exact: true, visible: true }).count();
-  expect(allowed).toBe(1);
   const insights = screen.getByTestId('mira.profile.insights');
   await scrollToControl(screen, insights, 'up');
   await app.screenshot('profile-instagram-insights');

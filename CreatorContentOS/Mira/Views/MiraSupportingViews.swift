@@ -200,113 +200,153 @@ struct MiraAskView: View {
     }
 }
 struct MiraProfileView: View {
-    var store: MiraStore
-    var onStepByStep: () -> Void
-    var onDemo: () -> Void
+    let loadInstagram: () async -> InstagramInsightsState?
+    let onStepByStep: () -> Void
+    let onDemo: () -> Void
     @AppStorage(MiraLook.defaultsKey) private var look: MiraLook = .system
     @AppStorage(MiraCameraPreferences.voiceKey, store: MiraCameraPreferences.defaults) private var cameraVoice = true
     @Environment(AppState.self) private var appState
     @Environment(AppServices.self) private var services
     @Environment(MiraProblemReports.self) private var problemReports
+    @Environment(\.dynamicTypeSize) private var dynamicType
+    @State private var instagramConnection: AppRuntimeMode?
+
     var body: some View {
         MiraPage {
-            MiraHistoryRows(surface: .profile)
-            lookSetting
+            summaryLinks
+            HStack(spacing: 12) {
+                Text("Look").font(.title3)
+                    .accessibilityHidden(true)
+                Spacer(minLength: 0)
+                Picker("Look", selection: $look) {
+                    ForEach(MiraLook.allCases, id: \.self) { choice in
+                        Text(choice.title).tag(choice)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .font(.title3)
+                .controlSize(.large)
+                .accessibilityLabel("Look")
+                .accessibilityValue(look.title)
+                .accessibilityIdentifier("mira.profile.look")
+            }
             Toggle("Mira's voice", isOn: $cameraVoice)
                 .font(.title3)
                 .accessibilityIdentifier("mira.profile.cameraVoice")
             Divider()
-            Text(
-                "A little context helps Mira write like you. Every field is optional; you can come back later."
-            )
-            MiraField(title: "Your name", text: field(\.name))
-            MiraField(title: "Themes you care about", text: field(\.themes))
-            MiraField(title: "Your audience", text: field(\.audience))
-            Picker("Preferred output language", selection: field(\.language)) {
-                ForEach(MiraLanguage.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }
-            Picker("Hindi and Hinglish writing", selection: field(\.writingSystem)) {
-                ForEach(MiraWritingSystem.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }
-            MiraField(title: "How you like to sound", text: field(\.tone))
-            MiraField(title: "Things you would not say", text: field(\.avoid))
-            Toggle("I usually film alone", isOn: field(\.solo))
-            MiraField(title: "Optional real captions or spoken samples", text: field(\.samples))
-            Text("Mira uses what you share here to write like you.")
-                .font(
-                    .footnote)
-            Divider()
-            MiraSectionTitle(text: "How you're doing")
-            NavigationLink {
-                MiraInsightsView()
-            } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "chart.bar.fill")
-                        .font(.title3)
-                        .foregroundStyle(MiraTheme.accent)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Instagram insights").font(.headline)
-                        Text("Followers, reach and saves")
-                            .font(.footnote).foregroundStyle(MiraTheme.ink.opacity(0.7))
-                    }
-                    Spacer(minLength: 8)
-                    Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(MiraTheme.ink.opacity(0.4))
-                }
-                .padding(16)
-                .frame(maxWidth: .infinity)
-                .background(MiraTheme.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(MiraTheme.ink.opacity(0.08)))
-                .contentShape(RoundedRectangle(cornerRadius: 12))
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(MiraTheme.ink)
-            .accessibilityIdentifier("mira.profile.insights")
-            Text("Connect Instagram to see your numbers. You choose if Mira can learn from your posts.")
-                .font(.footnote).foregroundStyle(MiraTheme.ink.opacity(0.7))
+            accountRows
+            MiraHistoryRows(surface: .profile)
             Divider()
             MiraSectionTitle(text: "Other ways to start")
-            Button(action: onStepByStep) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Plan step by step").font(.headline)
-                    Text("Opens from My Brand. You choose each part yourself.").font(.subheadline)
-                }.frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(.leading)
-            }
-            .buttonStyle(.bordered).controlSize(.large)
-            .accessibilityIdentifier("mira.profile.stepByStep")
-            Button(action: onDemo) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Try the example notebook").font(.headline)
-                    Text("Example — not your content. It uses no AI.").font(.subheadline)
-                }.frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(.leading)
-            }
-            .buttonStyle(.bordered).controlSize(.large)
-            .accessibilityIdentifier("mira.profile.demo")
+            Button(action: onStepByStep) { row("Plan step by step") }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("mira.profile.stepByStep")
+            Button(action: onDemo) { row("Try the example notebook") }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("mira.profile.demo")
             Divider()
-            MiraSectionTitle(text: "Live generation")
-            if case .live = appState.runtime.mode {
-                Text("Account connected")
-                Text(services.aiConsentStatusCopy)
-                NavigationLink("Review AI data permission") { MiraConsentReviewView() }
+            policyRow(PrivacyPolicyLinks.rowTitle, url: PrivacyPolicyLinks.privacyPolicyURL)
+            policyRow("Terms", url: PrivacyPolicyLinks.termsURL)
+            if isSignedIn {
+                Divider()
                 Button("Sign out") { Task { await appState.signOut() } }
-            } else {
-                NavigationLink("Connect account") { SignInView() }
-                Text(
-                    appState.authenticationError
-                        ?? "Saved local projects and manual editing remain available without sign-in."
-                ).font(.callout)
+                    .font(.headline)
+                    .frame(minHeight: 44)
             }
-            Text(
-                "Mira sends text from your profile, projects and confirmed brand notes to its AI partners. When you speak to Mira, your recording stays on this phone."
-            ).font(.footnote)
             if !problemReports.files.isEmpty {
                 Divider()
                 problemReportsRow
             }
         }
         .toolbarVisibility(.hidden, for: .navigationBar)
-        .onDisappear { store.save() }
+        .task(id: appState.runtime.mode) {
+            let owner = appState.runtime.mode
+            let state = await loadInstagram()
+            guard !Task.isCancelled, owner == appState.runtime.mode else { return }
+            instagramConnection = state?.isConnected == true ? owner : nil
+        }
+    }
+
+    private var isSignedIn: Bool {
+        if case .live = appState.runtime.mode { return true }
+        return false
+    }
+
+    private var summaryLinks: some View {
+        let layout = dynamicType.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 12))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+        return layout {
+            NavigationLink { MiraInsightsView() } label: { summaryCard("How you're doing") }
+                .accessibilityIdentifier("mira.profile.insights")
+            NavigationLink { MiraHistoryProfileSummary() } label: { summaryCard("What works for you") }
+                .accessibilityIdentifier("mira.history.profile.summary")
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func summaryCard(_ title: String) -> some View {
+        Text(title)
+            .font(.headline)
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+            .padding(.horizontal, 14)
+            .background(MiraTheme.surface, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(MiraTheme.edge))
+            .contentShape(RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var accountRows: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            let connected = instagramConnection == appState.runtime.mode
+            NavigationLink { MiraInsightsView() } label: { row("Instagram", complete: connected) }
+                .accessibilityValue(connected ? "Connected" : "Not connected")
+                .accessibilityIdentifier("mira.profile.instagram")
+            if isSignedIn {
+                let allowed = services.aiConsent == .allowed
+                NavigationLink { MiraConsentReviewView() } label: { row("AI permission", complete: allowed) }
+                    .accessibilityValue(allowed ? "Allowed" : "Not allowed")
+                    .accessibilityIdentifier("mira.profile.aiPermission")
+            } else {
+                NavigationLink { SignInView() } label: { row("Connect account") }
+                if let error = appState.authenticationError { Text(error).font(.callout) }
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder private func policyRow(_ title: String, url: URL?) -> some View {
+        if let url {
+            Link(destination: url) { row(title) }
+                .buttonStyle(.plain)
+        } else {
+            NavigationLink {
+                MiraPage { Text("Coming soon").font(.title3) }
+                    .navigationTitle(title)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbarVisibility(.visible, for: .navigationBar)
+            } label: { row(title) }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func row(_ title: String, complete: Bool = false) -> some View {
+        HStack(spacing: 12) {
+            Text(title).font(.headline)
+            Spacer(minLength: 0)
+            if complete {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.title3)
+                    .accessibilityHidden(true)
+            }
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(MiraTheme.secondaryInk)
+                .accessibilityHidden(true)
+        }
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
     }
 
     private var problemReportsRow: some View {
@@ -329,30 +369,31 @@ struct MiraProfileView: View {
         .accessibilityIdentifier("mira.profile.problemReports")
     }
 
-    private var lookSetting: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            MiraSectionTitle(text: "Look")
-            ForEach(MiraLook.allCases, id: \.self) { choice in
-                Button {
-                    look = choice
-                } label: {
-                    HStack {
-                        Text(choice.title)
-                        Spacer()
-                        if choice == look {
-                            Image(systemName: "checkmark").accessibilityHidden(true)
-                        }
-                    }
-                    .font(.title3)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .accessibilityAddTraits(choice == look ? .isSelected : [])
+}
+
+struct MiraAboutYouView: View {
+    let store: MiraStore
+
+    var body: some View {
+        MiraPage {
+            MiraField(title: "Your name", text: field(\.name))
+            MiraField(title: "Themes you care about", text: field(\.themes))
+            MiraField(title: "Your audience", text: field(\.audience))
+            Picker("Preferred output language", selection: field(\.language)) {
+                ForEach(MiraLanguage.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
+            Picker("Hindi and Hinglish writing", selection: field(\.writingSystem)) {
+                ForEach(MiraWritingSystem.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            MiraField(title: "How you like to sound", text: field(\.tone))
+            MiraField(title: "Things you would not say", text: field(\.avoid))
+            Toggle("I usually film alone", isOn: field(\.solo))
+            MiraField(title: "Optional real captions or spoken samples", text: field(\.samples))
         }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("mira.profile.look")
+        .navigationTitle("About you")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarVisibility(.visible, for: .navigationBar)
+        .onDisappear { store.save() }
     }
 
     private func field<T>(_ path: WritableKeyPath<MiraProfile, T>) -> Binding<T> {
@@ -507,15 +548,25 @@ struct MiraConsentReviewView: View {
             Text(
                 "If you say no, you can still open and edit your work. Your voice stays on this phone."
             )
-            Button("Allow AI partners") {
-                services.acceptAIConsent()
-                dismiss()
-            }.buttonStyle(MiraPrimaryStyle())
-            Button("Decline AI permission") {
-                services.declineAIConsent()
-                dismiss()
+            if services.aiConsent == .allowed {
+                Button("Turn off AI permission", action: decline)
+                    .buttonStyle(MiraPrimaryStyle())
+            } else {
+                Button("Allow AI partners") {
+                    services.acceptAIConsent()
+                    dismiss()
+                }.buttonStyle(MiraPrimaryStyle())
+                Button("Decline AI permission", action: decline)
             }
-        }.navigationTitle("AI permission")
+        }
+        .navigationTitle("AI permission")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarVisibility(.visible, for: .navigationBar)
+    }
+
+    private func decline() {
+        services.declineAIConsent()
+        dismiss()
     }
 }
 struct MiraConsentPresenter: ViewModifier {

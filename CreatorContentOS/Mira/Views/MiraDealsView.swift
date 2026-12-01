@@ -16,16 +16,22 @@ struct MiraDealsView: View {
                     .font(.subheadline).foregroundStyle(MiraTheme.secondaryInk)
             }
             if store.deals.isEmpty {
-                Text("Share a brand brief to Mira").font(.headline)
                 Text("Share text or a PDF to Mira, or paste the brief here")
             }
-            Button(store.dealBriefState.record == nil ? "Paste a brand brief" : "Continue brief", action: onEditBrief)
-                .buttonStyle(MiraPrimaryStyle())
-                .accessibilityIdentifier("mira.deals.compose")
+            if case .confirmed = store.brandDocumentState {
+                composeButton.buttonStyle(MiraPrimaryStyle())
+            } else {
+                composeButton.buttonStyle(.bordered).controlSize(.large)
+            }
             ForEach(store.deals) { deal in
                 MiraDealSummary(deal: deal) { onOpen(deal.id) }
             }
         }
+    }
+
+    private var composeButton: some View {
+        Button(store.dealBriefState.record == nil ? "Paste a brand brief" : "Continue brief", action: onEditBrief)
+            .accessibilityIdentifier("mira.deals.compose")
     }
 }
 

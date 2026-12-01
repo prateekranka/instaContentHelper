@@ -9,6 +9,7 @@ const port = Number(process.env.MIRA_D2_FIXTURE_PORT ?? 18796);
 const tls = process.env.MIRA_D2_FIXTURE_TLS_DIR;
 let origin = process.env.MIRA_E2E_D2_ENDPOINT;
 const jobs = new Map();
+const pairedStarts = new Map();
 let e5;
 let history;
 const heldHistoryDownloads = new Map();
@@ -320,6 +321,7 @@ async function handle(request, response) {
   for await (const part of request) raw += part;
   const body = JSON.parse(raw);
   if (path === '/control') {
+    if (body.scenario === 'TF2') return json(response, pairedStarts.get(body.request) ?? []);
     if (body.scenario === 'E6') return historyControl(body, response);
     if (body.scenario === 'E5') {
       if (body.begin) e5 = { action: body.action, insights: body.insights, fail: body.fail, seedRevision: body.seedRevision,
@@ -345,7 +347,14 @@ async function handle(request, response) {
         dealChecklist: entry.job.input.dealChecklist };
     }));
   }
-  if (path.endsWith('/functions/v1/mira-history')) return historyRequest(body, response);
+  const pairedFixture = request.headers['x-mco-device-token'] === 'tf2-fixture';
+  if (pairedFixture && path.endsWith('/functions/v1/instagram-insights')) {
+    return json(response, { state: 'ready', source: 'api', username: 'tf2_fixture',
+      metrics: [{ id: 'followers', label: 'Followers', value: '1,212' }] });
+  }
+  if (path.endsWith('/functions/v1/mira-history')) {
+    return pairedFixture ? json(response, {}, 404) : historyRequest(body, response);
+  }
   if (path.endsWith('/functions/v1/instagram-insights') && e5) {
     if (e5.insights === 'missing') return json(response, { state: 'no_data' });
     if (e5.insights === 'legacy') {
@@ -363,8 +372,14 @@ async function handle(request, response) {
   if (!path.endsWith('/functions/v1/mira-generation')) return json(response, {}, 404);
   if (e5 && (body.input?.operation === 'dailyNote' || body.id === e5.job?.id)) return dailyNote(body, response);
   if (body.action === 'start') {
+    if (pairedFixture) {
+      const starts = pairedStarts.get(body.input.request) ?? [];
+      starts.push(body.input);
+      pairedStarts.set(body.input.request, starts);
+    }
     const e5Pick = e5 && ['Make one like this', 'Give me a Reel idea for today.'].includes(body.input.request);
-    const pick = body.input.operation === 'pickIdea' && (body.input.request === 'Demo E2 pick' || e5Pick);
+    const pairedPick = pairedFixture && body.input.operation === 'pickIdea';
+    const pick = body.input.operation === 'pickIdea' && (body.input.request === 'Demo E2 pick' || e5Pick || pairedPick);
     if (body.pictures !== undefined || (!pick && body.input.operation !== 'todayIdea')) return json(response, {}, 400);
     const card = pick
       ? ['A quiet breakfast', 'A table by the window', 'A short walk'].findIndex(title => !body.input.avoid.includes(title)) + 1
@@ -374,7 +389,7 @@ async function handle(request, response) {
     if (!jobs.has(id)) {
       jobs.set(id, {
         card, job: { id: body.id, inputRevision: body.inputRevision, input: body.input },
-        output: output(body.input, card), finished: Boolean(e5Pick), starts: 0, optedIn: 0, prematureOptIns: 0,
+        output: output(body.input, card), finished: Boolean(e5Pick || pairedPick), starts: 0, optedIn: 0, prematureOptIns: 0,
         expiredGets: 0, freshGets: 0, refreshes: 0,
       });
     }

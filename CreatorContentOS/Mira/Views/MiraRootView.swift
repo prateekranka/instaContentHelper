@@ -91,9 +91,7 @@ struct MiraRootView: View {
                         } else {
                             open(id, tab: tab)
                         }
-                    }, onDelete: delete, inProgressOnly: tab == .home, onRename: tab == .myBrand ? { project in
-                        sheet = .renameReel(project.id, project.title)
-                    } : nil)
+                    }, onDelete: delete, inProgressOnly: tab == .home)
                     .environment(\.miraTabBarClearance, 0)
                 case .renameReel(let id, let title):
                     MiraRenameReelView(title: title) { store.rename(id, to: $0) }
@@ -185,7 +183,7 @@ struct MiraRootView: View {
             NavigationStack(path: tabPath(.myBrand)) {
                 MiraMyBrandView(
                     store: store, dealsFocus: store.location.dealsFocus, deals: dealsSection,
-                    onProfile: { store.navigate(.selectTab(.profile)) }, onBrief: { sheet = .brief($0) },
+                    onBrief: { sheet = .brief($0) },
                     onAllReels: { sheet = .reelLibrary(.myBrand) },
                     onStartBrand: { beginE2(.interview) }, onGenerateBrand: { beginE2(.brandDoc) })
                 .toolbarVisibility(.hidden, for: .navigationBar)
@@ -201,7 +199,7 @@ struct MiraRootView: View {
             }.tabItem { Label("My Brand", systemImage: "person.crop.rectangle") }.tag(MiraMainTab.myBrand)
             NavigationStack {
                 MiraProfileView(
-                    store: store,
+                    loadInstagram: { await instagramState(session: liveSession) },
                     onStepByStep: {
                         let id = store.newProject()
                         stepByStepProject = id
@@ -414,6 +412,9 @@ struct MiraRootView: View {
         let fixture: MiraDocument? = if DebugLaunchFlags.forceFixtureUI, DebugLaunchConfiguration.fixtureSession != nil,
             let seed = DebugLaunchConfiguration.value(for: "MCO_QA_TF1_SEED"), ["library", "legacy-deals", "legacy-request"].contains(seed) {
             MiraDocument.tf1Fixture(seed)
+        } else if DebugLaunchConfiguration.pairedFixtureEndpoint != nil,
+            DebugLaunchConfiguration.value(for: "MCO_QA_TF1_SEED") == "profile" {
+            MiraDocument.tf2ProfileFixture
         } else {
             nil
         }
@@ -427,6 +428,7 @@ struct MiraRootView: View {
     private func checkSharedBriefs(openDeals: Bool) async {
         guard case .loaded = store.library, !checkingSharedBriefs else { return }
         let fixtureText = DebugLaunchConfiguration.value(for: "MCO_QA_SHARE_BRIEF")
+        if DebugLaunchConfiguration.pairedFixtureEndpoint != nil { return }
         if DebugLaunchFlags.forceFixtureUI && fixtureText == nil { return }
         checkingSharedBriefs = true
         defer { checkingSharedBriefs = false }
@@ -688,14 +690,7 @@ struct MiraRootView: View {
                 onReconnect: reconnect, onCancel: cancel)
                 .task(id: store.project(id)?.storyboard?.id) { watchPictures(id) }
                 .toolbar {
-                    if let project = store.project(id) {
-                        ToolbarItem(placement: .principal) {
-                            Button("Your Reel") { sheet = .renameReel(id, project.title) }
-                                .font(.headline)
-                                .accessibilityHint("Rename this Reel")
-                                .accessibilityIdentifier("mira.reel.rename")
-                        }
-                    }
+                    reelTitle(id)
                     if stepByStepProject == id, let project = store.project(id),
                         project.ideas.isEmpty, project.todayCards == nil, project.job == nil {
                         ToolbarItem(placement: .topBarTrailing) {
@@ -771,6 +766,7 @@ struct MiraRootView: View {
                 },
                 onCheck: { performDeliveryRequest(id, isNote: false) },
                 onWriteNote: { performDeliveryRequest(id, isNote: true) })
+                .toolbar { reelTitle(id) }
                 .safeAreaInset(edge: .top, spacing: 0) {
                     if cameraPhotosNoticeProject == id { MiraCameraPhotosNotice() }
                 }
@@ -783,6 +779,18 @@ struct MiraRootView: View {
                 .modifier(MiraInputScope())
         }
     }
+    @ToolbarContentBuilder private func reelTitle(_ id: UUID) -> some ToolbarContent {
+        if let project = store.project(id) {
+            ToolbarItem(placement: .principal) {
+                Button(project.title) { sheet = .renameReel(id, project.title) }
+                    .font(.headline)
+                    .lineLimit(1)
+                    .accessibilityHint("Rename this Reel")
+                    .accessibilityIdentifier("mira.reel.rename")
+            }
+        }
+    }
+
     private func editorAskBar(_ project: MiraProject, tab: MiraMainTab) -> some View {
         let section = store.editorScreen(project, tab: tab)
         let placeholder = section == .shots ? "Ask Mira to change a shot"
@@ -923,7 +931,6 @@ struct MiraMyBrandView<Deals: View>: View {
     var store: MiraStore
     var dealsFocus: UUID?
     var deals: Deals
-    var onProfile: () -> Void
     var onBrief: (UUID) -> Void
     var onAllReels: () -> Void
     var onStartBrand: () -> Void
@@ -960,19 +967,7 @@ struct MiraMyBrandView<Deals: View>: View {
     }
 
     @ViewBuilder private var librarySections: some View {
-        let profile = store.document.profile
-        DisclosureGroup("Creator profile") {
-            VStack(alignment: .leading, spacing: 10) {
-                profileDetail("Name", profile.name)
-                profileDetail("Themes", profile.themes)
-                profileDetail("Audience", profile.audience)
-                profileDetail("Language", profile.language.rawValue)
-                profileDetail("Tone", profile.tone)
-                profileDetail("Avoid", profile.avoid)
-                profileDetail("Examples", profile.samples)
-                Button("Edit creator profile", action: onProfile)
-            }.padding(.vertical, 8)
-        }.font(.headline)
+        deals
         DisclosureGroup("Brand brief") {
             let briefs = store.document.projects.filter { !$0.brief.original.isEmpty }
                 .sorted { $0.updatedAt > $1.updatedAt }
@@ -984,14 +979,7 @@ struct MiraMyBrandView<Deals: View>: View {
                     .padding(.vertical, 6)
             }
         }.font(.headline)
-        deals
         Button("All Reels", action: onAllReels).font(.headline)
-    }
-
-    @ViewBuilder private func profileDetail(_ label: String, _ value: String) -> some View {
-        if !value.isEmpty {
-            LabeledContent(label, value: value).font(.body)
-        }
     }
 }
 

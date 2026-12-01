@@ -24,7 +24,8 @@ final class MiraDependencies {
             FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
                 .appendingPathComponent("Library/Application Support", isDirectory: true)
-        let fixtureSession = DebugLaunchFlags.forceFixtureUI ? DebugLaunchConfiguration.fixtureSession : nil
+        let usesFixtureLibrary = DebugLaunchFlags.forceFixtureUI || DebugLaunchConfiguration.pairedFixtureEndpoint != nil
+        let fixtureSession = usesFixtureLibrary ? DebugLaunchConfiguration.fixtureSession : nil
         let library = fixtureSession.map { "Mira-Fixtures-\($0)" } ?? "Mira"
         let directory = support.appendingPathComponent(library, isDirectory: true)
         let clipsFixtureDate = fixtureSession.flatMap { _ in
