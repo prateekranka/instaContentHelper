@@ -14,6 +14,7 @@ enum DebugLaunchConfiguration {
         "MCO_DEBUG_CRASH",
         "MCO_FORCE_FIXTURE_UI",
         "MCO_INSIGHTS_SCENARIO",
+        "MCO_QA_CLIPS",
         "MCO_QA_D2_ENDPOINT",
         "MCO_QA_DAMAGED_LIBRARY",
         "MCO_QA_DISABLE_DAILY_NOTE",
@@ -21,6 +22,9 @@ enum DebugLaunchConfiguration {
         "MCO_QA_E5_NOTE",
         "MCO_QA_HISTORY",
         "MCO_QA_HISTORY_SPEECH_DENIED",
+        "MCO_QA_GHOST_ONE_CLIP",
+        "MCO_QA_GHOST_ONE_SHOT",
+        "MCO_QA_GHOST_REDUCE_MOTION",
         "MCO_QA_FIXTURE_CREATOR",
         "MCO_QA_INSTAGRAM_RESULTS",
         "MCO_QA_SESSION"

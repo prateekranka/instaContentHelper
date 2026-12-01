@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { createServer as createSecureServer } from 'node:https';
 import { readFileSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
+import { PNG } from 'pngjs';
 import recordedToday from './mira-recorded-today.json' with { type: 'json' };
 
 const port = Number(process.env.MIRA_D2_FIXTURE_PORT ?? 18796);
@@ -13,6 +14,16 @@ let history;
 const heldHistoryDownloads = new Map();
 const historyClip = readFileSync(new URL('./mira-history-reel.mp4', import.meta.url));
 const preview = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAADYAAABgCAIAAADZ8BZgAAAAw0lEQVR4nO3OsQ0CQQxE0SuFniiBAIkS6I0WaIeUhBS4tX1aa/WkH8+87XS7Nm+bLkBERETsFSJilxARu4SI2CXEJsTX8/6t+cQfuEJokLgTVwKNEAO+jHKYGPaFlWPEpC+mXItY4gsoFyIW+kaViIiIiIgxYq1y/+lyxCrl0OOKxLxy9C5CzCgDX0FiTBk7ihOHoJmLLPEvND9eQzw6RMQuISJ+elzOR4eIiIiIiIiIiIiIiIiIiIiIiIiIiIiIOJn4BkTalCNcrb77AAAAAElFTkSuQmCC', 'base64');
+
+const preparedPictures = [0, 1, 2].map(rotation => {
+  const image = PNG.sync.read(preview);
+  for (let pixel = 0; pixel < image.data.length; pixel += 4) {
+    const [red, green, blue] = image.data.subarray(pixel, pixel + 3);
+    const channels = [red, green, blue];
+    for (let index = 0; index < 3; index++) image.data[pixel + index] = channels[(index + rotation) % 3];
+  }
+  return PNG.sync.write(image);
+});
 
 function output(input, card) {
   const language = input.profile.language;
@@ -293,7 +304,8 @@ async function handle(request, response) {
     }
     job.freshGets += 1;
     response.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' });
-    return response.end(preview);
+    const shot = Number(new URL(request.url, origin).searchParams.get('shot'));
+    return response.end(preparedPictures[shot - 1] ?? preview);
   }
 
   if (request.method !== 'POST') return json(response, {}, 405);
@@ -318,6 +330,7 @@ async function handle(request, response) {
       if (body.step) entry.step = body.step;
       if (body.finish) entry.finished = true;
       if (body.previews) entry.previews = body.previews;
+      if (body.previews === 'prepared') entry.output.storyboard.shots[1].onScreenText = 'Add the fruit slowly.';
     }
     return json(response, matching.map(entry => {
       const { card, starts, prematureOptIns, optedIn, expiredGets, freshGets, refreshes } = entry;
@@ -367,7 +380,14 @@ async function handle(request, response) {
   const state = body.action === 'cancel' ? 'cancelled' : entry.finished ? 'succeeded' : 'working';
   const job = { ...entry.job, phase: state === 'working' ? 'running' : state, state };
   if (entry.step && entry.job.input.request !== 'Demo D2 legacy') job.step = entry.step;
-  if (state === 'succeeded') job.output = entry.output;
+  if (state === 'succeeded') {
+    job.output = entry.output;
+    if (entry.previews === 'prepared') {
+      job.pictures = entry.output.storyboard.shots.map((shot, index) => ({
+        shotID: shot.id, status: 'ready', url: `${origin}/image/${id}/fresh?shot=${index + 1}`,
+      }));
+    }
+  }
   if (body.action === 'status' && body.pictures === true) {
     entry.optedIn += 1;
     if (!entry.finished) entry.prematureOptIns += 1;

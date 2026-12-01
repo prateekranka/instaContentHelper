@@ -16,25 +16,12 @@ struct MiraProjectView: View {
                 MiraPage {
                     MiraTaskHeading(step: store.taskStep(.editor(projectID), in: project, tab: tab))
                     if project.isDemo {
-                        Text("Example — not your content").font(.caption).foregroundStyle(
-                            MiraTheme.accent)
+                        Text("Example — not your content").font(.caption).foregroundStyle(MiraTheme.accent)
                     }
-                    if project.todayCards?.isEmpty == false {
-                        NavigationLink("Today's ideas", value: MiraRoute.todayCards(projectID))
+                    let filmingPlan = showingShots && tab == .home
+                    if !filmingPlan {
+                        projectHeader(project)
                     }
-                    Text(project.stage.title).font(.callout).foregroundStyle(.secondary)
-                    MiraTextInput(
-                        title: "Project name",
-                        text: Binding(
-                            get: { store.project(projectID)?.title ?? "" },
-                            set: { value in
-                                store.update(projectID, immediate: false) {
-                                    $0.title = value
-                                    $0.updatedAt = Date()
-                                }
-                            }),
-                        boxed: false
-                    ).font(.system(.title, design: .serif)).accessibilityLabel("Project name")
                     if let job = project.job {
                         MiraJobView(
                             store: store, project: project, job: job, onReconnect: onReconnect,
@@ -48,21 +35,8 @@ struct MiraProjectView: View {
                     if project.selectedIdeaID == nil {
                         ideas(project)
                     } else {
-                        if let idea = project.idea {
-                            Text(idea.title).font(.headline)
-                            Text(idea.visual)
-                        }
-                        if project.storyboard != nil {
-                            Picker(
-                                "Project section",
-                                selection: Binding(
-                                    get: { store.editorScreen(project, tab: tab) },
-                                    set: { store.visit(projectID, screen: $0, tab: tab) }
-                                )
-                            ) {
-                                Text("Script").tag(MiraProjectScreen.script)
-                                Text("Shots").tag(MiraProjectScreen.shots)
-                            }.pickerStyle(.segmented)
+                        if !filmingPlan {
+                            editorSections(project)
                         }
                         if showingShots {
                             storyboardView
@@ -82,7 +56,7 @@ struct MiraProjectView: View {
                         projectActions(project)
                     }
                 }
-                .miraBottomAction(whileEditing: true) {
+                .miraBottomAction(whileEditing: !(showingShots && tab == .home)) {
                     if project.selectedIdeaID == nil {
                         ideasButton(project)
                     } else if showingShots {
@@ -94,7 +68,7 @@ struct MiraProjectView: View {
                 .navigationTitle("Your Reel")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    if showingShots {
+                    if showingShots && tab != .home {
                         ToolbarItem(placement: .topBarTrailing) {
                             Menu {
                                 projectActions(project)
@@ -112,6 +86,44 @@ struct MiraProjectView: View {
             }
         }
     }
+    @ViewBuilder private func projectHeader(_ project: MiraProject) -> some View {
+        if project.todayCards?.isEmpty == false {
+            NavigationLink("Today's ideas", value: MiraRoute.todayCards(projectID))
+        }
+        Text(project.stage.title).font(.callout).foregroundStyle(.secondary)
+        MiraTextInput(
+            title: "Project name",
+            text: Binding(
+                get: { store.project(projectID)?.title ?? "" },
+                set: { value in
+                    store.update(projectID, immediate: false) {
+                        $0.title = value
+                        $0.updatedAt = Date()
+                    }
+                }),
+            boxed: false
+        ).font(.system(.title, design: .serif)).accessibilityLabel("Project name")
+    }
+
+    @ViewBuilder private func editorSections(_ project: MiraProject) -> some View {
+        if let idea = project.idea {
+            Text(idea.title).font(.headline)
+            Text(idea.visual)
+        }
+        if project.storyboard != nil {
+            Picker(
+                "Project section",
+                selection: Binding(
+                    get: { store.editorScreen(project, tab: tab) },
+                    set: { store.visit(projectID, screen: $0, tab: tab) }
+                )
+            ) {
+                Text("Script").tag(MiraProjectScreen.script)
+                Text("Shots").tag(MiraProjectScreen.shots)
+            }.pickerStyle(.segmented)
+        }
+    }
+
     private var storyboardView: MiraStoryboardView {
         MiraStoryboardView(
             store: store, projectID: projectID, tab: tab,
