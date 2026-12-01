@@ -19,6 +19,8 @@ final class MiraSpeechInput: MiraSpeechInputService {
     private var recognition: SFSpeechRecognitionTask?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var timer: Task<Void, Never>?
+    private var finishTask: Task<Void, Never>?
+    private var activeAttempt: UUID?
     private var tapInstalled = false
 
     @discardableResult
@@ -69,14 +71,23 @@ final class MiraSpeechInput: MiraSpeechInputService {
                 request.append(buffer)
             }
             tapInstalled = true
+            activeAttempt = attempt
             recognition = recognizer.recognitionTask(with: request) { [weak self] result, failure in
                 let text = result?.bestTranscription.formattedString
                 let finished = result?.isFinal == true
                 let failed = failure != nil
                 Task { @MainActor [weak self] in
-                    guard let self, case .recording(let current, _) = self.state, current == attempt else { return }
-                    if let text { self.transcript = text }
-                    if finished || failed { self.stop() }
+                    guard let self, self.activeAttempt == attempt else { return }
+                    switch self.state {
+                    case .recording(let current, _) where current == attempt:
+                        if let text { self.transcript = text }
+                        if finished || failed { self.stop() }
+                    case .finishing:
+                        if let text { self.transcript = text }
+                        if finished || failed { self.completeStop() }
+                    default:
+                        break
+                    }
                 }
             }
             engine.prepare()
@@ -121,6 +132,23 @@ final class MiraSpeechInput: MiraSpeechInputService {
 
     func stop() {
         guard transition(.stop), case .finishing = state else { return }
+        timer?.cancel()
+        timer = nil
+        engine.stop()
+        if tapInstalled {
+            engine.inputNode.removeTap(onBus: 0)
+            tapInstalled = false
+        }
+        request?.endAudio()
+        finishTask?.cancel()
+        finishTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(350))
+            self?.completeStop()
+        }
+    }
+
+    private func completeStop() {
+        guard case .finishing = state else { return }
         releaseAudio()
         let reason = transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? "Mira did not catch your words. Try again or type your request." : nil
@@ -130,6 +158,9 @@ final class MiraSpeechInput: MiraSpeechInputService {
     private func releaseAudio() {
         timer?.cancel()
         timer = nil
+        finishTask?.cancel()
+        finishTask = nil
+        activeAttempt = nil
         engine.stop()
         if tapInstalled {
             engine.inputNode.removeTap(onBus: 0)

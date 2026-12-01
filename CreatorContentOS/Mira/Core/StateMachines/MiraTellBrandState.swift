@@ -24,7 +24,9 @@ enum MiraTellBrandState {
         else if note.handoffAt != nil { self = .opened(note) }
         else if note.message != nil { self = .draft(note) }
         else if running { self = .writing(note) }
-        else if note.job.creatorID == nil && note.issue != nil { self = .rejected(note) }
+        else if note.rejected == true || (note.rejected == nil && note.job.creatorID == nil && note.issue != nil) {
+            self = .rejected(note)
+        }
         else { self = .interrupted(note) }
     }
 
@@ -50,10 +52,12 @@ enum MiraTellBrandState {
             return .draft(note)
         case (.writing(var note), .interrupted(let id, let issue)) where note.job.id == id:
             note.issue = issue
+            note.rejected = false
             return .interrupted(note)
-        case (.writing(let note), .rejected(let id, let issue)) where note.job.id == id:
-            let job = MiraDeliveryJob(id: id, creatorID: nil, input: note.job.input)
-            return .rejected(MiraBrandMessage(dealID: note.dealID, job: job, issue: issue))
+        case (.writing(var note), .rejected(let id, let issue)) where note.job.id == id:
+            note.issue = issue
+            note.rejected = true
+            return .rejected(note)
         case (.draft(var note), .opened(let date)), (.opened(var note), .opened(let date)):
             note.handoffAt = date
             return .opened(note)

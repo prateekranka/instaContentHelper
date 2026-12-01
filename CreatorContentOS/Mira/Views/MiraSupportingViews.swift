@@ -102,6 +102,7 @@ struct MiraAskView: View {
     var initialRequest = ""
     @Environment(\.dismiss) private var dismiss
     @State private var request = ""
+    @State private var location = ""
     @State private var language: MiraLanguage = .english
     @State private var explanation = false
     var body: some View {
@@ -133,16 +134,7 @@ struct MiraAskView: View {
                 }
             }
             if operation == .reviseStoryboard || operation == .reviseShot {
-                MiraField(
-                    title: "Filming location to use",
-                    text: Binding(
-                        get: { store.project(projectID)?.constraints.location ?? "Home" },
-                        set: { value in
-                            store.update(projectID) {
-                                $0.constraints.location = value
-                                $0.touch()
-                            }
-                        }))
+                MiraField(title: "Filming location to use", text: $location)
             }
             MiraVoiceTextField(
                 title: "What would help?", text: $request, language: store.document.profile.language)
@@ -160,12 +152,14 @@ struct MiraAskView: View {
             }
         }.miraBottomAction {
             Button(operation == .ideas ? "Get ideas" : "Propose change") {
-                let lower = request.lowercased()
-                if ["publish to", "upload video", "send payment"].contains(where: {
-                    lower.contains($0)
-                }) {
-                    store.reportError("Mira helps with ideas, words and filming plans. Publishing, editing media and payments are outside this notebook.")
-                    return
+                if operation == .reviseStoryboard || operation == .reviseShot {
+                    let trimmedLocation = location.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmedLocation.isEmpty, trimmedLocation != store.project(projectID)?.constraints.location {
+                        store.update(projectID) {
+                            $0.constraints.location = trimmedLocation
+                            $0.touch()
+                        }
+                    }
                 }
                 onGenerate(
                     projectID, operation, request, target, operation == .reviseScript ? language : nil)
@@ -182,6 +176,7 @@ struct MiraAskView: View {
                 request =
                     "Adjust this idea: \(idea.title). Hook: \(idea.hook). Viewers see: \(idea.visual). My change: "
             }
+            location = store.project(projectID)?.constraints.location ?? "Home"
             language =
                 store.project(projectID)?.script.flatMap { MiraLanguage(rawValue: $0.language) }
                 ?? store.document.profile.language
@@ -219,7 +214,10 @@ struct MiraProfileView: View {
             Text(
                 "A little context helps Mira write like you. Every field is optional; you can come back later."
             )
-            MiraField(title: "Your name", text: field(\.name))
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Your name").font(.headline)
+                MiraTextInput(title: "Your name", text: field(\.name))
+            }
             MiraField(title: "Themes you care about", text: field(\.themes))
             MiraField(title: "Your audience", text: field(\.audience))
             Picker("Preferred output language", selection: field(\.language)) {
@@ -360,10 +358,6 @@ struct MiraProfileView: View {
             get: { store.document.profile[keyPath: path] },
             set: { value in
                 store.document.profile[keyPath: path] = value
-                for i in store.document.projects.indices
-                where store.document.projects[i].job?.state == .working {
-                    store.document.projects[i].touch()
-                }
                 store.save(immediate: false)
             })
     }

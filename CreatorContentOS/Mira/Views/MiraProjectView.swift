@@ -219,7 +219,7 @@ struct MiraProjectView: View {
             })
     }
     private func constraint<T>(_ path: WritableKeyPath<MiraConstraints, T>) -> Binding<T> {
-        let initial = store.project(projectID)!.constraints[keyPath: path]
+        let initial = (store.project(projectID)?.constraints ?? MiraConstraints())[keyPath: path]
         return Binding(
             get: { store.project(projectID)?.constraints[keyPath: path] ?? initial },
             set: { value in

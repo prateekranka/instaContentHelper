@@ -60,10 +60,14 @@ final class ShareViewController: UIViewController {
         let text = parts.joined(separator: "\n\n")
         if hasText(text) {
             brief = text
-            message.text = "Save this brief, then open Mira to read it in Deals."
+            if text.utf16.count > 12_000 {
+                message.text = "This brief is long. Save it to Mira, then shorten it in Deals inside My Brand."
+            } else {
+                message.text = "Save this brief, then open Mira to read it in Deals inside My Brand."
+            }
             save.isEnabled = true
         } else {
-            message.text = "There is no readable text. Copy the brief and paste it in Mira’s Deals tab."
+            message.text = "There is no readable text. Copy the brief and paste it in Deals inside My Brand."
         }
     }
 
@@ -95,7 +99,22 @@ final class ShareViewController: UIViewController {
     private func pdfText(_ provider: NSItemProvider) async -> String? {
         await withCheckedContinuation { continuation in
             _ = provider.loadFileRepresentation(forTypeIdentifier: UTType.pdf.identifier) { url, _ in
-                continuation.resume(returning: url.flatMap { PDFDocument(url: $0)?.string })
+                guard let url,
+                    let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize),
+                    size <= 15_000_000,
+                    let doc = PDFDocument(url: url) else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                var pages: [String] = []
+                var length = 0
+                for index in 0..<doc.pageCount {
+                    guard let pageText = doc.page(at: index)?.string else { continue }
+                    pages.append(pageText)
+                    length += pageText.utf16.count
+                    if length > 12_500 { break }
+                }
+                continuation.resume(returning: pages.joined(separator: "\n\n"))
             }
         }
     }
@@ -106,7 +125,7 @@ final class ShareViewController: UIViewController {
             try MiraSharedBriefInbox.enqueue(brief)
             self.brief = nil
             save.isHidden = true
-            message.text = "Saved to Mira. Open Mira to read the brief in Deals."
+            message.text = "Saved to Mira. Open Mira to read the brief in Deals inside My Brand."
             close.setTitle("Done", for: .normal)
         } catch {
             message.text = "Mira could not save the brief. Try again, or paste the text in Deals."

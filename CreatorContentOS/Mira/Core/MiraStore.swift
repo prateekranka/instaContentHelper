@@ -51,7 +51,14 @@ final class MiraStore {
     }
     private var waitingStarts: [UUID: WaitingStart] = [:]
     private var waitingTimer: Task<Void, Never>?
-    init(repository: any MiraProjectRepository) { self.repository = repository }
+    private let removeMedia: @Sendable ([String], [UUID]) -> Void
+    init(
+        repository: any MiraProjectRepository,
+        removeMedia: @escaping @Sendable ([String], [UUID]) -> Void = { _, _ in }
+    ) {
+        self.repository = repository
+        self.removeMedia = removeMedia
+    }
     @discardableResult
     private func transitionLibrary(_ event: MiraLibraryEvent) -> Bool {
         guard let next = library.handle(event) else { return false }
@@ -439,19 +446,38 @@ final class MiraStore {
     }
     func delete(_ ids: Set<UUID>) {
         guard !ids.isEmpty else { return }
-        for project in document.projects where ids.contains(project.id) {
+        let deletedProjects = document.projects.filter { ids.contains($0.id) }
+        guard !deletedProjects.isEmpty else { return }
+        let remainingProjects = document.projects.filter { !ids.contains($0.id) }
+        for project in deletedProjects {
             for job in [project.job].compactMap({ $0 }) + (project.todayCards ?? []).map(\.job) {
                 generationTasks[job.id]?.cancel()
                 requestStates[job.id] = nil
                 waitingStarts[job.id] = nil
+            }
+            for jobID in Set(([project.job].compactMap { $0?.id }) + (project.todayCards ?? []).map(\.job.id) + (project.shotPictureSources?.values.map(\.jobID) ?? [])) {
+                generationTasks[jobID] = nil
+                pictureTasks[jobID]?.cancel()
+                pictureTasks[jobID] = nil
             }
             reelJoins[project.id] = nil
             editingDrafts[project.id] = nil
             wordsStates[project.id] = nil
             navigate(.remove(project.id), persist: false)
         }
+        let retainedMedia = Set(remainingProjects.flatMap(Self.ownedMediaFilenames(in:)))
+        let orphanedMedia = Set(deletedProjects.flatMap(Self.ownedMediaFilenames(in:))).subtracting(retainedMedia)
         document.projects.removeAll { ids.contains($0.id) }
         save()
+        removeMedia(Array(orphanedMedia), deletedProjects.map(\.id))
+    }
+
+    private static func ownedMediaFilenames(in project: MiraProject) -> [String] {
+        guard let delivery = project.delivery else { return [] }
+        let clips = delivery.clips.filter { $0.photoTrim == nil }.map(\.filename)
+        let exports = delivery.plans.values.compactMap { $0.export?.filename }
+        let voiceovers = delivery.plans.values.compactMap { $0.voiceover?.filename }
+        return clips + exports + voiceovers
     }
     func setConstraint<T>(_ path: WritableKeyPath<MiraConstraints, T>, to value: T, in id: UUID) {
         guard let project = project(id) else { return }
@@ -1013,6 +1039,10 @@ extension MiraStore {
     func resetE2Session() {
         brandTask?.cancel()
         pickTask?.cancel()
+        dealBriefTask?.cancel()
+        dealBriefTask = nil
+        for task in pictureTasks.values { task.cancel() }
+        pictureTasks.removeAll()
         sendBrandInterview(.reset)
         sendBrandDocument(.read(document.brandDoc))
         sendPick(.reset)
@@ -1466,14 +1496,19 @@ extension MiraStore {
             guard let match = matches[shot.id], replacing || plan.assignments[shot.id] == nil,
                 !usedElsewhere.contains(match.candidate.sourceID) else { continue }
             let candidate = match.candidate
+            let trim = MiraClipTrim(start: match.start, duration: match.duration)
             let sourceClips = record.clips.filter { $0.sourceID == candidate.sourceID }
             let sourceIDs = Set(sourceClips.map(\.id))
-            if let other = plan.assignments.first(where: { $0.key != shot.id && sourceIDs.contains($0.value) })?.key {
+            let overlappingOther = plan.assignments.first { shotKey, clipID in
+                guard shotKey != shot.id, sourceIDs.contains(clipID) else { return false }
+                guard let existingTrim = sourceClips.first(where: { $0.id == clipID })?.photoTrim else { return true }
+                return existingTrim.overlaps(trim)
+            }?.key
+            if let other = overlappingOther {
                 guard replacing else { continue }
                 plan.assignments[other] = nil
                 finder.weakShots.remove(other)
             }
-            let trim = MiraClipTrim(start: match.start, duration: match.duration)
             let clip = sourceClips.first { $0.photoTrim == trim }
                 ?? MiraClip(id: UUID(), fileExtension: "mov", sourceID: candidate.sourceID, name: candidate.name,
                     seconds: candidate.duration, createdAt: candidate.createdAt, bytes: 0, photoTrim: trim)
@@ -1497,6 +1532,21 @@ extension MiraStore {
         var record = project.deliveryRecord
         guard record.plans[boardID]?.finder?.weakShots.remove(shotID) != nil else { return }
         storeDelivery(record, for: id)
+    }
+
+    func saveVoiceover(_ voiceover: MiraVoiceoverClip?, in id: UUID, boardID: UUID) {
+        guard !isRenderingReel(id), !deliveryRequests.contains(id),
+            let project = project(id), project.delivery?.post == nil,
+            project.canFilm, project.storyboard?.id == boardID else { return }
+        var record = project.deliveryRecord
+        var plan = record.plans[boardID] ?? MiraClipPlan()
+        let previousVoiceover = plan.voiceover
+        plan.voiceover = voiceover
+        record.plans[boardID] = plan
+        storeDelivery(record, for: id)
+        if let previousVoiceover, previousVoiceover.id != voiceover?.id {
+            removeMedia([previousVoiceover.filename], [])
+        }
     }
 
     func joinFoundClips(
@@ -1595,8 +1645,12 @@ extension MiraStore {
                 guard let current = self.project(id), current.storyboard?.id == board.id,
                     current.deliveryRecipe() == recipe else { return }
                 var record = current.deliveryRecord
+                let previousExport = record.plans[board.id]?.export
                 record.plans[board.id]?.export = output
                 storeDelivery(record, for: id)
+                if let previousExport, previousExport.id != output.id {
+                    removeMedia([previousExport.filename], [])
+                }
             } catch {
                 if let next = reelJoins[id]?.handle(.failed(token, error.localizedDescription)) { reelJoins[id] = next }
             }
@@ -1703,10 +1757,14 @@ extension MiraStore {
                     current.currentReelExport == original, deliveryDeal(for: current)?.id == deal.id,
                     current.delivery?.briefReview == review else { return }
                 var record = current.deliveryRecord
+                let previousExport = record.plans[board.id]?.export
                 record.plans[board.id]?.extraText = overlay
                 record.plans[board.id]?.export = output
                 record.briefReview = next.record
                 storeDelivery(record, for: id)
+                if let previousExport, previousExport.id != output.id {
+                    removeMedia([previousExport.filename], [])
+                }
             } catch {
                 reportError(error.localizedDescription)
             }

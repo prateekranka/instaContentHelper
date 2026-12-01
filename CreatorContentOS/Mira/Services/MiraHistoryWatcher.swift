@@ -93,7 +93,7 @@ actor MiraHistoryWatcher {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
         configuration.httpShouldSetCookies = false
-        configuration.allowsCellularAccess = true
+        configuration.allowsCellularAccess = false
         configuration.allowsConstrainedNetworkAccess = false
         configuration.timeoutIntervalForRequest = 15
         configuration.timeoutIntervalForResource = 600
@@ -270,19 +270,8 @@ private enum MiraHistorySpeech {
             let recognizer = SFSpeechRecognizer(locale: Locale(identifier: identifier))
             return recognizer?.supportsOnDeviceRecognition == true
         }) else { return nil }
-        switch SFSpeechRecognizer.authorizationStatus() {
-        case .authorized:
-            return locale
-        case .notDetermined:
-            let authorized = await withCheckedContinuation { continuation in
-                SFSpeechRecognizer.requestAuthorization { @Sendable status in
-                    continuation.resume(returning: status == .authorized)
-                }
-            }
-            return authorized ? locale : nil
-        default:
-            return nil
-        }
+        guard SFSpeechRecognizer.authorizationStatus() == .authorized else { return nil }
+        return locale
     }
 
     static func recognize(file: URL, locale: String) async -> String? {

@@ -48,7 +48,8 @@ export async function handleMira(
   if (request.method !== "POST") {
     return jsonResponse({ error: "method_not_allowed" }, 405);
   }
-  if (Number(request.headers.get("content-length") ?? 0) > 100000) {
+  const rawBody = await readLimitedBody(request, 100_000);
+  if (rawBody === null) {
     return jsonResponse({ error: "input_too_large" }, 413);
   }
   const env = deps.env ?? Deno.env;
@@ -65,13 +66,19 @@ export async function handleMira(
     ...CONTENT_CREATOR_ROLES,
   ]);
   if ("response" in auth) return auth.response;
-  const parsed = envelope.safeParse(await request.json().catch(() => null));
+  let jsonBody: unknown = null;
+  try {
+    jsonBody = JSON.parse(rawBody);
+  } catch {
+    jsonBody = null;
+  }
+  const parsed = envelope.safeParse(jsonBody);
   if (!parsed.success) return jsonResponse({ error: "invalid_input" }, 400);
   const body = parsed.data, session = auth.session;
   const creator = await admin.from("creators").select("id").eq(
     "id",
     body.creatorID,
-  ).eq("workspace_id", session.workspaceID).maybeSingle();
+  ).eq("workspace_id", session.workspaceID).eq("status", "active").maybeSingle();
   if (creator.error) {
     return jsonResponse({ error: "creator_lookup_failed" }, 503);
   }
@@ -349,6 +356,33 @@ function failureReason(error: unknown): string {
   if (error.name === "SyntaxError") return "invalid_json_from_provider";
   return error.message.replace(/[^a-zA-Z0-9_. -]/g, "").slice(0, 160) ||
     error.name;
+}
+async function readLimitedBody(
+  request: Request,
+  limitBytes: number,
+): Promise<string | null> {
+  if (Number(request.headers.get("content-length") ?? 0) > limitBytes) {
+    return null;
+  }
+  const reader = request.body?.getReader();
+  if (!reader) return "";
+  const decoder = new TextDecoder();
+  let text = "";
+  let total = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return text + decoder.decode();
+      total += value.byteLength;
+      if (total > limitBytes) {
+        await reader.cancel();
+        return null;
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    reader.releaseLock();
+  }
 }
 declare const EdgeRuntime: undefined | {
   waitUntil(promise: Promise<unknown>): void;

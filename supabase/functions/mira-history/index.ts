@@ -108,9 +108,10 @@ export async function handleHistory(request: Request, env = Deno.env) {
   try {
     if (input.action === "tick") {
       const token = env.get("MIRA_HISTORY_TICK_TOKEN");
+      const authHeader = request.headers.get("authorization") ?? "";
       if (
         !token || token.length < 32 ||
-        request.headers.get("authorization") !== `Bearer ${token}`
+        !constantTimeEqual(authHeader, `Bearer ${token}`)
       ) {
         return privateResponse({ error: "not_authorized" }, 401);
       }
@@ -264,9 +265,19 @@ export async function handleHistory(request: Request, env = Deno.env) {
       poolPending: candidates.length > 0,
       issue: allowed ? job?.issue : null,
     });
-  } catch {
+  } catch (error) {
+    console.error("mira_history_request_failed", error instanceof Error ? error.message : String(error));
     return privateResponse({ error: "history_unavailable" }, 503);
   }
+}
+
+function constantTimeEqual(left: string, right: string): boolean {
+  const a = new TextEncoder().encode(left);
+  const b = new TextEncoder().encode(right);
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
 }
 
 function parseJSON(text: string): unknown {

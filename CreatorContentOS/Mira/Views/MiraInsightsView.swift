@@ -12,6 +12,8 @@ struct MiraInsightsView: View {
     var compact = false
     let reconnectForHistory: Bool
     @State private var state: MiraInsightsState
+    @State private var confirmingDisconnect = false
+    @State private var disconnecting = false
 
     init(compact: Bool = false, reconnectForHistory: Bool = false) {
         self.compact = compact
@@ -149,6 +151,22 @@ struct MiraInsightsView: View {
                 }
             }
             Text(footer(report)).font(.footnote).foregroundStyle(MiraTheme.ink.opacity(0.6))
+            if liveSession != nil {
+                Button("Disconnect Instagram", role: .destructive) {
+                    confirmingDisconnect = true
+                }
+                .buttonStyle(.bordered)
+                .disabled(disconnecting)
+                .accessibilityIdentifier("mira.insights.disconnect")
+                .alert("Disconnect Instagram?", isPresented: $confirmingDisconnect) {
+                    Button("Disconnect", role: .destructive) {
+                        Task { await disconnectInstagram() }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("Mira will stop reading your Instagram numbers and posts. You can reconnect anytime.")
+                }
+            }
         }
     }
 
@@ -245,10 +263,29 @@ struct MiraInsightsView: View {
             guard transition(.connected(attempt)) else { return }
             await fetch(session, attempt: attempt)
             await history?.refresh()
+        } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
+            transition(.cancelled(attempt))
+        } catch is CancellationError {
+            transition(.cancelled(attempt))
         } catch let error as MiraError {
             transition(.failed(attempt, error.localizedDescription))
         } catch {
-            transition(.cancelled(attempt))
+            transition(.failed(attempt, "Instagram didn't connect. Try again in a moment."))
+        }
+    }
+
+    private func disconnectInstagram() async {
+        guard let session = liveSession, !disconnecting else { return }
+        disconnecting = true
+        defer { disconnecting = false }
+        let attempt = UUID()
+        guard transition(.load(attempt)) else { return }
+        do {
+            try await MiraSupabaseInsightsService(session: session).disconnect()
+            transition(.loaded(attempt, .notConnected))
+            await history?.refresh()
+        } catch {
+            transition(.failed(attempt, "Couldn't disconnect Instagram right now. Try again."))
         }
     }
 }

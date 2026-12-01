@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 enum AIConsentDecision: String, Codable, Equatable, Sendable {
     case accepted
@@ -65,22 +66,22 @@ struct UserDefaultsAIConsentStore: AIConsentStoring, @unchecked Sendable {
     }
 }
 
-final class InMemoryAIConsentStore: AIConsentStoring, @unchecked Sendable {
-    private var record: AIConsentRecord?
+final class InMemoryAIConsentStore: AIConsentStoring, Sendable {
+    private let record: Mutex<AIConsentRecord?>
 
     init(record: AIConsentRecord? = nil) {
-        self.record = record
+        self.record = Mutex(record)
     }
 
     func load() -> AIConsentRecord? {
-        record
+        record.withLock { $0 }
     }
 
     func save(_ record: AIConsentRecord) {
-        self.record = record
+        self.record.withLock { $0 = record }
     }
 
     func clear() {
-        record = nil
+        record.withLock { $0 = nil }
     }
 }

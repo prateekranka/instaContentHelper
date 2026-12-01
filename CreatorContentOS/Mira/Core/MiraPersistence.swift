@@ -147,13 +147,13 @@ actor MiraFileRepository: MiraProjectRepository, MiraCreatorProfileRepository {
         encoder.outputFormatting = [.sortedKeys]
         let data = try encoder.encode(document)
         if FileManager.default.fileExists(atPath: file.path) {
-            let old = try Data(contentsOf: file)
-            let stored = try decode(old)
-            if document.sequence <= stored.sequence {
-                latestSequence = max(latestSequence, stored.sequence)
-                return
+            if let old = try? Data(contentsOf: file), let stored = try? decode(old) {
+                if document.sequence <= stored.sequence {
+                    latestSequence = max(latestSequence, stored.sequence)
+                    return
+                }
+                try old.write(to: backup, options: .atomic)
             }
-            try old.write(to: backup, options: .atomic)
         }
         try data.write(to: file, options: .atomic)
         latestSequence = document.sequence

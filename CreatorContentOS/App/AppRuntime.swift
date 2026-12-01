@@ -49,9 +49,11 @@ struct AppRuntime {
     static func makeAuthenticationShellRuntime(
         debugEnvironment: [String: String] = ProcessInfo.processInfo.environment
     ) -> AppRuntime {
+        #if DEBUG
         if let session = PairedDeviceSession.debugEnvironmentSession(environment: debugEnvironment) {
             return live(session: session)
         }
+        #endif
         return fixtures()
     }
 }
@@ -80,7 +82,6 @@ private struct LaunchAIConsentStore: AIConsentStoring {
     func save(_ record: AIConsentRecord) {}
     func clear() {}
 }
-#endif
 
 private extension PairedDeviceSession {
     static func debugEnvironmentSession(
@@ -125,6 +126,7 @@ private extension PairedDeviceSession {
         )
     }
 }
+#endif
 
 enum DebugLaunchFlags {
     static var forceFixtureUI: Bool {

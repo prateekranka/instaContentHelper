@@ -195,14 +195,34 @@ struct MiraTextInput: View {
     }
 
     private func update(_ value: String) {
-        if focus.wrappedValue == id, value.contains("\n") {
-            let insertions = value.difference(from: text).insertions
-            if insertions.count == 1, case .insert(_, "\n", _)? = insertions.first {
-                focus.wrappedValue = nil
-                return
-            }
+        if focus.wrappedValue == id, value.count == text.count + 1, value.contains("\n"),
+           Self.isSingleNewlineInsertion(from: text, to: value) {
+            focus.wrappedValue = nil
+            return
         }
         text = value
+    }
+
+    private static func isSingleNewlineInsertion(from old: String, to new: String) -> Bool {
+        var oldIndex = old.startIndex
+        var newIndex = new.startIndex
+        var insertedNewline = false
+        while oldIndex < old.endIndex && newIndex < new.endIndex {
+            if old[oldIndex] == new[newIndex] {
+                oldIndex = old.index(after: oldIndex)
+                newIndex = new.index(after: newIndex)
+            } else if !insertedNewline && new[newIndex] == "\n" {
+                insertedNewline = true
+                newIndex = new.index(after: newIndex)
+            } else {
+                return false
+            }
+        }
+        if !insertedNewline && newIndex < new.endIndex && new[newIndex] == "\n" {
+            insertedNewline = true
+            newIndex = new.index(after: newIndex)
+        }
+        return insertedNewline && oldIndex == old.endIndex && newIndex == new.endIndex
     }
 }
 struct MiraField: View {

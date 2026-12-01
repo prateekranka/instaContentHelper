@@ -6,8 +6,8 @@ extension AppServices {
         refreshAIConsent()
         switch aiConsent {
         case .allowed: return
-        case .notAsked, .outOfDate: isAIConsentSheetPresented = true
-        case .declined: break
+        case .notAsked, .outOfDate, .declined:
+            isAIConsentSheetPresented = true
         }
         logAIConsentEvent("rejected")
         throw AIConsentRequired()
@@ -26,11 +26,6 @@ extension AppServices {
     }
 
     func setAIConsentSheetPresented(_ presented: Bool) {
-        if !presented, isAIConsentSheetPresented, aiConsent != .allowed, aiConsent != .declined
-        {
-            saveAIConsentDecision(.declined)
-            logAIConsentEvent("declined")
-        }
         isAIConsentSheetPresented = presented
     }
 

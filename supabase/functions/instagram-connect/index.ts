@@ -60,8 +60,12 @@ export async function handleInstagramConnectRequest(
 
   const creatorID = body.creator_id?.trim();
   const code = body.code?.trim();
-  const redirectURI = body.redirect_uri?.trim() || defaultRedirect;
+  const requestedRedirect = body.redirect_uri?.trim();
+  const redirectURI = defaultRedirect?.trim() || requestedRedirect;
   if (!creatorID || !code || !redirectURI) {
+    return jsonResponse({ error: "invalid_connect_payload" }, 400);
+  }
+  if (defaultRedirect && requestedRedirect && requestedRedirect !== defaultRedirect.trim()) {
     return jsonResponse({ error: "invalid_connect_payload" }, 400);
   }
 

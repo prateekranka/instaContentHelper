@@ -17,6 +17,18 @@ struct MiraClip: Codable, Equatable, Identifiable, Sendable {
 struct MiraClipTrim: Codable, Equatable, Sendable {
     let start: Double
     let duration: Double
+
+    func overlaps(_ other: MiraClipTrim, buffer: Double = 0.25) -> Bool {
+        start < (other.start + other.duration + buffer) && other.start < (start + duration + buffer)
+    }
+}
+
+struct MiraVoiceoverClip: Codable, Equatable, Identifiable, Sendable {
+    let id: UUID
+    let fileExtension: String
+    let seconds: Double
+    let bytes: Int64
+    var filename: String { "\(id.uuidString).\(fileExtension)" }
 }
 
 struct MiraClipFinderPlan: Codable, Equatable, Sendable {
@@ -30,6 +42,7 @@ struct MiraClipPlan: Codable, Equatable, Sendable {
     var finder: MiraClipFinderPlan?
     var extraText: String?
     var export: MiraReelExport?
+    var voiceover: MiraVoiceoverClip?
 }
 
 struct MiraRenderRecipe: Codable, Equatable, Sendable {
@@ -37,11 +50,15 @@ struct MiraRenderRecipe: Codable, Equatable, Sendable {
         let clip: MiraClip
         let seconds: Int
         let text: String
+        var trimStart: Double? = nil
+        var trimDuration: Double? = nil
+        var muteOriginalAudio: Bool? = nil
     }
 
     let cuts: [Cut]
     let hook: String
     let extraText: String
+    var voiceover: MiraVoiceoverClip? = nil
 
     var visibleText: String {
         ([hook] + cuts.map(\.text) + [extraText]).filter { !$0.isEmpty }.joined(separator: "\n")
@@ -186,6 +203,7 @@ struct MiraDeliveryReview: Codable, Equatable, Sendable {
     let job: MiraDeliveryJob<MiraBriefCheckInput>
     var checks: [MiraBriefCheck]?
     var issue: String?
+    var rejected: Bool?
 }
 
 struct MiraPostedReel: Codable, Equatable, Sendable {
@@ -226,6 +244,7 @@ struct MiraBrandMessage: Codable, Equatable, Sendable {
     let job: MiraDeliveryJob<MiraBrandNoteInput>
     var message: String?
     var issue: String?
+    var rejected: Bool?
     var handoffAt: Date?
     var sentAt: Date?
 }
@@ -245,14 +264,18 @@ extension MiraProject {
     func deliveryRecipe(extraText: String? = nil) -> MiraRenderRecipe? {
         guard canFilm, let board = storyboard, let plan = delivery?.plans[board.id],
             !board.shots.isEmpty else { return nil }
+        let hasVoiceover = plan.voiceover != nil
         let cuts = board.shots.compactMap { shot -> MiraRenderRecipe.Cut? in
             guard let id = plan.assignments[shot.id], let clip = delivery?.clips.first(where: { $0.id == id }),
                 shot.editedSeconds > 0, clip.usableSeconds + 0.05 >= Double(shot.editedSeconds) else { return nil }
-            return .init(clip: clip, seconds: shot.editedSeconds, text: shot.onScreenText)
+            return .init(
+                clip: clip, seconds: shot.editedSeconds, text: shot.onScreenText,
+                trimStart: clip.photoTrim?.start, trimDuration: clip.photoTrim?.duration,
+                muteOriginalAudio: shot.voiceover && hasVoiceover ? true : nil)
         }
         guard !cuts.isEmpty, cuts.count == board.shots.count || plan.finder?.allowsMissingClips == true else { return nil }
         return MiraRenderRecipe(cuts: cuts, hook: script?.hook ?? "",
-            extraText: extraText ?? plan.extraText ?? "")
+            extraText: extraText ?? plan.extraText ?? "", voiceover: plan.voiceover)
     }
 
     func deliveryNextAction(deal: MiraDeal?) -> MiraNextAction? {

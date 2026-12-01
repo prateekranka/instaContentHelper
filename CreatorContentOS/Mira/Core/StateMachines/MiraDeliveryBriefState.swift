@@ -19,7 +19,9 @@ enum MiraDeliveryBriefState {
         guard let review else { self = .unchecked; return }
         if running { self = .checking(review) }
         else if review.checks != nil { self = .reviewed(review) }
-        else if review.job.creatorID == nil && review.issue != nil { self = .rejected(review) }
+        else if review.rejected == true || (review.rejected == nil && review.job.creatorID == nil && review.issue != nil) {
+            self = .rejected(review)
+        }
         else { self = .interrupted(review) }
     }
 
@@ -47,10 +49,12 @@ enum MiraDeliveryBriefState {
             return .reviewed(review)
         case (.checking(var review), .interrupted(let id, let issue)) where review.job.id == id:
             review.issue = issue
+            review.rejected = false
             return .interrupted(review)
-        case (.checking(let review), .rejected(let id, let issue)) where review.job.id == id:
-            let job = MiraDeliveryJob(id: id, creatorID: nil, input: review.job.input)
-            return .rejected(MiraDeliveryReview(dealID: review.dealID, job: job, issue: issue))
+        case (.checking(var review), .rejected(let id, let issue)) where review.job.id == id:
+            review.issue = issue
+            review.rejected = true
+            return .rejected(review)
         case (.reviewed(let review), .apply(let id, let input)):
             guard let checks = review.checks, let check = checks.first(where: { $0.id == id }),
                 let fix = check.fix, let text = fix.text, check.status == .canFix else { return nil }

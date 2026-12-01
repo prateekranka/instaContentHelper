@@ -88,7 +88,8 @@ struct MiraScriptView: View {
     }
 
     private func field<T>(_ path: WritableKeyPath<MiraScript, T>) -> Binding<T> where T: Equatable {
-        let initial = store.project(projectID)!.script![keyPath: path]
+        let fallback = MiraScript(hook: "", spoken: "", caption: "", durationSeconds: 30, language: MiraLanguage.english.rawValue)
+        let initial = (store.project(projectID)?.script ?? fallback)[keyPath: path]
         return Binding(
             get: { store.project(projectID)?.script?[keyPath: path] ?? initial },
             set: { store.editScript(projectID, field: path, value: $0) })

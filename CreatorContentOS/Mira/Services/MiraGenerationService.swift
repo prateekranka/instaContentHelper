@@ -13,7 +13,9 @@ final class MiraDependencies {
         reelMedia: MiraReelMedia,
         makeSpeechInput: @escaping @MainActor () -> any MiraSpeechInputService
     ) {
-        store = MiraStore(repository: repository)
+        store = MiraStore(repository: repository) { filenames, projectIDs in
+            reelMedia.removeFiles(filenames: filenames, cameraTakeProjectIDs: projectIDs)
+        }
         self.reelMedia = reelMedia
         profileRepository = repository
         self.makeSpeechInput = makeSpeechInput

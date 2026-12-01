@@ -31,7 +31,7 @@ export async function verifyDeviceSession(
   const tokenHash = await sha256Hex(deviceToken);
   const { data: installation, error: installationError } = await admin
     .from("device_installations")
-    .select("id, workspace_id, member_id, revoked_at")
+    .select("id, workspace_id, member_id, revoked_at, last_seen_at")
     .eq("token_hash", tokenHash)
     .is("revoked_at", null)
     .maybeSingle();
@@ -60,10 +60,13 @@ export async function verifyDeviceSession(
     return { response: jsonResponse({ error: "role_not_allowed" }, 403) };
   }
 
-  await admin
-    .from("device_installations")
-    .update({ last_seen_at: new Date().toISOString() })
-    .eq("id", installation.id);
+  const lastSeenMs = installation.last_seen_at ? Date.parse(installation.last_seen_at) : NaN;
+  if (!Number.isFinite(lastSeenMs) || Date.now() - lastSeenMs >= 10 * 60_000) {
+    await admin
+      .from("device_installations")
+      .update({ last_seen_at: new Date().toISOString() })
+      .eq("id", installation.id);
+  }
 
   return {
     session: {

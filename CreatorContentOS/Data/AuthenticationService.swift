@@ -33,7 +33,7 @@ enum AuthenticationServiceError: LocalizedError, Equatable {
     private static func message(for code: String) -> String {
         switch code {
         case "tester_not_approved":
-            "This Apple account is not connected to ContentHelper yet."
+            "This Apple account is not connected to Mira yet."
         case "member_revoked":
             "Access for this account has been revoked."
         case "workspace_unavailable", "creator_unavailable":

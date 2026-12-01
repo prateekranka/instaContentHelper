@@ -1,7 +1,7 @@
 name: Mira build and database checks
 on:
   push:
-    branches: [codex/mira-ios-mvp]
+    branches: [main, codex/mira-ios-mvp]
     paths: ['CreatorContentOS/Mira/Core/**', 'Package.swift', 'scripts/mira-core-check.sh', 'scripts/mira-sql-check.py', 'supabase/migrations/*mira*', 'supabase/functions/mira-generation/jobs_test.sql', '.github/workflows/mira-core-checks.yml']
   pull_request:
     paths: ['CreatorContentOS/Mira/Core/**', 'Package.swift', 'scripts/mira-core-check.sh', 'scripts/mira-sql-check.py', 'supabase/migrations/*mira*', 'supabase/functions/mira-generation/jobs_test.sql', '.github/workflows/mira-core-checks.yml']

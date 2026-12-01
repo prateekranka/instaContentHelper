@@ -80,15 +80,15 @@ async function probeSupabase(admin: any): Promise<ServiceProbe> {
       return {
         ok: false,
         latency_ms: latency,
-        detail: error.message ?? "supabase_query_failed",
+        detail: "supabase_query_failed",
       };
     }
     return { ok: true, latency_ms: latency };
-  } catch (error) {
+  } catch {
     return {
       ok: false,
       latency_ms: Math.round(performance.now() - started),
-      detail: error instanceof Error ? error.message : "supabase_probe_failed",
+      detail: "supabase_probe_failed",
     };
   }
 }
@@ -108,13 +108,14 @@ async function probeGemini(
   }
 
   try {
-    const url =
-      `https://generativelanguage.googleapis.com/v1beta/models?pageSize=1&key=${
-        encodeURIComponent(geminiAPIKey)
-      }`;
+    const url = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1";
     const response = await fetchFn(url, {
       method: "GET",
-      headers: { Accept: "application/json" },
+      headers: {
+        Accept: "application/json",
+        "x-goog-api-key": geminiAPIKey,
+      },
+      signal: AbortSignal.timeout(8_000),
     });
     const latency = Math.round(performance.now() - started);
     if (!response.ok) {
@@ -125,11 +126,11 @@ async function probeGemini(
       };
     }
     return { ok: true, latency_ms: latency };
-  } catch (error) {
+  } catch {
     return {
       ok: false,
       latency_ms: Math.round(performance.now() - started),
-      detail: error instanceof Error ? error.message : "gemini_probe_failed",
+      detail: "gemini_probe_failed",
     };
   }
 }

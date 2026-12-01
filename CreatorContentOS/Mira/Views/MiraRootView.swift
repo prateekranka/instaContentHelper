@@ -135,8 +135,17 @@ struct MiraRootView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             Task {
-                if phase == .active { await checkSharedBriefs(openDeals: true) }
-                else { await store.flush() }
+                if phase == .active {
+                    await checkSharedBriefs(openDeals: true)
+                } else {
+                    var taskID: UIBackgroundTaskIdentifier = .invalid
+                    taskID = UIApplication.shared.beginBackgroundTask(withName: "Flush Mira Library") {
+                        UIApplication.shared.endBackgroundTask(taskID)
+                        taskID = .invalid
+                    }
+                    _ = await store.flush()
+                    if taskID != .invalid { UIApplication.shared.endBackgroundTask(taskID) }
+                }
             }
         }
         .modifier(historyScope)
@@ -227,8 +236,12 @@ struct MiraRootView: View {
 
     private func makeToday(_ text: String) {
         let words = text.lowercased().split { !$0.isLetter }.filter { $0 != "please" }
-        let asksForAnother = ["another", "different"].contains(words.last ?? "")
-            || (["idea", "one"].contains(words.last ?? "") && ["another", "different"].contains(words.dropLast().last ?? ""))
+        let skipPhrases: Set<[String]> = [
+            ["another"], ["different"], ["another", "one"], ["another", "idea"],
+            ["different", "one"], ["different", "idea"], ["try", "another"], ["show", "another"],
+            ["show", "another", "idea"], ["show", "another", "one"],
+        ]
+        let asksForAnother = skipPhrases.contains(words.map(String.init))
         if case .ready = store.pickState, asksForAnother {
             beginE2(.pick(""))
         } else {
@@ -778,7 +791,9 @@ struct MiraRootView: View {
                     if cameraPhotosNoticeProject == id { cameraPhotosNoticeProject = nil }
                 }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    askBar("Ask Mira to change the plan", identifier: "mira.ask.done") { sheet = .ask(id, .reviseStoryboard, nil, note: $0) }
+                    if store.project(id)?.delivery?.post == nil {
+                        askBar("Ask Mira to change the plan", identifier: "mira.ask.done") { sheet = .ask(id, .reviseStoryboard, nil, note: $0) }
+                    }
                 }
                 .modifier(MiraInputScope())
         }
@@ -806,6 +821,7 @@ struct MiraRootView: View {
                         $0.request = request
                         $0.touch()
                     }
+                    generate(project.id, .ideas, request, nil, nil)
                 }
             }
         }.id(section)
@@ -908,12 +924,7 @@ struct MiraRootView: View {
     }
 
     private func canDeleteDuringDelivery(_ project: MiraProject) -> Bool {
-        guard !store.isUpdatingDelivery(project.id) else { return false }
-        if case .interrupted = MiraDeliveryBriefState(review: project.delivery?.briefReview, running: false) {
-            return false
-        }
-        if case .interrupted = store.tellBrandState(for: project) { return false }
-        return true
+        !store.isUpdatingDelivery(project.id)
     }
 }
 

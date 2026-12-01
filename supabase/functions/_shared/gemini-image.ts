@@ -86,27 +86,35 @@ export async function generateGeminiImage(
   options: GeminiImageRequestOptions,
 ): Promise<GeneratedGeminiImage> {
   const fetchImpl = options.fetchImpl ?? fetch;
-  const response = await fetchImpl(
-    "https://generativelanguage.googleapis.com/v1beta/interactions",
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": options.apiKey,
-        "Api-Revision": GEMINI_API_REVISION,
-      },
-      body: JSON.stringify({
-        model: options.model,
-        input: [{ type: "text", text: options.prompt }],
-        response_format: {
-          type: "image",
-          mime_type: options.mimeType ?? "image/jpeg",
-          aspect_ratio: options.aspectRatio ?? "16:9",
-          image_size: options.imageSize ?? DEFAULT_GEMINI_IMAGE_SIZE,
+  const controller = new AbortController();
+  const timeoutID = setTimeout(() => controller.abort(), 30_000);
+  let response: Response;
+  try {
+    response = await fetchImpl(
+      "https://generativelanguage.googleapis.com/v1beta/interactions",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": options.apiKey,
+          "Api-Revision": GEMINI_API_REVISION,
         },
-      }),
-    },
-  );
+        signal: controller.signal,
+        body: JSON.stringify({
+          model: options.model,
+          input: [{ type: "text", text: options.prompt }],
+          response_format: {
+            type: "image",
+            mime_type: options.mimeType ?? "image/jpeg",
+            aspect_ratio: options.aspectRatio ?? "16:9",
+            image_size: options.imageSize ?? DEFAULT_GEMINI_IMAGE_SIZE,
+          },
+        }),
+      },
+    );
+  } finally {
+    clearTimeout(timeoutID);
+  }
 
   const responseBody = await response.json().catch(() => null);
   if (!response.ok) {
@@ -189,18 +197,18 @@ function shouldFallbackToNextModel(error: GeminiImageGenerationError): boolean {
   if (error.code === "storyboard_thumbnail_missing_image") {
     return true;
   }
+  if (error.status === 401 || error.status === 403) {
+    return false;
+  }
   const cause = String(
     (error as Error & { cause?: unknown }).cause ?? "",
   ).toUpperCase();
   return [
     "NOT_FOUND",
-    "INVALID_ARGUMENT",
-    "FAILED_PRECONDITION",
-    "PERMISSION_DENIED",
     "UNAVAILABLE",
     "RESOURCE_EXHAUSTED",
   ].some((code) => cause.includes(code)) ||
-    (error.status !== undefined && error.status >= 400);
+    (error.status !== undefined && (error.status === 429 || error.status >= 500));
 }
 
 function uniqueModels(models: string[]): string[] {
@@ -271,16 +279,30 @@ async function imageFromUnknown(
   }
 
   const uri = stringValue(record.uri);
-  if (!uri) {
+  if (!uri || !isAllowedGeminiImageURI(uri)) {
     return null;
   }
 
-  const response = await fetchImpl(uri);
+  const controller = new AbortController();
+  const timeoutID = setTimeout(() => controller.abort(), 15_000);
+  let response: Response;
+  try {
+    response = await fetchImpl(uri, {
+      redirect: "error",
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timeoutID);
+  }
   if (!response.ok) {
     return null;
   }
+  const contentLength = Number(response.headers.get("content-length") ?? 0);
+  if (contentLength > 10_000_000) {
+    return null;
+  }
   const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.byteLength === 0) {
+  if (bytes.byteLength === 0 || bytes.byteLength > 10_000_000) {
     return null;
   }
   return {
@@ -291,12 +313,27 @@ async function imageFromUnknown(
   };
 }
 
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  for (const byte of bytes) {
-    binary += String.fromCharCode(byte);
+function isAllowedGeminiImageURI(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.port) {
+      return false;
+    }
+    const host = parsed.hostname.toLowerCase();
+    return host === "generativelanguage.googleapis.com" ||
+      host === "storage.googleapis.com" ||
+      host.endsWith(".googleusercontent.com");
+  } catch {
+    return false;
   }
-  return btoa(binary);
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  const chunks: string[] = [];
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    chunks.push(String.fromCharCode(...bytes.subarray(offset, offset + 0x8000)));
+  }
+  return btoa(chunks.join(""));
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {

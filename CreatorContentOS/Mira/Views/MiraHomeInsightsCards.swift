@@ -103,7 +103,7 @@ extension InstagramInsightsReport {
             ("saves", "Saves", newest?.saves7d, baseline?.saves7d),
         ].map { id, label, latest, earlier -> MiraHomeInsightMetric in
             let metric = headline.first { $0.id == id }
-            let current = Self.count(latest) ?? Self.count(metric.flatMap { Int($0.value.replacingOccurrences(of: ",", with: "")) })
+            let current = Self.count(latest) ?? Self.count(metric.flatMap { Self.parseDisplayCount($0.value) })
             let change: String?
             if let current, let earlier = Self.count(earlier) {
                 let difference = current - earlier
@@ -131,7 +131,21 @@ extension InstagramInsightsReport {
     }
 
     private func rawCount(_ id: String) -> Int? {
-        headline.first { $0.id == id }.flatMap { Int($0.value.replacingOccurrences(of: ",", with: "")) }
+        headline.first { $0.id == id }.flatMap { Self.parseDisplayCount($0.value) }
+    }
+
+    private static func parseDisplayCount(_ raw: String) -> Int? {
+        let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: ",", with: "")
+            .uppercased()
+        if let direct = Int(cleaned) { return direct }
+        if cleaned.hasSuffix("K"), let value = Double(cleaned.dropLast()) {
+            return Int((value * 1_000).rounded())
+        }
+        if cleaned.hasSuffix("M"), let value = Double(cleaned.dropLast()) {
+            return Int((value * 1_000_000).rounded())
+        }
+        return nil
     }
 
     private static func count(_ value: Int?) -> Int? {
