@@ -149,7 +149,7 @@ final class MiraCameraFramingAnalysis {
         default: minimumHeight = 0.13
         }
         let cue = compare(bounds, minimumHeight: minimumHeight)
-        if cue == .ready, framing == .side, (landmarks.yaw.map { abs($0) < 0.38 } ?? true) {
+        if cue == .ready, framing == .side, let yaw = landmarks.yaw, abs(yaw) < 0.38 {
             return .turnSide
         }
         return cue

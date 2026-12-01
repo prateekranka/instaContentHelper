@@ -30,6 +30,8 @@ final class MiraCameraCapturePipeline: NSObject, @unchecked Sendable {
     private let onSpeechUnavailable: @Sendable () -> Void
     private let onInterruption: @Sendable () -> Void
     private var lastFrame = ContinuousClock.now
+    private var videoInput: AVCaptureDeviceInput?
+    private var cameraPosition: AVCaptureDevice.Position = .front
     private var microphone: AVCaptureDeviceInput?
     private var isClosing = false
     private var movieURL: URL?
@@ -58,15 +60,45 @@ final class MiraCameraCapturePipeline: NSObject, @unchecked Sendable {
         self.onInterruption = onInterruption
     }
 
-    func open() async -> Bool {
+    func open(position: AVCaptureDevice.Position = .front) async -> Bool {
         await withCheckedContinuation { continuation in
             sessionQueue.async { [self] in
-                guard !isClosing, configureCamera() else {
+                guard !isClosing, configureCamera(position: position) else {
                     continuation.resume(returning: false)
                     return
                 }
                 session.startRunning()
                 continuation.resume(returning: session.isRunning)
+            }
+        }
+    }
+
+    func switchCamera(to position: AVCaptureDevice.Position) async -> Bool {
+        await withCheckedContinuation { continuation in
+            sessionQueue.async { [self] in
+                guard !isClosing, !interrupted, movieURL == nil,
+                    let camera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position),
+                    let newInput = try? AVCaptureDeviceInput(device: camera)
+                else {
+                    continuation.resume(returning: false)
+                    return
+                }
+                session.beginConfiguration()
+                let oldInput = videoInput
+                if let oldInput { session.removeInput(oldInput) }
+                guard session.canAddInput(newInput) else {
+                    if let oldInput, session.canAddInput(oldInput) { session.addInput(oldInput) }
+                    session.commitConfiguration()
+                    continuation.resume(returning: false)
+                    return
+                }
+                session.addInput(newInput)
+                videoInput = newInput
+                cameraPosition = position
+                Self.orient(movieOutput.connection(with: .video), mirrored: false)
+                Self.orient(videoOutput.connection(with: .video), mirrored: position == .front)
+                session.commitConfiguration()
+                continuation.resume(returning: true)
             }
         }
     }
@@ -157,24 +189,36 @@ final class MiraCameraCapturePipeline: NSObject, @unchecked Sendable {
         }
     }
 
-    static func orient(_ connection: AVCaptureConnection?) {
+    static func orient(_ connection: AVCaptureConnection?, mirrored: Bool = true) {
         guard let connection else { return }
         if connection.isVideoOrientationSupported { connection.videoOrientation = .portrait }
         if connection.isVideoMirroringSupported {
             connection.automaticallyAdjustsVideoMirroring = false
-            connection.isVideoMirrored = true
+            connection.isVideoMirrored = mirrored
         }
     }
 
-    private func configureCamera() -> Bool {
+    private func configureCamera(position: AVCaptureDevice.Position) -> Bool {
         session.beginConfiguration()
         defer { session.commitConfiguration() }
         session.automaticallyConfiguresApplicationAudioSession = false
         if session.canSetSessionPreset(.hd1920x1080) { session.sessionPreset = .hd1920x1080 }
-        guard let camera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front),
-            let input = try? AVCaptureDeviceInput(device: camera), session.canAddInput(input)
+        let chosenPosition: AVCaptureDevice.Position
+        let camera: AVCaptureDevice
+        if let requested = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position) {
+            camera = requested
+            chosenPosition = position
+        } else if let fallback = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) {
+            camera = fallback
+            chosenPosition = .front
+        } else {
+            return false
+        }
+        guard let input = try? AVCaptureDeviceInput(device: camera), session.canAddInput(input)
         else { return false }
         session.addInput(input)
+        videoInput = input
+        cameraPosition = chosenPosition
 
         guard session.canAddOutput(movieOutput) else { return false }
         session.addOutput(movieOutput)
@@ -182,8 +226,8 @@ final class MiraCameraCapturePipeline: NSObject, @unchecked Sendable {
         session.addOutput(videoOutput)
         videoOutput.alwaysDiscardsLateVideoFrames = true
         videoOutput.setSampleBufferDelegate(self, queue: videoQueue)
-        Self.orient(movieOutput.connection(with: .video))
-        Self.orient(videoOutput.connection(with: .video))
+        Self.orient(movieOutput.connection(with: .video), mirrored: false)
+        Self.orient(videoOutput.connection(with: .video), mirrored: chosenPosition == .front)
         return movieOutput.connection(with: .video) != nil && videoOutput.connection(with: .video) != nil
     }
 
@@ -277,7 +321,7 @@ extension MiraCameraCapturePipeline: AVCaptureFileOutputRecordingDelegate {
     func fileOutput(_ output: AVCaptureFileOutput, didStartRecordingTo url: URL, from connections: [AVCaptureConnection]) {
         sessionQueue.async { [self] in
             guard movieURL == url else { return }
-            if isClosing || interrupted {
+            if isClosing || interrupted || stopContinuation != nil {
                 if movieOutput.isRecording { movieOutput.stopRecording() }
             } else {
                 startContinuation?.resume(returning: actualSpeech)

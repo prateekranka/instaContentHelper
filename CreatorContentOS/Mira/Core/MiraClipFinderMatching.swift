@@ -66,7 +66,38 @@ enum MiraClipFinderMatching {
             match.weak = match.weak || ambiguous
             matches[openShots[row].element.id] = match
         }
+        let unmatchedShots = openShots.map(\.element).filter { matches[$0.id] == nil && $0.editedSeconds > 0 }
+        if !unmatchedShots.isEmpty {
+            var usedRangesBySource: [String: [(start: Double, end: Double)]] = [:]
+            for match in matches.values {
+                usedRangesBySource[match.candidate.sourceID, default: []].append((match.start, match.start + match.duration))
+            }
+            for shot in unmatchedShots {
+                let needed = Double(shot.editedSeconds)
+                for candidate in ordered where candidate.duration >= 25.0 && candidate.duration >= needed * 2.5 {
+                    let occupied = (usedRangesBySource[candidate.sourceID] ?? []).sorted { $0.start < $1.start }
+                    if let start = freeWindow(length: needed, in: candidate.duration, avoiding: occupied) {
+                        usedRangesBySource[candidate.sourceID, default: []].append((start, start + needed))
+                        matches[shot.id] = MiraClipFinderMatch(
+                            candidate: candidate, start: start, duration: needed, weak: true)
+                        break
+                    }
+                }
+            }
+        }
         return matches
+    }
+
+    private static func freeWindow(
+        length: Double, in total: Double, avoiding occupied: [(start: Double, end: Double)]
+    ) -> Double? {
+        let gap = 0.5
+        var cursor = 0.0
+        for range in occupied {
+            if range.start - gap - cursor >= length { return cursor }
+            cursor = max(cursor, range.end + gap)
+        }
+        return total - cursor >= length ? cursor : nil
     }
 
     static func match(_ candidate: MiraClipFinderCandidate, for shot: MiraShot) -> MiraClipFinderMatch? {

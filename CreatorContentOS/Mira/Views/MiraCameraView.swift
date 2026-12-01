@@ -70,7 +70,11 @@ struct MiraCameraView: View {
                 case .fallback(let message):
                     fallback(message)
                 case .review, .saving:
-                    if let take = coach.selectedTake { review(take) }
+                    if let take = coach.selectedTake {
+                        review(take)
+                    } else {
+                        fallback("Could not open your take. Go back to the filming plan.")
+                    }
                 default:
                     filming
                 }
@@ -86,7 +90,7 @@ struct MiraCameraView: View {
             onScreen = true
             guard !showPhotos else { return }
             coach.voiceOn = voiceOn
-            await coach.open(language: language)
+            await coach.open(language: language, writingSystem: store.document.profile.writingSystem)
         }
         .onChange(of: voiceOn) { _, value in coach.voiceOn = value }
         .onChange(of: scenePhase) { _, phase in
@@ -130,6 +134,34 @@ struct MiraCameraView: View {
                     .accessibilityIdentifier("mira.camera.close")
                 }
             }
+            .overlay(alignment: .trailing) {
+                HStack(spacing: 8) {
+                    if coach.stage == .preview && coach.capture.canSwitchCamera {
+                        Button {
+                            Task { await coach.flipCamera() }
+                        } label: {
+                            Image(systemName: "arrow.triangle.2.circlepath.camera.fill")
+                                .font(.headline)
+                                .frame(width: 48, height: 48)
+                                .background(.black.opacity(0.75), in: Circle())
+                        }
+                        .accessibilityLabel(coach.capture.position == .front ? "Switch to back camera" : "Switch to front camera")
+                        .accessibilityIdentifier("mira.camera.flip")
+                    }
+                    if coach.stage == .preview || coach.stage == .recording {
+                        Button {
+                            voiceOn.toggle()
+                        } label: {
+                            Image(systemName: voiceOn ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                                .font(.headline)
+                                .frame(width: 48, height: 48)
+                                .background(.black.opacity(0.75), in: Circle())
+                        }
+                        .accessibilityLabel(voiceOn ? "Mute Mira's voice" : "Unmute Mira's voice")
+                        .accessibilityIdentifier("mira.camera.voiceToggle")
+                    }
+                }
+            }
     }
 
     private var filming: some View {
@@ -168,7 +200,7 @@ struct MiraCameraView: View {
                     .clipped()
             }
         } else if let session = coach.capture.session {
-            MiraCameraPreview(session: session)
+            MiraCameraPreview(session: session, mirrored: coach.capture.position == .front)
         }
     }
 
@@ -210,8 +242,15 @@ struct MiraCameraView: View {
 
     private var controls: some View {
         VStack(spacing: 10) {
-            if !coach.tip.isEmpty && coach.stage != .recording && coach.stage != .finishing {
-                promptText(coach.tip)
+            let displayedTip: String? = if !coach.tip.isEmpty && coach.stage != .recording && coach.stage != .finishing {
+                coach.tip
+            } else if coach.stage == .preview && shot.pictureType == .closeUp {
+                "Line up your shot, then tap Record."
+            } else {
+                nil
+            }
+            if let displayedTip {
+                promptText(displayedTip)
                     .accessibilityIdentifier("mira.camera.tip")
             }
             switch coach.stage {
@@ -578,7 +617,12 @@ private struct MiraCameraTakePreview: View {
     var body: some View {
         VideoPlayer(player: player)
             .clipShape(.rect(cornerRadius: 16))
-            .task { player = AVPlayer(url: url) }
+            .task {
+                let audio = AVAudioSession.sharedInstance()
+                try? audio.setCategory(.playback, mode: .moviePlayback)
+                try? audio.setActive(true)
+                player = AVPlayer(url: url)
+            }
             .onDisappear { player?.pause() }
             .accessibilityLabel("Play this take")
     }
@@ -586,6 +630,7 @@ private struct MiraCameraTakePreview: View {
 
 private struct MiraCameraPreview: UIViewRepresentable {
     let session: AVCaptureSession
+    let mirrored: Bool
 
     func makeUIView(context: Context) -> PreviewSurface {
         let view = PreviewSurface()
@@ -595,7 +640,7 @@ private struct MiraCameraPreview: UIViewRepresentable {
 
     func updateUIView(_ view: PreviewSurface, context: Context) {
         if view.layerView.session !== session { view.layerView.session = session }
-        MiraCameraCapture.orientPreview(view.layerView.connection)
+        MiraCameraCapture.orientPreview(view.layerView.connection, mirrored: mirrored)
     }
 
     final class PreviewSurface: UIView {

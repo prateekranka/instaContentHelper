@@ -46,6 +46,7 @@ final class MiraCameraCoach {
     private let ownerID = UUID()
     private let drafts: MiraCameraDrafts
     private var language: MiraLanguage = .english
+    private var writingSystem: MiraWritingSystem = .romanised
     private var cameraOpen = false
     private var interruptionPending = false
     private let shot: MiraShot
@@ -92,7 +93,7 @@ final class MiraCameraCoach {
     var bestTake: Take? { takes.max { $0.score < $1.score } }
     var selectedTake: Take? { takes.first { $0.id == selectedID } }
 
-    func open(language: MiraLanguage) async {
+    func open(language: MiraLanguage, writingSystem: MiraWritingSystem = .romanised) async {
         guard Self.draftOwners[drafts.shotDirectory] == nil || Self.draftOwners[drafts.shotDirectory] == ownerID else {
             stage = .fallback("Finish this shot in the other window first.")
             return
@@ -100,6 +101,7 @@ final class MiraCameraCoach {
         Self.draftOwners[drafts.shotDirectory] = ownerID
         closed = false
         self.language = language
+        self.writingSystem = writingSystem
         do {
             (takes, selectedID) = try drafts.restore()
             if !takes.isEmpty {
@@ -122,9 +124,12 @@ final class MiraCameraCoach {
         capture.onWords = { [weak self] transcript in self?.receive(transcript) }
         capture.onSpeechUnavailable = { [weak self] in self?.startTimedWords() }
         capture.onInterruption = { [weak self] file in self?.interrupted(file) }
+        let locale = (language == .english || (language == .hinglish && writingSystem == .romanised)) ? "en-IN" : "hi-IN"
+        let preferredPosition: AVCaptureDevice.Position = shot.pictureType == .closeUp ? .back : .front
         let access = await capture.open(
-            framing: shot.pictureType, locale: language == .english ? "en-IN" : "hi-IN",
-            needsSpeech: !words.isEmpty
+            framing: shot.pictureType, locale: locale,
+            needsSpeech: !words.isEmpty,
+            position: preferredPosition
         )
         guard !closed, openingID == run, !Task.isCancelled else { return }
         cameraOpen = access == .ready
@@ -197,6 +202,14 @@ final class MiraCameraCoach {
             capture.close()
         default: break
         }
+    }
+
+    func flipCamera() async {
+        guard stage == .preview else { return }
+        readySince = nil
+        inFrame = false
+        tip = ""
+        await capture.toggleCamera()
     }
 
     func recordTapped() {
@@ -303,7 +316,8 @@ final class MiraCameraCoach {
         lastTip = now
         guard voiceOn, capture.activateTipAudio() else { return }
         let line = AVSpeechUtterance(string: text)
-        line.voice = AVSpeechSynthesisVoice(language: "en-US")
+        let voiceLocale = language == .hindi ? "hi-IN" : "en-IN"
+        line.voice = AVSpeechSynthesisVoice(language: voiceLocale) ?? AVSpeechSynthesisVoice(language: "en-US")
         line.volume = 0.65
         speaker.speak(line)
     }
@@ -435,7 +449,7 @@ final class MiraCameraCoach {
                 let remaining = words.count - timedStartIndex
                 wordsIndex = max(wordsIndex, timedStartIndex + Int(min(Double(remaining), seconds * rate)))
                 let length = rate > 0 ? Double(remaining) / rate : Double(planned)
-                timedOut = seconds >= length + 0.7
+                timedOut = seconds >= length + 1.5
             }
             let completed = lineFinished.map { $0.duration(to: now) >= .milliseconds(700) } ?? false
             if now >= earliestAutoStop && (completed || timedOut) {

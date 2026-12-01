@@ -1,13 +1,22 @@
-import AVFoundation
+@preconcurrency import AVFoundation
 import ImageIO
 import SwiftUI
 
 struct MiraGhostReel {
+    struct ClipSource: Hashable, Sendable {
+        let clipID: UUID
+        let fileURL: URL?
+        let photoSourceID: String?
+        let trimStart: Double?
+        let trimDuration: Double?
+        let seconds: Int
+    }
+
     struct Slot: Identifiable {
         let shot: MiraShot
         let number: Int
         let picture: URL?
-        let clip: URL?
+        let clip: ClipSource?
 
         var id: UUID { shot.id }
         var seconds: Double { Double(max(1, shot.editedSeconds)) }
@@ -17,7 +26,7 @@ struct MiraGhostReel {
     let hook: String
     let slots: [Slot]
 
-    init(board: MiraStoryboard, hook: String, picture: (UUID) -> MiraShotPictureState?, clip: (UUID) -> URL? = { _ in nil }) {
+    init(board: MiraStoryboard, hook: String, picture: (UUID) -> MiraShotPictureState?, clip: (UUID) -> ClipSource? = { _ in nil }) {
         id = board.id
         self.hook = hook
         slots = board.shots.enumerated().map { index, shot in
@@ -34,14 +43,23 @@ struct MiraGhostReel {
         self.init(board: board, hook: project.script?.hook ?? project.idea?.hook ?? "", picture: { shotID in
             store.picture(in: project, boardID: board.id, shotID: shotID)
         }, clip: { shotID in
-            guard let id = plan?.assignments[shotID], let clip = record.clips.first(where: { $0.id == id }) else {
+            guard let id = plan?.assignments[shotID],
+                  let clip = record.clips.first(where: { $0.id == id }),
+                  let shot = board.shots.first(where: { $0.id == shotID }) else {
                 return nil
             }
-            return media.url(for: clip)
+            if let trim = clip.photoTrim, let photoID = clip.sourceID {
+                return ClipSource(
+                    clipID: clip.id, fileURL: nil, photoSourceID: photoID,
+                    trimStart: trim.start, trimDuration: trim.duration, seconds: max(1, shot.editedSeconds))
+            }
+            return ClipSource(
+                clipID: clip.id, fileURL: media.url(for: clip), photoSourceID: nil,
+                trimStart: nil, trimDuration: nil, seconds: max(1, shot.editedSeconds))
         })
     }
 
-    var clipURLs: Set<URL> { Set(slots.compactMap(\.clip)) }
+    var clipSources: Set<ClipSource> { Set(slots.compactMap(\.clip)) }
     var duration: Double { slots.reduce(0) { $0 + $1.seconds } }
     var imageURLs: Set<URL> { Set(slots.compactMap(\.picture)) }
 
@@ -66,7 +84,7 @@ struct MiraGhostReelPreview: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var images: [URL: CGImage] = [:]
     @State private var showingPlayer = false
-    @State private var clipRanges: [URL: CMTimeRange] = [:]
+    @State private var preparedClips: [MiraGhostReel.ClipSource: MiraGhostReelPreparedClip] = [:]
 
     private var reduceMotion: Bool {
         #if DEBUG
@@ -93,23 +111,43 @@ struct MiraGhostReelPreview: View {
                     }
                 }
             }
-            .task(id: reel.clipURLs) {
-                let urls = reel.clipURLs
-                clipRanges = clipRanges.filter { urls.contains($0.key) }
-                for url in urls where clipRanges[url] == nil {
-                    let asset = AVURLAsset(url: url)
+            .task(id: reel.clipSources) {
+                let sources = reel.clipSources
+                preparedClips = preparedClips.filter { sources.contains($0.key) }
+                for source in sources where preparedClips[source] == nil {
+                    let asset: AVAsset
+                    if let photoID = source.photoSourceID, source.trimStart != nil {
+                        guard let local = await MiraClipFinder.localAsset(photoID) else { continue }
+                        asset = local
+                    } else if let fileURL = source.fileURL {
+                        asset = AVURLAsset(url: fileURL)
+                    } else {
+                        continue
+                    }
                     guard let track = try? await asset.loadTracks(withMediaType: .video).first,
-                          let range = try? await track.load(.timeRange),
-                          range.start.isNumeric, range.duration.isNumeric, range.duration.seconds > 0,
+                          let sourceRange = try? await track.load(.timeRange),
+                          sourceRange.start.isNumeric, sourceRange.duration.isNumeric, sourceRange.duration.seconds > 0,
                           (try? await asset.load(.isPlayable)) == true else { continue }
+                    let range: CMTimeRange
+                    if let trimStart = source.trimStart, let trimDuration = source.trimDuration,
+                       trimStart.isFinite, trimDuration.isFinite, trimDuration > 0 {
+                        let clampedDuration = CMTimeMinimum(
+                            sourceRange.duration,
+                            CMTime(seconds: min(trimDuration, Double(source.seconds)), preferredTimescale: 600))
+                        let maxOffset = sourceRange.duration - clampedDuration
+                        let offset = CMTimeMinimum(maxOffset, CMTime(seconds: max(0, trimStart), preferredTimescale: 600))
+                        range = CMTimeRange(start: sourceRange.start + offset, duration: clampedDuration)
+                    } else {
+                        range = sourceRange
+                    }
                     guard !Task.isCancelled else { return }
-                    clipRanges[url] = range
+                    preparedClips[source] = MiraGhostReelPreparedClip(asset: asset, range: range)
                 }
             }
             .fullScreenCover(isPresented: $showingPlayer) {
                 MiraGhostReelPlayer(reel: reel, images: images, reduceMotion: reduceMotion,
-                                    showsStatus: placement != .home, clipRanges: clipRanges,
-                                    clipFailed: { clipRanges[$0] = nil })
+                                    showsStatus: placement != .home, preparedClips: preparedClips,
+                                    clipFailed: { preparedClips[$0] = nil })
             }
         }
     }
@@ -136,7 +174,7 @@ struct MiraGhostReelPreview: View {
 
     private var strip: some View {
         VStack(alignment: .leading, spacing: 6) {
-            let filmed = reel.slots.count { slot in slot.clip.flatMap { clipRanges[$0] } != nil }
+            let filmed = reel.slots.count { slot in slot.clip.flatMap { preparedClips[$0] } != nil }
             Text("Ghost Reel").font(.headline)
             Text(reel.slots.count == 1 ? "\(filmed) of 1 shot filmed" : "\(filmed) of \(reel.slots.count) shots filmed")
                 .font(.subheadline).foregroundStyle(.secondary)
@@ -145,7 +183,7 @@ struct MiraGhostReelPreview: View {
                 HStack(spacing: 4) {
                     ForEach(reel.slots.prefix(5)) { slot in
                         Group {
-                            if slot.clip.flatMap({ clipRanges[$0] }) != nil {
+                            if slot.clip.flatMap({ preparedClips[$0] }) != nil {
                                 Image(systemName: "film.fill")
                                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                                     .background(.quaternary)
@@ -171,22 +209,53 @@ struct MiraGhostReelPreview: View {
     }
 }
 
+private struct MiraGhostReelPreparedClip {
+    let asset: AVAsset
+    let range: CMTimeRange
+}
+
+private actor MiraGhostReelImageCache {
+    static let shared = MiraGhostReelImageCache()
+    private var entries: [URL: CGImage] = [:]
+    private var order: [URL] = []
+    private let limit = 40
+
+    func image(for url: URL) -> CGImage? { entries[url] }
+
+    func store(_ image: CGImage, for url: URL) {
+        if entries[url] == nil { order.append(url) }
+        entries[url] = image
+        while order.count > limit {
+            let evicted = order.removeFirst()
+            entries.removeValue(forKey: evicted)
+        }
+    }
+}
+
 private enum MiraGhostReelImage {
-    static let session = URLSession(configuration: .ephemeral)
+    static let session: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.urlCache = URLCache(memoryCapacity: 20_000_000, diskCapacity: 50_000_000)
+        config.requestCachePolicy = .returnCacheDataElseLoad
+        return URLSession(configuration: config)
+    }()
 
     static func load(_ url: URL) async -> CGImage? {
+        if let cached = await MiraGhostReelImageCache.shared.image(for: url) { return cached }
         let request = URLRequest(url: url, timeoutInterval: 15)
         guard let (file, response) = try? await session.download(for: request) else { return nil }
         defer { try? FileManager.default.removeItem(at: file) }
         guard !Task.isCancelled, let http = response as? HTTPURLResponse, http.statusCode == 200,
               let bytes = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, bytes <= 2_097_152,
-              let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 960,
-            kCGImageSourceShouldCacheImmediately: true,
-        ] as CFDictionary)
+              let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceThumbnailMaxPixelSize: 960,
+                  kCGImageSourceShouldCacheImmediately: true,
+              ] as CFDictionary) else { return nil }
+        await MiraGhostReelImageCache.shared.store(image, for: url)
+        return image
     }
 }
 
@@ -218,8 +287,8 @@ private struct MiraGhostReelPlayer: View {
     let images: [URL: CGImage]
     let reduceMotion: Bool
     let showsStatus: Bool
-    let clipRanges: [URL: CMTimeRange]
-    let clipFailed: (URL) -> Void
+    let preparedClips: [MiraGhostReel.ClipSource: MiraGhostReelPreparedClip]
+    let clipFailed: (MiraGhostReel.ClipSource) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var position = 0.0
@@ -248,7 +317,7 @@ private struct MiraGhostReelPlayer: View {
                                            hook: elapsed < 2.5 ? reel.hook : "", offset: frame.offset,
                                            reduceMotion: reduceMotion, fullScreen: true,
                                            showsStatus: showsStatus, playing: start != nil,
-                                           clipRange: frame.slot.clip.flatMap { clipRanges[$0] }, clipFailed: clipFailed)
+                                           preparedClip: frame.slot.clip.flatMap { preparedClips[$0] }, clipFailed: clipFailed)
                             .id(frame.slot.id)
                             .onChange(of: elapsed >= reel.duration, initial: true) { _, ended in
                                 if ended && start != nil { pause(at: clock.date) }
@@ -273,6 +342,11 @@ private struct MiraGhostReelPlayer: View {
         .foregroundStyle(.white)
         .background { Color.black.ignoresSafeArea() }
         .preferredColorScheme(.dark)
+        .onAppear {
+            let audio = AVAudioSession.sharedInstance()
+            try? audio.setCategory(.playback, mode: .moviePlayback)
+            try? audio.setActive(true)
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { pause(at: Date()) }
         }
@@ -309,12 +383,12 @@ private struct MiraGhostReelFrame: View {
     let fullScreen: Bool
     let showsStatus: Bool
     let playing: Bool
-    var clipRange: CMTimeRange?
-    var clipFailed: (URL) -> Void = { _ in }
-    @State private var displayedClip: URL?
+    var preparedClip: MiraGhostReelPreparedClip?
+    var clipFailed: (MiraGhostReel.ClipSource) -> Void = { _ in }
+    @State private var displayedClip: MiraGhostReel.ClipSource?
 
     var body: some View {
-        let videoVisible = displayedClip != nil && displayedClip == slot.clip && clipRange != nil
+        let videoVisible = displayedClip != nil && displayedClip == slot.clip && preparedClip != nil
         let progress = min(1, offset / slot.seconds)
         let pictureLabel = slot.picture.flatMap { images[$0] } == nil ? "Drawn frame" : "AI picture"
         let scope = fullScreen ? "player" : "home"
@@ -332,8 +406,8 @@ private struct MiraGhostReelFrame: View {
                     .accessibilityIdentifier("mira.ghost.\(scope).frame.\(slot.number)")
                     .accessibilityHidden(videoVisible)
             }
-            if let clip = slot.clip, let clipRange {
-                MiraGhostReelVideo(url: clip, range: clipRange, seconds: slot.seconds,
+            if let clip = slot.clip, let preparedClip {
+                MiraGhostReelVideo(source: clip, prepared: preparedClip, seconds: slot.seconds,
                                    offset: offset, playing: playing,
                                    displayChanged: { displayedClip = $0 ? clip : nil },
                                    failed: { clipFailed(clip) })
@@ -344,9 +418,9 @@ private struct MiraGhostReelFrame: View {
                     .accessibilityIdentifier("mira.ghost.\(scope).clip.\(slot.number)")
                     .accessibilityHidden(!videoVisible)
             }
-            if showsStatus && clipRange == nil { Color.black.opacity(0.22).accessibilityHidden(true) }
+            if showsStatus && preparedClip == nil { Color.black.opacity(0.22).accessibilityHidden(true) }
             VStack(spacing: 8) {
-                if showsStatus && clipRange == nil {
+                if showsStatus && preparedClip == nil {
                     Text("Shot \(slot.number) — not filmed yet")
                         .font(.callout.weight(.semibold))
                         .padding(.horizontal, 12).padding(.vertical, 6)
@@ -393,8 +467,8 @@ private struct MiraGhostReelStill: View {
 }
 
 private struct MiraGhostReelVideo: UIViewRepresentable {
-    let url: URL
-    let range: CMTimeRange
+    let source: MiraGhostReel.ClipSource
+    let prepared: MiraGhostReelPreparedClip
     let seconds: Double
     let offset: Double
     let playing: Bool
@@ -408,25 +482,26 @@ private struct MiraGhostReelVideo: UIViewRepresentable {
     }
 
     func updateUIView(_ view: Surface, context: Context) {
-        if view.url != url {
+        if view.source != source {
             view.clear()
-            let item = AVPlayerItem(url: url)
+            let item = AVPlayerItem(asset: prepared.asset)
+            let range = prepared.range
             let duration = min(seconds, range.duration.seconds)
             item.forwardPlaybackEndTime = range.start + CMTime(seconds: duration, preferredTimescale: 600)
             let player = AVPlayer(playerItem: item)
             player.actionAtItemEnd = .pause
-            view.url = url
+            view.source = source
             view.displayObservation = view.playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) {
                 [weak view] _, _ in
                 Task { @MainActor in
-                    guard let view, view.url == url else { return }
+                    guard let view, view.source == source else { return }
                     displayChanged(view.playerLayer.isReadyForDisplay)
                 }
             }
             view.statusObservation = item.observe(\.status, options: [.new]) { [weak view] item, _ in
                 guard item.status == .failed else { return }
                 Task { @MainActor in
-                    guard view?.url == url else { return }
+                    guard view?.source == source else { return }
                     failed()
                 }
             }
@@ -434,7 +509,7 @@ private struct MiraGhostReelVideo: UIViewRepresentable {
                 forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: item, queue: .main
             ) { [weak view] _ in
                 Task { @MainActor in
-                    guard view?.url == url else { return }
+                    guard view?.source == source else { return }
                     failed()
                 }
             }
@@ -455,14 +530,14 @@ private struct MiraGhostReelVideo: UIViewRepresentable {
     final class Surface: UIView {
         override class var layerClass: AnyClass { AVPlayerLayer.self }
         var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
-        var url: URL?
+        var source: MiraGhostReel.ClipSource?
         var playing: Bool?
         var displayObservation: NSKeyValueObservation?
         var statusObservation: NSKeyValueObservation?
         var failureObservation: NSObjectProtocol?
 
         func clear() {
-            url = nil
+            source = nil
             playing = nil
             displayObservation = nil
             statusObservation = nil

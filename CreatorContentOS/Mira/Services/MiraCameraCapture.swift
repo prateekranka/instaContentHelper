@@ -38,6 +38,16 @@ final class MiraCameraCapture {
     private(set) var session: AVCaptureSession?
     private(set) var fixtureFrame: UIImage?
     private(set) var supportsSpeech = false
+    private(set) var position: AVCaptureDevice.Position = .front
+
+    var canSwitchCamera: Bool {
+        #if targetEnvironment(simulator)
+        false
+        #else
+        AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) != nil
+            && AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) != nil
+        #endif
+    }
     var onFraming: ((MiraCameraCue?) -> Void)?
     var onWords: ((String) -> Void)?
     var onSpeechUnavailable: (() -> Void)?
@@ -97,7 +107,7 @@ final class MiraCameraCapture {
         #endif
     }
 
-    func open(framing: MiraFrameType, locale: String = "en-US", needsSpeech: Bool = true) async -> MiraCameraAccess {
+    func open(framing: MiraFrameType, locale: String = "en-US", needsSpeech: Bool = true, position: AVCaptureDevice.Position = .front) async -> MiraCameraAccess {
         close()
         let id = UUID()
         openAttempt = id
@@ -147,18 +157,21 @@ final class MiraCameraCapture {
         guard await AVCaptureDevice.requestAccess(for: .video), isCurrent(id) else { return .denied(.camera) }
         guard await AVAudioApplication.requestRecordPermission(), isCurrent(id) else { return .denied(.microphone) }
         if needsSpeech {
-            guard await Self.speechAllowed(), isCurrent(id) else { return .denied(.speech) }
-            speechLocale = locale
-            if let recognizer = SFSpeechRecognizer(locale: Locale(identifier: locale)) {
-                supportsSpeech = recognizer.supportsOnDeviceRecognition && recognizer.isAvailable
+            if await Self.speechAllowed(), isCurrent(id) {
+                speechLocale = locale
+                if let recognizer = SFSpeechRecognizer(locale: Locale(identifier: locale)) {
+                    supportsSpeech = recognizer.supportsOnDeviceRecognition && recognizer.isAvailable
+                }
             }
         }
 
         pipeline = worker
-        guard await worker.open(), isCurrent(id) else {
+        guard await worker.open(position: position), isCurrent(id) else {
             if openAttempt == id && !interrupting { close() }
             return .unavailable
         }
+        self.position = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position) != nil
+            ? position : .front
         preparePreviewAudio()
         session = worker.session
         observeInterruptions(in: worker.session, attempt: id)
@@ -279,8 +292,15 @@ final class MiraCameraCapture {
         }
     }
 
-    static func orientPreview(_ connection: AVCaptureConnection?) {
-        MiraCameraCapturePipeline.orient(connection)
+    func toggleCamera() async {
+        guard let id = openAttempt, let pipeline, !interrupting else { return }
+        let target: AVCaptureDevice.Position = position == .front ? .back : .front
+        guard await pipeline.switchCamera(to: target), isCurrent(id) else { return }
+        position = target
+    }
+
+    static func orientPreview(_ connection: AVCaptureConnection?, mirrored: Bool = true) {
+        MiraCameraCapturePipeline.orient(connection, mirrored: mirrored)
     }
 
     private func observeInterruptions(in session: AVCaptureSession, attempt: UUID) {

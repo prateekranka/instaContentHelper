@@ -1,3 +1,4 @@
+import AVFoundation
 import AVKit
 import PhotosUI
 import Speech
@@ -375,7 +376,13 @@ struct MiraClipFinderPanel: View {
             guard let clip = assignedClip(to: shot), clip.photoTrim != nil, let date = clip.createdAt else { return false }
             return date >= secondDay && date < afterSecond
         }
-        let end = includesSecondDay ? afterSecond : secondDay
+        let end: Date
+        if project.isDemo {
+            end = includesSecondDay ? afterSecond : secondDay
+        } else {
+            let windowEnd = calendar.date(byAdding: .day, value: 14, to: firstDay) ?? afterSecond
+            end = max(includesSecondDay ? afterSecond : secondDay, min(Date(), windowEnd))
+        }
         return max(end, plan?.finder?.searchedUntil ?? end)
     }
 
@@ -456,6 +463,9 @@ private struct MiraClipFinderPreview: View {
                     }
                 }
                 guard !Task.isCancelled else { return }
+                let audio = AVAudioSession.sharedInstance()
+                try? audio.setCategory(.playback, mode: .moviePlayback)
+                try? audio.setActive(true)
                 let preview = AVPlayer(playerItem: AVPlayerItem(asset: composition))
                 preview.allowsExternalPlayback = false
                 player = preview

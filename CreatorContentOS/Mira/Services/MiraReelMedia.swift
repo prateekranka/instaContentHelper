@@ -32,6 +32,48 @@ struct MiraReelMedia {
         directory.appendingPathComponent(clip.filename)
     }
 
+    func url(for voiceover: MiraVoiceoverClip) -> URL {
+        directory.appendingPathComponent(voiceover.filename)
+    }
+
+    nonisolated func removeFiles(filenames: [String], cameraTakeProjectIDs: [UUID]) {
+        let manager = FileManager.default
+        for name in filenames {
+            guard !name.isEmpty, !name.contains("/") else { continue }
+            try? manager.removeItem(at: directory.appendingPathComponent(name))
+        }
+        let cameraRoot = directory.appendingPathComponent("CameraTakes", isDirectory: true)
+        for projectID in cameraTakeProjectIDs {
+            try? manager.removeItem(at: cameraRoot.appendingPathComponent(projectID.uuidString, isDirectory: true))
+        }
+    }
+
+    @concurrent func copyVoiceover(_ source: URL) async throws -> MiraVoiceoverClip {
+        let asset = AVURLAsset(url: source)
+        let duration = try await asset.load(.duration).seconds
+        guard duration.isFinite, duration > 0.2 else {
+            throw MiraError.invalid("Your voiceover recording was too short. Try again.")
+        }
+        let ext = source.pathExtension.lowercased()
+        let clip = MiraVoiceoverClip(
+            id: UUID(),
+            fileExtension: ["m4a", "aac", "wav", "mp4"].contains(ext) ? ext : "m4a",
+            seconds: duration,
+            bytes: try fileBytes(source))
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var destination = url(for: clip)
+        do {
+            try FileManager.default.copyItem(at: source, to: destination)
+            var flags = URLResourceValues()
+            flags.isExcludedFromBackup = true
+            try? destination.setResourceValues(flags)
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            throw error
+        }
+        return clip
+    }
+
     @MainActor func importClips(
         _ items: [PhotosPickerItem], known: [MiraClip], minimumDuration: Int? = nil, onIssue: (String) -> Void
     ) async throws -> [MiraClip] {
@@ -63,7 +105,7 @@ struct MiraReelMedia {
     }
 
     @concurrent func copyClip(_ source: URL, name: String, sourceID: String?, minimumDuration: Int? = nil,
-                              excludeFromBackup: Bool = false) async throws -> MiraClip {
+                              excludeFromBackup: Bool = true) async throws -> MiraClip {
         let asset = AVURLAsset(url: source)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {
             throw MiraError.invalid("This file has no video.")
@@ -102,27 +144,31 @@ struct MiraReelMedia {
         return clip
     }
 
-    static func cutRange(for clip: MiraClip, seconds: Int, in sourceRange: CMTimeRange) throws -> CMTimeRange {
+    static func cutRange(
+        for clip: MiraClip, seconds: Int, trimStart: Double? = nil, trimDuration: Double? = nil,
+        in sourceRange: CMTimeRange
+    ) throws -> CMTimeRange {
         let planned = CMTime(seconds: Double(seconds), preferredTimescale: 600)
-        let available = clip.photoTrim?.duration ?? sourceRange.duration.seconds
-        guard planned.seconds > 0, available.isFinite, available > 0, available + 0.05 >= planned.seconds,
+        let effectiveDuration = trimDuration ?? clip.photoTrim?.duration ?? sourceRange.duration.seconds
+        guard planned.seconds > 0, effectiveDuration.isFinite, effectiveDuration > 0,
+            effectiveDuration + 0.05 >= planned.seconds,
             sourceRange.duration.seconds.isFinite, sourceRange.duration.seconds > 0,
             sourceRange.duration.seconds + 0.05 >= planned.seconds else {
             throw MiraError.invalid("\(clip.name) is too short for its shot.")
         }
         let duration = CMTimeMinimum(sourceRange.duration,
-            CMTimeMinimum(planned, CMTime(seconds: available, preferredTimescale: 600)))
-        let trimStart = clip.photoTrim?.start ?? 0
+            CMTimeMinimum(planned, CMTime(seconds: effectiveDuration, preferredTimescale: 600)))
+        let effectiveStart = trimStart ?? clip.photoTrim?.start ?? 0
         let offset = CMTimeMinimum(sourceRange.duration - duration,
-            CMTime(seconds: trimStart.isFinite ? max(0, trimStart) : 0, preferredTimescale: 600))
+            CMTime(seconds: effectiveStart.isFinite ? max(0, effectiveStart) : 0, preferredTimescale: 600))
         return CMTimeRange(start: sourceRange.start + offset, duration: duration)
     }
 
     @MainActor func render(_ recipe: MiraRenderRecipe) async throws -> MiraReelExport {
         let composition = AVMutableComposition()
-        guard let video = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
-            let audio = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+        guard let video = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
         else { throw MiraError.invalid("Mira could not set up the Reel.") }
+        var audio: AVMutableCompositionTrack?
         var cursor = CMTime.zero
         var instructions: [AVMutableVideoCompositionInstruction] = []
         var overlays: [(String, CMTimeRange)] = []
@@ -140,13 +186,22 @@ struct MiraReelMedia {
                 throw MiraError.invalid("Mira cannot read \(cut.clip.name). Pick that clip again.")
             }
             let sourceRange = try await source.load(.timeRange)
-            let range = try Self.cutRange(for: cut.clip, seconds: cut.seconds, in: sourceRange)
+            let range = try Self.cutRange(
+                for: cut.clip, seconds: cut.seconds,
+                trimStart: cut.trimStart, trimDuration: cut.trimDuration,
+                in: sourceRange)
             let duration = range.duration
             try video.insertTimeRange(range, of: source, at: cursor)
-            if let sourceAudio = try await asset.loadTracks(withMediaType: .audio).first {
+            if cut.muteOriginalAudio != true,
+               let sourceAudio = try await asset.loadTracks(withMediaType: .audio).first {
                 let audioRange = try await sourceAudio.load(.timeRange).intersection(range)
                 if !audioRange.isEmpty, audioRange.isValid {
-                    try audio.insertTimeRange(audioRange, of: sourceAudio, at: cursor + (audioRange.start - range.start))
+                    if audio == nil {
+                        audio = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+                    }
+                    if let audio {
+                        try audio.insertTimeRange(audioRange, of: sourceAudio, at: cursor + (audioRange.start - range.start))
+                    }
                 }
             }
             let instruction = AVMutableVideoCompositionInstruction()
@@ -161,14 +216,30 @@ struct MiraReelMedia {
             cursor = cursor + duration
         }
         guard cursor.seconds > 0 else { throw MiraError.invalid("Add a clip to every shot first.") }
+        if let voiceover = recipe.voiceover {
+            let voAsset = AVURLAsset(url: url(for: voiceover))
+            if let voSource = try? await voAsset.loadTracks(withMediaType: .audio).first,
+               let voTrack = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
+                let voRange = try await voSource.load(.timeRange)
+                let clippedDuration = CMTimeMinimum(voRange.duration, cursor)
+                if clippedDuration.seconds > 0 {
+                    try voTrack.insertTimeRange(
+                        CMTimeRange(start: voRange.start, duration: clippedDuration),
+                        of: voSource, at: .zero)
+                }
+            }
+        }
         let layout = AVMutableVideoComposition()
         layout.renderSize = Self.frameSize
         layout.frameDuration = CMTime(value: 1, timescale: 30)
+        layout.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
+        layout.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
+        layout.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
         layout.instructions = instructions
         layout.animationTool = Self.animationTool(recipe, overlays: overlays, duration: cursor.seconds)
 
         let id = UUID()
-        let output = directory.appendingPathComponent("\(id.uuidString).mp4")
+        var output = directory.appendingPathComponent("\(id.uuidString).mp4")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         guard let exporter = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality)
         else { throw MiraError.invalid("Mira could not start the export.") }
@@ -176,6 +247,9 @@ struct MiraReelMedia {
         exporter.shouldOptimizeForNetworkUse = true
         do {
             try await exporter.export(to: output, as: .mp4)
+            var flags = URLResourceValues()
+            flags.isExcludedFromBackup = true
+            try? output.setResourceValues(flags)
             return MiraReelExport(id: id, recipe: recipe, bytes: try fileBytes(output))
         } catch {
             try? FileManager.default.removeItem(at: output)
@@ -223,7 +297,7 @@ struct MiraReelMedia {
             addText(text, to: root, region: CGRect(x: 112, y: 670, width: 856, height: 340),
                 font: 60, from: range.start.seconds, until: range.end.seconds, duration: duration)
         }
-        addText(recipe.extraText, to: root, region: CGRect(x: 112, y: 246, width: 856, height: 375),
+        addText(recipe.extraText, to: root, region: CGRect(x: 90, y: 440, width: 780, height: 320),
             font: 60, from: 0, until: duration, duration: duration)
         return AVVideoCompositionCoreAnimationTool(postProcessingAsVideoLayer: video, in: root)
     }
@@ -261,7 +335,7 @@ struct MiraReelMedia {
         let vertical: CGFloat = 22
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
-        paragraph.lineBreakMode = .byCharWrapping
+        paragraph.lineBreakMode = .byWordWrapping
         let bounds = CGSize(width: size.width - 2 * horizontal, height: .greatestFiniteMagnitude)
         var fontSize = font
         var attributed = NSAttributedString()

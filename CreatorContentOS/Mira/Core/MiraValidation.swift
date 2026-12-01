@@ -84,8 +84,12 @@ enum MiraValidation {
                 try require(
                     script.durationSeconds <= input.constraints.reelSeconds + 5,
                     "Script is longer than the target Reel.")
-                let words = (script.hook + " " + script.spoken).split(whereSeparator: { $0.isWhitespace })
-                    .count
+                let trimmedHook = script.hook.trimmingCharacters(in: .whitespacesAndNewlines)
+                let trimmedSpoken = script.spoken.trimmingCharacters(in: .whitespacesAndNewlines)
+                let dialogue = trimmedSpoken.hasPrefix(trimmedHook)
+                    ? trimmedSpoken
+                    : [trimmedHook, trimmedSpoken].filter { !$0.isEmpty }.joined(separator: " ")
+                let words = dialogue.split(whereSeparator: { $0.isWhitespace }).count
                 try require(
                     Double(words) / Double(script.durationSeconds) <= 3.4,
                     "The script is too dense to speak comfortably.")

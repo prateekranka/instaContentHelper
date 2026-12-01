@@ -39,14 +39,17 @@ struct MiraConstraints: Codable, Equatable, Sendable {
         {
             filmingMinutes = number
         }
-        if lower.contains("ghar") || lower.contains("home") || lower.contains("घर") {
+        let explicitHome = lower.contains("ghar") || lower.contains("home") || lower.contains("घर")
+        let gymNegated = lower.contains("cannot") || lower.contains("can't") || lower.contains("not at the gym")
+            || lower.contains("no gym") || lower.contains("gym nahi") || lower.contains("not gym")
+        if lower.contains("gym") && !gymNegated && !explicitHome {
+            location = "Gym"
+        }
+        if explicitHome {
             location = "Home"
         }
         if lower.contains("kitchen") || lower.contains("रसोई") { location = "Kitchen at home" }
         if lower.contains("outside") || lower.contains("outdoor") || lower.contains("park") { location = "Outside" }
-        if lower.contains("gym") && !lower.contains("cannot") && !lower.contains("can't") {
-            location = "Gym"
-        }
         if lower.contains("no tripod") || lower.contains("tripod nahi") {
             equipment = "Phone on a stable shelf or table; no tripod"
         }
@@ -466,7 +469,7 @@ struct MiraProject: Codable, Equatable, Identifiable, Sendable {
             throw MiraError.invalid("Resolve the proposed conflicts before applying this plan.")
         }
         if let board = output.storyboard {
-            guard let current = script, board.sourceScriptID == current.id,
+            guard let current = output.script ?? script, board.sourceScriptID == current.id,
                 board.requirementsRevision == effectiveBriefRevision
             else {
                 throw MiraError.invalid(
@@ -480,19 +483,16 @@ struct MiraProject: Codable, Equatable, Identifiable, Sendable {
                 ideas.append(idea)
             }
         }
+        var newScriptID: UUID?
         if var script = output.script {
             script.id = UUID()
+            newScriptID = script.id
             scripts.append(script)
             activeScriptID = script.id
             approvedScriptID = nil
         }
-        if let board = output.storyboard {
-            guard let current = script, board.sourceScriptID == current.id,
-                board.requirementsRevision == effectiveBriefRevision
-            else {
-                throw MiraError.invalid(
-                    "Shot list belongs to an older script or brief. Generate an updated proposal.")
-            }
+        if var board = output.storyboard {
+            if let newScriptID { board.sourceScriptID = newScriptID }
             installStoryboard(board)
         }
         if let brief = output.brief, let next = briefState.handle(.extracted(brief)) {

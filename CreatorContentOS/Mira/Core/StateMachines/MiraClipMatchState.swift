@@ -98,6 +98,7 @@ enum MiraClipMatchState {
         for (row, column) in pairs {
             let shot = orderedShots[fewerShots ? row : column].element
             let clip = orderedClips[fewerShots ? column : row].element
+            guard clip.seconds + 0.05 >= Double(shot.editedSeconds) else { continue }
             plan.assignments[shot.id] = clip.id
         }
     }

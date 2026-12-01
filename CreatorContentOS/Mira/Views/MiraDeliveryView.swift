@@ -1,4 +1,6 @@
+import AVFoundation
 import AVKit
+import Observation
 import PhotosUI
 import SwiftUI
 
@@ -58,6 +60,9 @@ struct MiraDeliveryView: View {
                 preview = export
             }
         }
+        .onChange(of: store.project(projectID)?.deliveryCaption) { _, _ in
+            copied = false
+        }
         .fullScreenCover(item: $preview) { export in
             MiraReelPreview(url: media.url(for: export))
         }
@@ -109,8 +114,31 @@ struct MiraDeliveryView: View {
                 store.joinFoundClips(projectID, boardID: board.id) { recipe in try await media.render(recipe) }
             })
             .id(board.id)
+        let voiceoverLines = board.shots.filter { $0.voiceover && !$0.words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if !voiceoverLines.isEmpty {
+            MiraVoiceoverCard(
+                lines: voiceoverLines.map(\.words),
+                saved: record.plans[board.id]?.voiceover,
+                media: media,
+                disabled: store.isRenderingReel(projectID) || store.isUpdatingDelivery(projectID),
+                onSave: { store.saveVoiceover($0, in: projectID, boardID: board.id) },
+                onError: { store.reportError($0) }
+            )
+        }
         if !hasFinderPlan {
             manualClips(project, board: board, match: match, join: join)
+        } else {
+            if store.deliveryDeal(for: project) == nil {
+                let available = store.deals.filter { $0.tracker.postedAt == nil }
+                if !available.isEmpty && !project.deliveryRecord.clips.isEmpty {
+                    Menu("Link a brand deal") {
+                        ForEach(available) { deal in
+                            Button(deal.terms.title) { store.linkDeliveryDeal(deal.id, to: projectID) }
+                        }
+                    }
+                }
+            }
+            caption(project.deliveryCaption)
         }
     }
 
@@ -276,7 +304,13 @@ struct MiraDeliveryView: View {
         deliveryButton(share, prominent: project.delivery?.sharedExportID != export.id)
             .disabled(store.isUpdatingDelivery(projectID))
             .accessibilityIdentifier("mira.delivery.instagram")
-        Text("Mira copies your caption. Choose Instagram in the share sheet, then post in Instagram.")
+        Button("Save & open Instagram") {
+            saveAndOpenInstagram(project: project, export: export)
+        }
+        .buttonStyle(.bordered)
+        .disabled(store.isUpdatingDelivery(projectID) || savingPhotos)
+        .accessibilityIdentifier("mira.delivery.saveAndOpenInstagram")
+        Text("Mira copies your caption. Choose Instagram in the share sheet, or save to Photos and open Instagram.")
             .font(.footnote).foregroundStyle(.secondary)
         if project.delivery?.sharedExportID == export.id {
             Button("Open Instagram") {
@@ -420,6 +454,32 @@ struct MiraDeliveryView: View {
     }
     #endif
 
+    private func saveAndOpenInstagram(project: MiraProject, export: MiraReelExport) {
+        UIPasteboard.general.string = project.deliveryCaption
+        copied = true
+        savingPhotos = true
+        Task {
+            defer { savingPhotos = false }
+            if savedPhotoID != export.id {
+                do {
+                    try await media.saveToPhotos(export)
+                    savedPhotoID = export.id
+                } catch {
+                    store.reportError(error.localizedDescription)
+                    return
+                }
+            }
+            guard let instagramURL = URL(string: "instagram://app") else { return }
+            openURL(instagramURL) { opened in
+                if opened {
+                    store.recordReelShare(projectID, exportID: export.id)
+                } else {
+                    store.reportError("Instagram is unavailable. Your Reel is saved to Photos.")
+                }
+            }
+        }
+    }
+
     private func saveToPhotos(_ export: MiraReelExport) {
         savingPhotos = true
         Task {
@@ -446,7 +506,13 @@ struct MiraDeliveryView: View {
     private func whatsAppURL(message: String, scheme: String) -> URL? {
         let allowed = CharacterSet(charactersIn: "+0123456789 ()-")
         guard phone.unicodeScalars.allSatisfy({ allowed.contains($0) }) else { return nil }
-        let digits = phone.filter { "0123456789".contains($0) }
+        var digits = phone.filter { "0123456789".contains($0) }
+        while digits.first == "0" { digits.removeFirst() }
+        if digits.count == 10 && !phone.contains("+") {
+            let region = Locale.current.region?.identifier.uppercased()
+            if region == "IN" { digits = "91" + digits }
+            else if region == "US" || region == "CA" { digits = "1" + digits }
+        }
         guard (7...15).contains(digits.count), digits.first != "0" else { return nil }
         var url = URLComponents()
         url.scheme = scheme
@@ -487,6 +553,9 @@ private struct MiraReelPreview: View {
         .foregroundStyle(.white)
         .preferredColorScheme(.dark)
         .task {
+            let audio = AVAudioSession.sharedInstance()
+            try? audio.setCategory(.playback, mode: .moviePlayback)
+            try? audio.setActive(true)
             let playback = AVPlayer(url: url)
             player = playback
             playback.play()
@@ -503,4 +572,131 @@ private struct MiraReelShareSheet: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+@MainActor @Observable
+private final class MiraVoiceoverRecorder {
+    private(set) var isRecording = false
+    private(set) var elapsed = 0
+    private var recorder: AVAudioRecorder?
+    private var activeURL: URL?
+    private var timer: Task<Void, Never>?
+
+    func start() async throws {
+        guard !isRecording else { return }
+        let allowed = await AVAudioApplication.requestRecordPermission()
+        guard allowed else {
+            throw MiraError.invalid("Allow microphone access in Settings to record your voiceover.")
+        }
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playAndRecord, mode: .spokenAudio, options: [.defaultToSpeaker])
+        try session.setActive(true)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("mira-vo-\(UUID().uuidString).m4a")
+        let settings: [String: Any] = [
+            AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+            AVSampleRateKey: 44_100,
+            AVNumberOfChannelsKey: 1,
+            AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
+        ]
+        let audioRecorder = try AVAudioRecorder(url: url, settings: settings)
+        guard audioRecorder.record() else {
+            throw MiraError.invalid("Could not start recording. Try again.")
+        }
+        recorder = audioRecorder
+        activeURL = url
+        elapsed = 0
+        isRecording = true
+        timer = Task { [weak self] in
+            for second in 1...90 {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                guard let self, self.isRecording else { return }
+                self.elapsed = second
+            }
+            _ = self?.stop()
+        }
+    }
+
+    func stop() -> URL? {
+        timer?.cancel()
+        timer = nil
+        recorder?.stop()
+        recorder = nil
+        isRecording = false
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        let finished = activeURL
+        activeURL = nil
+        return finished
+    }
+}
+
+private struct MiraVoiceoverCard: View {
+    let lines: [String]
+    let saved: MiraVoiceoverClip?
+    let media: MiraReelMedia
+    let disabled: Bool
+    let onSave: (MiraVoiceoverClip?) -> Void
+    let onError: (String) -> Void
+    @State private var recorder = MiraVoiceoverRecorder()
+    @State private var saving = false
+
+    var body: some View {
+        MiraFeedCard {
+            MiraSectionTitle(text: "Voiceover")
+            Text(lines.joined(separator: " "))
+                .font(.body)
+            if recorder.isRecording {
+                Text("Recording · \(recorder.elapsed)s")
+                    .font(.headline.monospacedDigit())
+                Button("Stop recording") { stopAndSave() }
+                    .buttonStyle(MiraPrimaryStyle())
+                    .accessibilityIdentifier("mira.delivery.voiceover.stop")
+            } else if saving {
+                ProgressView("Saving voiceover…")
+            } else {
+                if let saved {
+                    Text("Voiceover ready (\(Int(saved.seconds.rounded())) sec)")
+                        .font(.callout).foregroundStyle(.secondary)
+                    HStack(spacing: 12) {
+                        Button("Record again") { startRecording() }
+                            .buttonStyle(.bordered).controlSize(.large)
+                        Button("Remove", role: .destructive) { onSave(nil) }
+                            .buttonStyle(.bordered).controlSize(.large)
+                    }
+                    .disabled(disabled)
+                } else {
+                    Button("Record voiceover") { startRecording() }
+                        .buttonStyle(.bordered).controlSize(.large)
+                        .disabled(disabled)
+                        .accessibilityIdentifier("mira.delivery.voiceover.record")
+                }
+            }
+        }
+        .onDisappear {
+            if let leftover = recorder.stop() { try? FileManager.default.removeItem(at: leftover) }
+        }
+    }
+
+    private func startRecording() {
+        Task {
+            do { try await recorder.start() }
+            catch { onError(error.localizedDescription) }
+        }
+    }
+
+    private func stopAndSave() {
+        guard let url = recorder.stop() else { return }
+        saving = true
+        Task {
+            defer {
+                saving = false
+                try? FileManager.default.removeItem(at: url)
+            }
+            do {
+                let clip = try await media.copyVoiceover(url)
+                onSave(clip)
+            } catch {
+                onError(error.localizedDescription)
+            }
+        }
+    }
 }

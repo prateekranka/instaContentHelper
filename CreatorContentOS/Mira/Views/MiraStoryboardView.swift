@@ -219,7 +219,10 @@ struct MiraShootingView: View {
                     shot: shot, number: index + 1,
                     picture: store.picture(in: project, boardID: board.id, shotID: shot.id),
                     source: (project.id, board.id))
-                Text(index == 0 ? "Say your opening line" : (index == board.shots.count - 1 ? "Say your last line" : "Say the next part"))
+                let hasSpokenLine = !shot.voiceover && !shot.words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                Text(hasSpokenLine
+                    ? (index == 0 ? "Say your opening line" : (index == board.shots.count - 1 ? "Say your last line" : "Say the next part"))
+                    : (shot.voiceover ? "Film this shot (add voiceover later)" : shot.purpose))
                     .font(.title.bold())
                 Text("Film for about \(shot.recordingSeconds) seconds").monospacedDigit()
                 MiraShotDetails(shot: shot)
@@ -279,8 +282,9 @@ struct MiraShootingView: View {
                 } else if let project = store.project(projectID), project.canFilm,
                     let board = project.storyboard, board.shots.indices.contains(cameraIndex) {
                     let shot = board.shots[cameraIndex]
+                    let cameraLanguage = project.script.flatMap { MiraLanguage(rawValue: $0.language) } ?? store.document.profile.language
                     MiraCameraView(
-                        shot: shot, index: cameraIndex, total: board.shots.count, language: store.document.profile.language,
+                        shot: shot, index: cameraIndex, total: board.shots.count, language: cameraLanguage,
                         projectID: projectID, boardID: board.id, store: store, media: media,
                         photoCopyFailed: photoCopyFailed,
                         onClose: { showingCamera = false }, onAdvance: advanceCamera
