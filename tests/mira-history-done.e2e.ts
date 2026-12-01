@@ -104,8 +104,8 @@ test('E6 denied notifications leave a dismissible photos-only card and only new 
   await historyFixture({ begin: true, done: { posts: 126, reels: 0 } });
   await launchHistory(device, screen, session);
   const reason = historyControl(screen, 'notification.reason');
-  await scrollToControl(screen, reason);
   await expect(reason).toHaveCount(1);
+  await expect(reason).toBeVisible();
   await expect(reason).toHaveText('Allow notifications so Mira can tell you when she’s done.');
   await app.screenshot('e6-notification-consent-reason');
   await allowHistory(screen);
