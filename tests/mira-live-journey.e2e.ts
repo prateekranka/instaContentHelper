@@ -317,6 +317,66 @@ test('Smoke checks Home insights', {
   await checkHomeInsights(app, screen);
 });
 
+test('TF1 live Home shows insights, three unfinished Reels, See all and What worked in order', {
+  tags: ['@home', '@tf1', '@core', '@phone-only'],
+}, async ({ app, screen, device }) => {
+  await device.openApp('com.prateekranka.creatorcontenthelper', {
+    relaunch: true, launchArguments: ['-MCO_QA_DISABLE_DAILY_NOTE', '1'],
+  });
+  await waitForMobileApp(screen);
+  const verification = await dialogByText(screen, /Apple.Account Verification/);
+  if (await verification.isVisible()) {
+    await verification.getByRole('button', 'Not Now', { exact: true }).tap();
+  }
+  await root(screen, 'Home');
+  const progress = text(screen, "How you're doing");
+  await expect(progress).toBeVisible();
+  await app.screenshot('home-how-youre-doing');
+
+  const inProgress = screen.getByTestId('mira.home.inProgress');
+  const seeAll = screen.getByTestId('mira.home.seeAll');
+  const whatWorked = text(screen, 'What worked');
+  const sections = [
+    { label: 'how-youre-doing', control: progress },
+    { label: 'in-progress', control: inProgress },
+    { label: 'see-all', control: seeAll },
+    { label: 'what-worked', control: whatWorked },
+  ];
+  const ask = await screen.getByTestId('mira.ask.home', { visible: true }).boundingBox();
+  const feed = await (await mobileScrollViews(screen)).filter({ has: progress }).boundingBox();
+  if (!ask || !feed) throw new Error('The Home feed or Ask Mira bar has no bounds.');
+  const top = feed.y;
+  const bottom = Math.min(feed.y + feed.height, ask.y) - 20;
+  const center = feed.x + feed.width / 2;
+  const observed = new Set<string>();
+  const titles = new Set<string>();
+  const continueButton = screen.getByTestId('mira.today.continue');
+  const cards = screen.getByRole('listitem').filter({ has: continueButton });
+
+  for (let page = 0; page < 18 && !observed.has('what-worked'); page += 1) {
+    for (const { label, control } of sections) {
+      if (observed.has(label) || await control.count() !== 1) continue;
+      const frame = await control.boundingBox();
+      if (!frame || frame.y < top || frame.y + frame.height > bottom) continue;
+      observed.add(label);
+      if (label !== 'how-youre-doing') await app.screenshot('home-' + label);
+    }
+    for (const card of await cards.all()) {
+      const frame = await card.getByTestId('mira.today.continue').boundingBox();
+      if (!frame || frame.y + frame.height / 2 < top || frame.y + frame.height / 2 > bottom) continue;
+      const title = await card.textContent();
+      expect(title).toBeTruthy();
+      titles.add(title!);
+    }
+    if (!observed.has('what-worked')) {
+      const stride = (bottom - top) * 0.15;
+      await screen.swipe({ from: { x: center, y: bottom }, to: { x: center, y: bottom - stride } });
+    }
+  }
+  expect([...observed]).toEqual(sections.map(section => section.label));
+  expect(titles.size).toBe(3);
+});
+
 async function captureE1Plan(app: App, screen: Screen) {
   const aiPictures = /^AI picture for shot [1-5]$/;
   const step = screen.getByTestId('mira.task.step');
