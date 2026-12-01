@@ -210,6 +210,7 @@ struct MiraProfileView: View {
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         MiraPage {
+            MiraHistoryRows(surface: .profile)
             lookSetting
             Divider()
             Text(
@@ -228,7 +229,7 @@ struct MiraProfileView: View {
             MiraField(title: "Things you would not say", text: field(\.avoid))
             Toggle("I usually film alone", isOn: field(\.solo))
             MiraField(title: "Optional real captions or spoken samples", text: field(\.samples))
-            Text("Mira uses the context you provide here to write like you. Instagram connects only if you choose it, and only to read your insights.")
+            Text("Mira uses what you share here to write like you.")
                 .font(
                     .footnote)
             Divider()
@@ -259,7 +260,7 @@ struct MiraProfileView: View {
             .buttonStyle(.plain)
             .foregroundStyle(MiraTheme.ink)
             .accessibilityIdentifier("mira.profile.insights")
-            Text("Mira only reads your insights — it never posts for you.")
+            Text("Connect Instagram to see your numbers. You choose if Mira can learn from your posts.")
                 .font(.footnote).foregroundStyle(MiraTheme.ink.opacity(0.7))
             Divider()
             MiraSectionTitle(text: "Other ways to start")
@@ -294,7 +295,7 @@ struct MiraProfileView: View {
                 ).font(.callout)
             }
             Text(
-                "Mira sends text from your profile and project to its AI partners. It also sends brand notes you confirm. Your voice stays on this phone."
+                "Mira sends text from your profile, projects and confirmed brand notes to its AI partners. When you speak to Mira, your recording stays on this phone."
             ).font(.footnote)
             if !problemReports.files.isEmpty {
                 Divider()

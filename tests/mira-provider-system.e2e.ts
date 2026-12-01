@@ -46,14 +46,14 @@ afterAll(async () => { if (server && server.exitCode === null) server.kill('SIGT
 async function call(
   id: string, action: 'start' | 'status' | 'cancel', provider: string,
   mode = 'ok', consent = true, token: boolean | string = true, jobInput: object = input,
-  pictures?: boolean, creator = creatorID,
+  pictures?: boolean, creator = creatorID, useHistoryGuidance?: boolean,
 ) {
   const response = await fetch(`${base}/mira-generation`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-fixture-provider': provider, 'x-fixture-mode': mode, 'x-fixture-job': id,
       ...(token ? { 'x-mco-device-token': typeof token === 'string' ? token : 'fixture-device-token' } : {}) },
     body: JSON.stringify({ action, id, creatorID: creator, pictures, ...(action === 'start' ? {
-      inputRevision: 1, input: jobInput, ...(consent ? { consentVersion: 1 } : {}),
+      inputRevision: 1, input: jobInput, useHistoryGuidance, ...(consent ? { consentVersion: 1 } : {}),
     } : {}) }),
   });
   return { status: response.status, body: await response.json(), headers: response.headers };
@@ -652,6 +652,37 @@ test('the deployed Mira endpoint generates three Today cards in one parallel run
 });
 
 const pickInput = { ...input, operation: 'pickIdea', request: injection, avoid: [] };
+test('history guidance reaches ideas and words only for the allowed Instagram account', { tags: ['@history'] }, async () => {
+  const words = {
+    ...input, operation: 'script', idea: {
+      id: crypto.randomUUID(), title: 'Breakfast', hook: 'Show breakfast', visual: 'Show the bowl',
+      fit: 'Fits the morning', filmingMinutes: 5, setup: 'A steady shelf',
+    },
+  };
+  const requests = [
+    ['e-history-allowed', pickInput, true, true],
+    ['e-history-allowed', pickInput, undefined, false],
+    ['e-history-allowed', pickInput, false, false],
+    ['e-history-allowed', words, true, true],
+    ['e-history-declined', pickInput, true, false],
+    ['e-history-switched', pickInput, true, false],
+  ] as const;
+  for (const [mode, payload, useHistoryGuidance, allowed] of requests) {
+    const id = crypto.randomUUID();
+    const before = (await observations()).calls.length;
+    expect((await call(id, 'start', 'openai', mode, true, true, payload, undefined, creatorID, useHistoryGuidance)).status).toBe(200);
+    expect((await call(id, 'status', 'openai', mode)).body.job.state).toBe('succeeded');
+    const dispatched = (await observations()).calls.slice(before);
+    expect(dispatched).toHaveLength(1);
+    const messages = dispatched[0].payload?.messages as { role: string; content: string }[];
+    const detail = JSON.parse(messages[1].content);
+    expect(detail.operation).toBe(payload.operation);
+    expect(detail.whatWorksForYou).toEqual(allowed ? ['Open on the finished dish.'] : undefined);
+    expect(messages[1].content).not.toContain('Fixture private example');
+    expect(messages[1].content).not.toContain('instagram.com/p/fixture/');
+  }
+});
+
 const phaseERequests = { ...phaseEInputs, pickIdea: pickInput };
 const phaseEOperations = Object.keys(phaseERequests) as (keyof typeof phaseERequests)[];
 

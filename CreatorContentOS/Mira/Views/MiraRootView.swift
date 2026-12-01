@@ -137,6 +137,15 @@ struct MiraRootView: View {
                 else { await store.flush() }
             }
         }
+        .modifier(historyScope)
+    }
+
+    private var historyScope: MiraHistoryScope {
+        let libraryReady = if case .loaded = store.library { true } else { false }
+        let canPrompt = libraryReady && sheet == nil && !services.isAIConsentSheetPresented
+            && store.location.tab == .home && store.location.path(.home).isEmpty
+        let niche = store.document.brandDoc?.pillars.joined(separator: ", ") ?? store.document.profile.themes
+        return MiraHistoryScope(canPrompt: canPrompt, niche: niche, language: store.document.profile.language)
     }
     @ViewBuilder private var libraryContent: some View {
         switch store.library {
@@ -1096,6 +1105,7 @@ struct MiraTodayHome: View {
             dealCards(deals)
         }
         consentRecovery
+        MiraHistoryRows(surface: .home)
         if store.pickState == .idle { insights }
     }
 

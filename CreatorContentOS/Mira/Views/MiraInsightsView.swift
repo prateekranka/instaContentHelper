@@ -7,9 +7,17 @@ import SwiftUI
 struct MiraInsightsView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.webAuthenticationSession) private var webAuth
+    @Environment(\.miraHistory) private var history
 
     var compact = false
-    @State private var state = MiraInsightsState.unopened
+    let reconnectForHistory: Bool
+    @State private var state: MiraInsightsState
+
+    init(compact: Bool = false, reconnectForHistory: Bool = false) {
+        self.compact = compact
+        self.reconnectForHistory = reconnectForHistory
+        _state = State(initialValue: reconnectForHistory ? .loaded(.permissionNeeded) : .unopened)
+    }
 
     var body: some View {
         Group {
@@ -29,7 +37,9 @@ struct MiraInsightsView: View {
                 fullPage
             }
         }
-        .task(id: liveSession?.deviceInstallationID) { await load() }
+        .task(id: liveSession?.deviceInstallationID) {
+            if !reconnectForHistory { await load() }
+        }
     }
 
     private var homeReport: InstagramInsightsReport? {
@@ -71,7 +81,11 @@ struct MiraInsightsView: View {
         case .connectedPersonal:
             info("Insights need a Professional account", "Switch your Instagram to a Creator or Business account to see your numbers here.")
         case .permissionNeeded:
-            info("Permission needed", "Let Mira read your numbers when you connect Instagram.")
+            if reconnectForHistory {
+                info("Reconnect Instagram", "Review what Instagram lets Mira read.")
+            } else {
+                info("Permission needed", "Let Mira read your numbers when you connect Instagram.")
+            }
             if case .loaded = state {
                 Button(state.nextAction.title) { Task { await connect() } }
                     .buttonStyle(MiraPrimaryStyle())
@@ -230,6 +244,7 @@ struct MiraInsightsView: View {
                 .connect(code: code, redirectURI: InstagramOAuth.redirectURI ?? "")
             guard transition(.connected(attempt)) else { return }
             await fetch(session, attempt: attempt)
+            await history?.refresh()
         } catch let error as MiraError {
             transition(.failed(attempt, error.localizedDescription))
         } catch {

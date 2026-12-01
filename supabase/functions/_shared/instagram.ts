@@ -213,7 +213,7 @@ export function pickInstagramAccount(
 
 // MARK: - Graph API I/O (thin wrappers; not unit-tested)
 
-const GRAPH = `https://graph.facebook.com/${Deno.env.get("INSTAGRAM_GRAPH_VERSION") ?? "v24.0"}`;
+export const GRAPH = `https://graph.facebook.com/${Deno.env.get("INSTAGRAM_GRAPH_VERSION") ?? "v24.0"}`;
 
 export class InstagramPermissionError extends Error {}
 

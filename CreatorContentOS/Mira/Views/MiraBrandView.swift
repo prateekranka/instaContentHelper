@@ -30,7 +30,9 @@ struct MiraBrandView<Library: View>: View {
                 document
                 switch store.brandDocumentState {
                 case .reviewing: EmptyView()
-                case .empty, .confirmed: library
+                case .empty, .confirmed:
+                    MiraHistoryRows(surface: .brand)
+                    library
                 }
             }.miraBottomAction {
                 if case .reviewing(let draft) = store.brandDocumentState {

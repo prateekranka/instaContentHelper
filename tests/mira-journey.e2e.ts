@@ -2431,3 +2431,360 @@ test('E5 What worked asks before sharing a post and declining leaves Home withou
   await expect(screen.getByTestId('mira.pick.make')).not.toBeAttached();
   expect((await e5Fixture()).picks).toEqual([]);
 });
+
+const historyControl = (screen: Screen, id: string) => screen.getByTestId(`mira.history.${id}`);
+const historyTags = ['@history', '@core'];
+const historyLaunchArguments = ['-MCO_QA_HISTORY', '1'];
+const historyWatchArguments = [...historyLaunchArguments, '-MCO_QA_HISTORY_SPEECH_DENIED', '1'];
+const historyCreatorID = 'E6000000-0000-4000-8000-000000000001';
+const historyConnectionVersion = '2026-11-30T00:00:00Z';
+const firstHistoryPoint = 'Show the full exercise in the first shot.';
+const revisedHistoryPoint = 'Start with one close-up of the movement.';
+
+async function historyFixture(update: {
+  begin?: boolean; missingComments?: boolean; suggestPool?: boolean; suggest?: boolean; finish?: boolean; release?: boolean;
+  declineUnavailable?: boolean; restoreDecline?: boolean; concurrentEdit?: boolean;
+  watch?: { total: number; failIndex?: number; holdIndex?: number; retryIndex?: number };
+} = {}) {
+  const address = process.env.MIRA_D2_FIXTURE_CONTROL;
+  if (!address || !process.env.MIRA_E2E_D2_ENDPOINT) throw new Error('Set both D2 fixture endpoints for E6.');
+  const response = await fetch(`${address}/control`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scenario: 'E6', ...update }),
+  });
+  expect(response.ok).toBe(true);
+  return await response.json() as {
+    state: {
+      decision: string; stage: string | null; commentsMissing: boolean; revision: number; poolPending: boolean;
+      watchProcessed?: number; watchTotal?: number;
+    };
+    requests: { action: string; index?: number; text?: string; revision?: number }[];
+    runStarts: number; providerBatches: number; commentReads: number;
+    watch: null | {
+      next: number[]; downloads: number[]; interrupted: number[]; inFlight: number; maxInFlight: number;
+      submissions: { index: number; frameCount: number; validFrames: number; distinctFrames: number;
+        hasTranscript: boolean; shapeValid: boolean }[];
+    };
+  };
+}
+
+async function allowHistory(screen: Screen) {
+  await expect(historyControl(screen, 'consent')).toHaveCount(1);
+  const allow = historyControl(screen, 'allow');
+  await expect(allow).toHaveCount(1);
+  await allow.tap();
+}
+
+async function openHistoryProfile(screen: Screen) {
+  const profile = screen.getByTestId('mira.fixture.profile');
+  await expect(profile).toHaveCount(1);
+  await profile.tap();
+}
+
+async function openHistorySummary(screen: Screen) {
+  const summary = historyControl(screen, 'profile.summary');
+  await expect(summary).toHaveCount(1);
+  await tap(screen, summary);
+  await expect(historyControl(screen, 'summary')).toBeVisible();
+}
+
+test('E6 allows post history, shows progress in both places and opens the finished summary after relaunch', { tags: historyTags, video: 'on' }, async ({ app, screen, device }) => {
+  await historyFixture({ begin: true });
+  await launchMira(app, screen, device, false, historyLaunchArguments);
+  await expect(historyControl(screen, 'allow')).toBeVisible();
+  await expect(historyControl(screen, 'disclosure')).toHaveText(
+    'Mira sends captions, comment text, numbers, a few pictures from Reels, and the words spoken in them to OpenAI.',
+  );
+  await expect(historyControl(screen, 'localMedia')).toHaveText('The video and sound stay on your phone.');
+  expect(await historyFixture()).toMatchObject({ runStarts: 0, providerBatches: 0 });
+  await app.screenshot('e6-history-consent');
+  await allowHistory(screen);
+  await expect(historyControl(screen, 'consent')).not.toBeAttached();
+  const progress = historyControl(screen, 'home.progress');
+  await expect(progress).toHaveCount(1);
+  await scrollToControl(screen, progress);
+  await expect(progress).toHaveText('Mira is reading your posts… 40 of 212');
+  await app.screenshot('e6-history-home-progress');
+  await openHistoryProfile(screen);
+  await expect(historyControl(screen, 'profile.progress')).toHaveText('Mira is reading your posts… 40 of 212');
+  await app.screenshot('e6-history-profile-progress');
+  await device.closeApp();
+  expect(await historyFixture({ finish: true })).toMatchObject({
+    state: { decision: 'allowed', stage: 'complete' }, runStarts: 1, providerBatches: 1,
+  });
+  await launchMira(app, screen, device, false, historyLaunchArguments);
+  await openHistoryProfile(screen);
+  await openHistorySummary(screen);
+  await expect(historyControl(screen, 'point.1')).toHaveText(firstHistoryPoint);
+  await expect(historyControl(screen, 'example.1')).toHaveAccessibleName('My first sled push');
+  await expect(historyControl(screen, 'reconnect')).not.toBeAttached();
+  await app.screenshot('e6-history-summary');
+  const lastExample = historyControl(screen, 'example.3');
+  await scrollToControl(screen, lastExample);
+  await expect(lastExample).toHaveAccessibleName('Three rounds at the gym');
+});
+
+test('E6 Not now sends only the consent decision and Home stays usable', { tags: historyTags }, async ({ app, screen, device }) => {
+  await historyFixture({ begin: true });
+  await launchMira(app, screen, device, false, historyLaunchArguments);
+  const notNow = historyControl(screen, 'notNow');
+  await expect(notNow).toHaveCount(1);
+  await notNow.tap();
+  await expect(historyControl(screen, 'consent')).not.toBeAttached();
+  await expect(makeToday(screen)).toBeEnabled();
+  const statusRequests = (await historyFixture()).requests.filter(request => request.action === 'status').length;
+  await launchMira(app, screen, device, false, historyLaunchArguments);
+  await expect(makeToday(screen)).toBeEnabled();
+  await expect.poll(async () => (await historyFixture()).requests.filter(request => request.action === 'status').length)
+    .toBeGreaterThan(statusRequests);
+  await expect(historyControl(screen, 'consent')).not.toBeAttached();
+  await expect(historyControl(screen, 'home.progress')).not.toBeAttached();
+  const result = await historyFixture();
+  expect(result).toMatchObject({ state: { decision: 'declined', stage: null }, runStarts: 0, providerBatches: 0, commentReads: 0 });
+  expect(result.requests.filter(request => request.action !== 'status')).toEqual([
+    { action: 'decline', creatorID: historyCreatorID, connectionVersion: historyConnectionVersion },
+  ]);
+  await app.screenshot('e6-history-declined-home');
+});
+
+test('E6 history with missing comments shows the reconnect prompt and the summary', { tags: historyTags }, async ({ app, screen, device }) => {
+  await historyFixture({ begin: true, missingComments: true });
+  await launchMira(app, screen, device, false, historyLaunchArguments);
+  await allowHistory(screen);
+  await expect(historyControl(screen, 'consent')).not.toBeAttached();
+  expect(await historyFixture({ finish: true })).toMatchObject({
+    state: { stage: 'complete', commentsMissing: true }, runStarts: 1, providerBatches: 1, commentReads: 0,
+  });
+  await launchMira(app, screen, device, false, historyLaunchArguments);
+  await openHistoryProfile(screen);
+  const reconnect = historyControl(screen, 'reconnect');
+  await expect(reconnect).toHaveCount(1);
+  await scrollToControl(screen, reconnect);
+  await expect(reconnect).toBeEnabled();
+  await app.screenshot('e6-history-reconnect');
+  await tap(screen, reconnect);
+  const reconnectAction = screen.getByRole('button', 'Connect again', { exact: true, visible: true });
+  await expect(reconnectAction).toHaveCount(1);
+  await expect(reconnectAction).toBeEnabled();
+  const back = screen.getByTestId('BackButton', { visible: true });
+  await expect(back).toHaveCount(1);
+  await back.tap();
+  await openHistorySummary(screen);
+  await expect(historyControl(screen, 'point.1')).toHaveText(firstHistoryPoint);
+});
+
+async function selectFirstHistoryPoint(screen: Screen) {
+  const change = historyControl(screen, 'change.1');
+  await expect(change).toHaveCount(1);
+  await tap(screen, change);
+  const ask = historyControl(screen, 'ask');
+  await expect(ask).toHaveCount(1);
+  return ask;
+}
+
+async function reviewHistoryDraft(screen: Screen) {
+  const send = screen.getByRole('button', 'Send to Mira', { exact: true, visible: true });
+  await expect(send).toHaveCount(1);
+  await send.tap();
+}
+
+test('E6 Change this saves an Ask Mira correction and keeps the example after relaunch', { tags: historyTags, video: 'on' }, async ({ app, screen, device }) => {
+  await historyFixture({ begin: true });
+  await launchMira(app, screen, device, false, historyLaunchArguments);
+  await allowHistory(screen);
+  await expect(historyControl(screen, 'consent')).not.toBeAttached();
+  await historyFixture({ finish: true });
+  await launchMira(app, screen, device, false, historyLaunchArguments);
+  await openHistoryProfile(screen);
+  await openHistorySummary(screen);
+  await expect(historyControl(screen, 'point.1')).toHaveText(firstHistoryPoint);
+  const choose = historyControl(screen, 'chooseChange');
+  await expect(choose).toHaveCount(1);
+  await tap(screen, choose);
+  await app.screenshot('e6-history-choose-point');
+  const ask = await selectFirstHistoryPoint(screen);
+  await fillText(ask, revisedHistoryPoint);
+  await app.screenshot('e6-history-edit-point');
+  await reviewHistoryDraft(screen);
+  const save = historyControl(screen, 'saveChange');
+  await expect(save).toHaveCount(1);
+  await app.screenshot('e6-history-ask-mira');
+  await save.tap();
+  await expect(historyControl(screen, 'point.1')).toHaveText(revisedHistoryPoint);
+  const result = await historyFixture();
+  expect(result.state.revision).toBe(2);
+  expect(result.requests.filter(request => request.action === 'change')).toEqual([
+    { action: 'change', creatorID: historyCreatorID, connectionVersion: historyConnectionVersion, index: 0, text: revisedHistoryPoint, revision: 1 },
+  ]);
+  await launchMira(app, screen, device, false, historyLaunchArguments);
+  await openHistoryProfile(screen);
+  await openHistorySummary(screen);
+  await expect(historyControl(screen, 'point.1')).toHaveText(revisedHistoryPoint);
+  await expect(historyControl(screen, 'example.1')).toHaveAccessibleName('My first sled push');
+  await app.screenshot('e6-history-correction-saved');
+});
+
+test('E6 approves the suggested accounts with one tap before checking their Reels', { tags: historyTags }, async ({ app, screen, device }) => {
+  await historyFixture({ begin: true, suggestPool: true });
+  await launchMira(app, screen, device, false, historyLaunchArguments);
+  await allowHistory(screen);
+  await expect(historyControl(screen, 'consent')).not.toBeAttached();
+  expect(await historyFixture({ suggest: true })).toMatchObject({ state: { poolPending: true }, providerBatches: 0 });
+  await launchMira(app, screen, device, false, historyLaunchArguments);
+  await openHistoryProfile(screen);
+  const review = historyControl(screen, 'pool');
+  await expect(review).toHaveCount(1);
+  await tap(screen, review);
+  await expect(historyControl(screen, 'pool.title')).toBeVisible();
+  const approve = historyControl(screen, 'pool.approve');
+  await expect(approve).toHaveCount(1);
+  await app.screenshot('e6-history-suggested-accounts');
+  await approve.tap();
+  await expect.poll(async () => (await historyFixture()).state.poolPending).toBe(false);
+  const result = await historyFixture({ finish: true });
+  expect(result.requests.filter(request => request.action === 'approvePool')).toEqual([
+    { action: 'approvePool', creatorID: historyCreatorID, connectionVersion: historyConnectionVersion,
+      handles: ['fixture_stride_training', 'fixture_sled_club'] },
+  ]);
+  expect(result).toMatchObject({ state: { stage: 'complete' }, providerBatches: 1 });
+});
+
+test('E6 phone watcher resumes the interrupted Reel after Mira closes', { tags: historyTags, video: 'on' }, async ({ app, screen, device }) => {
+  await historyFixture({ begin: true, watch: { total: 3, holdIndex: 1 } });
+  await launchMira(app, screen, device, false, historyWatchArguments);
+  await allowHistory(screen);
+  await expect(historyControl(screen, 'consent')).not.toBeAttached();
+  await expect.poll(async () => (await historyFixture()).watch).toMatchObject({
+    inFlight: 1, submissions: [{ index: 0, validFrames: 6 }],
+  });
+  const homeProgress = historyControl(screen, 'home.progress');
+  await expect(homeProgress).toHaveCount(1);
+  await scrollToControl(screen, homeProgress);
+  await expect(homeProgress).toHaveText('Mira is watching your Reels… 1 of 3');
+  await app.screenshot('e6-history-watching-home');
+  await openHistoryProfile(screen);
+  await expect(historyControl(screen, 'profile.progress')).toHaveText('Mira is watching your Reels… 1 of 3');
+  await app.screenshot('e6-history-watching-profile');
+
+  await device.closeApp();
+  await expect.poll(async () => (await historyFixture()).watch).toMatchObject({
+    inFlight: 0, submissions: [{ index: 0 }],
+  });
+  const closed = await historyFixture();
+  expect(closed.state.watchProcessed).toBe(1);
+  expect(closed.watch?.interrupted.length).toBeGreaterThan(0);
+  expect(closed.watch?.interrupted.every(index => index === 1)).toBe(true);
+  const downloadsBeforeRestart = closed.watch?.downloads.length ?? 0;
+  await launchMira(app, screen, device, false, historyWatchArguments);
+  await expect.poll(async () => {
+    const watch = (await historyFixture()).watch;
+    return watch?.inFlight === 1 && watch.downloads.length > downloadsBeforeRestart
+      && watch.downloads.at(-1) === 1;
+  }).toBe(true);
+  await historyFixture({ release: true });
+  await expect.poll(async () => (await historyFixture()).state.stage).toBe('complete');
+  const result = await historyFixture();
+  expect(result).toMatchObject({ runStarts: 1, providerBatches: 1, state: { watchProcessed: 3 } });
+  expect(result.watch?.maxInFlight).toBe(1);
+  for (const positions of [result.watch?.next, result.watch?.downloads]) {
+    expect(positions?.[0]).toBe(0);
+    expect(positions?.at(-1)).toBe(2);
+    expect(positions?.slice(1, -1).length).toBeGreaterThanOrEqual(2);
+    expect(positions?.slice(1, -1).every(index => index === 1)).toBe(true);
+  }
+  expect(result.watch?.submissions.map(item => item.index)).toEqual([0, 1, 2]);
+  await openHistoryProfile(screen);
+  await openHistorySummary(screen);
+  await expect(historyControl(screen, 'point.1')).toHaveText(firstHistoryPoint);
+});
+
+test('E6 phone watcher advances to the next Reel after a failed download', { tags: historyTags }, async ({ app, screen, device }) => {
+  await historyFixture({ begin: true, watch: { total: 2, failIndex: 0 } });
+  await launchMira(app, screen, device, false, historyWatchArguments);
+  await allowHistory(screen);
+  await expect(historyControl(screen, 'consent')).not.toBeAttached();
+  await expect.poll(async () => (await historyFixture()).state.stage).toBe('complete');
+  const result = await historyFixture();
+  expect(result.state.watchProcessed).toBe(2);
+  expect(result.watch).toMatchObject({ next: [0, 1], downloads: [0, 1], maxInFlight: 1 });
+  expect(result.watch?.submissions).toMatchObject([
+    { index: 0, frameCount: 0, hasTranscript: false, shapeValid: true },
+    { index: 1, frameCount: 6, validFrames: 6, shapeValid: true },
+  ]);
+});
+
+test('E6 phone watcher sends only small JPEGs when speech recognition is denied', { tags: historyTags }, async ({ app, screen, device }) => {
+  await historyFixture({ begin: true, watch: { total: 1 } });
+  await launchMira(app, screen, device, false, historyWatchArguments);
+  await allowHistory(screen);
+  await expect(historyControl(screen, 'consent')).not.toBeAttached();
+  await expect.poll(async () => (await historyFixture()).state.stage).toBe('complete');
+  const result = await historyFixture();
+  expect(result.watch).toMatchObject({ next: [0], downloads: [0], maxInFlight: 1 });
+  expect(result.watch?.submissions).toEqual([
+    { index: 0, frameCount: 6, validFrames: 6, distinctFrames: 6, hasTranscript: false, shapeValid: true },
+  ]);
+});
+
+test('E6 retries the same Reel after a temporary CDN error and submits its pictures once', { tags: historyTags }, async ({ app, screen, device }) => {
+  await historyFixture({ begin: true, watch: { total: 1, retryIndex: 0 } });
+  await launchMira(app, screen, device, false, historyWatchArguments);
+  await allowHistory(screen);
+  await expect.poll(async () => (await historyFixture()).state.stage).toBe('complete');
+  const result = await historyFixture();
+  expect(result.watch?.downloads).toEqual([0, 0]);
+  expect(result.watch?.submissions).toEqual([
+    { index: 0, frameCount: 6, validFrames: 6, distinctFrames: 6, hasTranscript: false, shapeValid: true },
+  ]);
+});
+
+test('E6 Not now opens Home while offline and sends her decision once the server returns', { tags: historyTags }, async ({ app, screen, device }) => {
+  await historyFixture({ begin: true, declineUnavailable: true });
+  await launchMira(app, screen, device, false, historyLaunchArguments);
+  const notNow = historyControl(screen, 'notNow');
+  await expect(notNow).toHaveCount(1);
+  await notNow.tap();
+  await expect(historyControl(screen, 'consent')).not.toBeAttached();
+  await expect(makeToday(screen)).toBeEnabled();
+  await expect.poll(async () => (await historyFixture()).requests.some(request => request.action === 'decline')).toBe(true);
+  expect((await historyFixture()).state.decision).toBe('pending');
+  await device.closeApp();
+  await historyFixture({ restoreDecline: true });
+  await launchMira(app, screen, device, false, historyLaunchArguments);
+  await expect.poll(async () => (await historyFixture()).state.decision).toBe('declined');
+  await expect(historyControl(screen, 'consent')).not.toBeAttached();
+  await expect(makeToday(screen)).toBeEnabled();
+  const result = await historyFixture();
+  expect(result.requests.filter(request => !['status', 'decline'].includes(request.action))).toEqual([]);
+  expect(result.runStarts).toBe(0);
+});
+
+test('E6 keeps her correction when another edit reaches the server first', { tags: historyTags }, async ({ app, screen, device }) => {
+  await historyFixture({ begin: true });
+  await launchMira(app, screen, device, false, historyLaunchArguments);
+  await allowHistory(screen);
+  await expect(historyControl(screen, 'consent')).not.toBeAttached();
+  await historyFixture({ finish: true });
+  await launchMira(app, screen, device, false, historyLaunchArguments);
+  await openHistoryProfile(screen);
+  await openHistorySummary(screen);
+  const choose = historyControl(screen, 'chooseChange');
+  await expect(choose).toHaveCount(1);
+  await tap(screen, choose);
+  await fillText(await selectFirstHistoryPoint(screen), revisedHistoryPoint);
+  await reviewHistoryDraft(screen);
+  await historyFixture({ concurrentEdit: true });
+  const save = historyControl(screen, 'saveChange');
+  await expect(save).toHaveCount(1);
+  await save.tap();
+  const ask = await selectFirstHistoryPoint(screen);
+  await expectFieldValue(ask, revisedHistoryPoint);
+  await reviewHistoryDraft(screen);
+  await expect(save).toHaveCount(1);
+  await save.tap();
+  await expect(historyControl(screen, 'point.1')).toHaveText(revisedHistoryPoint);
+  const result = await historyFixture();
+  expect(result.state.revision).toBe(3);
+  expect(result.requests.filter(request => request.action === 'change').map(({ revision, text }) => [revision, text])).toEqual([
+    [1, revisedHistoryPoint], [2, revisedHistoryPoint],
+  ]);
+});

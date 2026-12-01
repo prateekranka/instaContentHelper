@@ -57,12 +57,14 @@ final class MiraDependencies {
             )
         }
         if requiresConsent { try appState.runtime.services.requireAIConsent() }
-        return MiraSupabaseGenerationService(session: session, authorize: { [weak appState] start in
+        return MiraSupabaseGenerationService(session: session, authorize: { [weak appState, weak store] start in
             guard let runtime = appState?.runtime, case .live(let current) = runtime.mode,
                 current.creatorID == session.creatorID, current.workspaceID == session.workspaceID,
                 current.memberID == session.memberID, current.deviceToken == session.deviceToken
             else { throw MiraError.anotherAccount }
             if start { try runtime.services.requireAIConsent() }
+            let permission = store?.document.instagramResultsPermission
+            return start && permission?.creatorID == session.creatorID && permission?.allowed == true
         })
     }
 
@@ -99,7 +101,7 @@ final class MiraDependencies {
 struct MiraSupabaseGenerationService: MiraGenerationService, MiraDealBriefService, MiraDeliveryService, MiraDailyNoteService {
     let session: PairedDeviceSession
     var urlSession: URLSession = .shared
-    var authorize: (@MainActor @Sendable (Bool) throws -> Void)?
+    var authorize: (@MainActor @Sendable (Bool) throws -> Bool)?
     var creatorID: UUID? { authorize == nil ? nil : session.creatorID }
     private struct Request<Input: Encodable>: Encodable {
         var action: String
@@ -109,6 +111,7 @@ struct MiraSupabaseGenerationService: MiraGenerationService, MiraDealBriefServic
         var input: Input?
         var consentVersion: Int?
         var pictures: Bool?
+        var useHistoryGuidance: Bool?
     }
     private struct Response<Reply: Decodable>: Decodable { var job: Reply }
     private struct Failure: Decodable { var error: String? }
@@ -137,7 +140,8 @@ struct MiraSupabaseGenerationService: MiraGenerationService, MiraDealBriefServic
     ) async throws -> MiraJobResponse {
         try await send(Request(
             action: action, id: id, creatorID: session.creatorID, inputRevision: start?.inputRevision,
-            input: start?.input, consentVersion: start == nil ? nil : 1, pictures: pictures))
+            input: start?.input, consentVersion: start == nil ? nil : 1, pictures: pictures,
+            useHistoryGuidance: start.flatMap { [.pickIdea, .script, .reviseScript].contains($0.input.operation) ? true : nil }))
     }
 
     func readDealBrief(_ job: MiraDealBriefJob, start: Bool) async throws -> MiraDealBriefReply {
@@ -183,16 +187,20 @@ struct MiraSupabaseGenerationService: MiraGenerationService, MiraDealBriefServic
         request.setValue("Bearer \(session.publishableKey)", forHTTPHeaderField: "Authorization")
         request.setValue(session.deviceToken, forHTTPHeaderField: "x-mco-device-token")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(body)
+        func authorizedBody() async throws -> Data {
+            var approved = body
+            if try await authorize?(needsConsent) != true { approved.useHistoryGuidance = nil }
+            return try JSONEncoder().encode(approved)
+        }
         let (data, response): (Data, URLResponse)
         do {
-            try await authorize?(needsConsent)
+            request.httpBody = try await authorizedBody()
             try Task.checkCancellation()
             (data, response) = try await urlSession.data(for: request)
         } catch let error as URLError where error.code == .networkConnectionLost && body.action != "cancel" {
             try Task.checkCancellation()
             do {
-                try await authorize?(needsConsent)
+                request.httpBody = try await authorizedBody()
             } catch let consent as AIConsentRequired {
                 guard body.action == "start" else { throw consent }
                 do {
