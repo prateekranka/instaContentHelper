@@ -9,13 +9,18 @@ struct MiraStoryboardView: View {
     var projectID: UUID
     var tab: MiraMainTab
     var onUpdate: () -> Void
+    @Environment(MiraDependencies.self) private var dependencies
     var body: some View {
         if let project = store.project(projectID), let board = project.storyboard {
             VStack(alignment: .leading, spacing: 20) {
                 MiraSectionTitle(text: "Your filming plan")
-                Text(
-                    "About \(board.shots.reduce(0){$0+$1.editedSeconds}) seconds edited · \(board.shots.count) shots"
-                ).font(.headline)
+                MiraGhostReelPreview(
+                    reel: MiraGhostReel(project: project, board: board, store: store, media: dependencies.reelMedia),
+                    placement: .shots)
+                    .id(board.id)
+                let shotCount = board.shots.count == 1 ? "1 shot" : "\(board.shots.count) shots"
+                Text("About \(board.shots.reduce(0) { $0 + $1.editedSeconds }) seconds edited · \(shotCount)")
+                    .font(.headline)
                 let locations = details(board.shots.map(\.location))
                 let props = details(board.shots.map(\.props))
                 MiraShotRow(title: "Where", icon: "location", value: locations.isEmpty ? project.constraints.location : locations)
@@ -24,7 +29,7 @@ struct MiraStoryboardView: View {
                 if project.shotsNeedUpdate {
                     Text("Mira needs to update the shots").font(.headline)
                 }
-                if !project.canFilm {
+                if !project.canFilm && tab != .home {
                     MiraInlineAction { mainAction(project) }
                 }
                 ForEach(Array(board.shots.enumerated()), id: \.element.id) { index, shot in
@@ -88,7 +93,7 @@ struct MiraStoryboardView: View {
                     Text("Brand requirements confirmed").font(.headline)
                 }
                 if project.canFilm {
-                    MiraInlineAction { mainAction(project) }
+                    if tab != .home { MiraInlineAction { mainAction(project) } }
                     NavigationLink(value: MiraRoute.done(projectID)) {
                         Text(MiraNextAction.prepareClips.title)
                     }.buttonStyle(.bordered)
@@ -382,7 +387,7 @@ struct MiraShotPicture: View {
         .accessibilityIdentifier("mira.shot.picture.\(number)")
     }
 
-    private var drawing: some View {
+    var drawing: some View {
         Canvas { context, size in
                 let rect = CGRect(origin: .zero, size: size)
                 let phone = Path(roundedRect: rect.insetBy(dx: 1.5, dy: 1.5), cornerRadius: size.width * 0.17)

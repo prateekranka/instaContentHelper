@@ -1007,7 +1007,7 @@ extension MiraStore {
         guard sendBrandInterview(.generate(job)) else { return }
         brandTask = Task {
             do {
-                let result = try await completeE2Job(job, service: service)
+                let result = try await completeE2Job(job, service: service).job
                 guard let draft = result.output?.brandDoc, sendBrandInterview(.received(result.id)) else { return }
                 sendBrandDocument(.draft(draft))
             } catch {
@@ -1030,7 +1030,7 @@ extension MiraStore {
             previous = nil
             prompt = request
             skipped = []
-        case .ready(let context, let last):
+        case .ready(let context, let last, _):
             previous = nil
             if request.isEmpty {
                 prompt = last.input.request
@@ -1081,7 +1081,7 @@ extension MiraStore {
     }
 
     func makePick() {
-        guard case .ready(let context, let job) = pickState, let board = job.output?.storyboard else { return }
+        guard case .ready(let context, let job, let pictures) = pickState, let board = job.output?.storyboard else { return }
         var reel = MiraProject()
         if let checklist = job.input.dealChecklist {
             guard let deal = activeDeal, deal.id == context.dealID, checklist == activeDealChecklist else {
@@ -1099,6 +1099,7 @@ extension MiraStore {
         let source = MiraShotPictureSource(jobID: job.id, shotIDs: Dictionary(
             uniqueKeysWithValues: board.shots.map { ($0.id, $0.id) }))
         guard reel.installIdea(from: job, pictureSource: source), sendPick(.make) else { return }
+        if !pictures.isEmpty { transitionRequest(job, .picturesReceived(pictures)) }
         if let index = document.projects.firstIndex(where: { $0.id == reel.id }) {
             document.projects[index] = reel
         } else {
@@ -1118,7 +1119,7 @@ extension MiraStore {
 
     private func completeE2Job(
         _ job: MiraJob, service: any MiraGenerationService, onProgress: (MiraJobResponse) -> Void = { _ in }
-    ) async throws -> MiraJob {
+    ) async throws -> MiraJobResponse {
         var response = try await service.start(job)
         for _ in 0..<45 {
             try Task.checkCancellation()
@@ -1132,7 +1133,7 @@ extension MiraStore {
                 }
                 do { try MiraValidation.validate(output, for: job.input.operation, input: job.input) }
                 catch { throw E2TerminalError(error.localizedDescription) }
-                return response.job
+                return response
             }
             onProgress(response)
             try await Task.sleep(for: .seconds(3))
@@ -1365,7 +1366,8 @@ extension MiraStore {
     func isImportingClips(_ id: UUID) -> Bool { clipImports.contains(id) }
 
     func importClips(
-        _ id: UUID, _ boardID: UUID, using loadClips: @escaping @MainActor () async throws -> [MiraClip]
+        _ id: UUID, _ boardID: UUID, forShot shotID: UUID? = nil,
+        using loadClips: @escaping @MainActor () async throws -> [MiraClip]
     ) {
         guard let project = project(id), project.canFilm, project.storyboard?.id == boardID,
             project.delivery?.post == nil, !deliveryRequests.contains(id),
@@ -1375,14 +1377,99 @@ extension MiraStore {
             do {
                 let clips = try await loadClips()
                 guard !clips.isEmpty, let project = self.project(id), project.delivery?.post == nil,
-                    project.canFilm, let board = project.storyboard, board.id == boardID,
-                    let next = MiraClipMatchState(record: project.deliveryRecord, board: board)
-                        .handle(.importClips(board, clips)) else { return }
-                storeDelivery(next.record, for: id)
+                    project.canFilm, let board = project.storyboard, board.id == boardID else { return }
+                let state = MiraClipMatchState(record: project.deliveryRecord, board: board)
+                if let shotID {
+                    try assignPickedClip(clips, to: shotID, project: project, board: board)
+                } else if let next = state.handle(.importClips(board, clips)) {
+                    storeDelivery(next.record, for: id)
+                }
             } catch {
                 reportError(error.localizedDescription)
             }
         }
+    }
+
+    private func assignPickedClip(_ clips: [MiraClip], to shotID: UUID, project: MiraProject, board: MiraStoryboard) throws {
+        guard let shot = board.shots.first(where: { $0.id == shotID }),
+            let clip = clips.first, clip.usableSeconds + 0.05 >= Double(shot.editedSeconds) else {
+            throw MiraError.invalid("That video is too short. Pick a longer one.")
+        }
+        var record = project.deliveryRecord
+        if !record.clips.contains(where: { $0.id == clip.id }) { record.clips.append(clip) }
+        guard let next = MiraClipMatchState(record: record, board: board)
+            .handle(.assign(shot: shotID, clip: clip.id, board: board)) else { return }
+        storeDelivery(next.record, for: project.id)
+    }
+
+    func usedPhotoSources(outside projectID: UUID) -> Set<String> {
+        Set(document.projects.filter { $0.id != projectID }.flatMap { project in
+            let record = project.deliveryRecord
+            let assigned = Set(record.plans.values.flatMap { $0.assignments.values })
+            return record.clips.filter { assigned.contains($0.id) }.compactMap(\.sourceID)
+        })
+    }
+
+    func saveFoundClips(
+        _ matches: [UUID: MiraClipFinderMatch], in id: UUID, boardID: UUID, replacing: Bool = false,
+        searchedUntil: Date? = nil
+    ) -> Set<UUID>? {
+        guard !isRenderingReel(id), !isImportingClips(id), !isUpdatingDelivery(id),
+            let project = project(id), project.delivery?.post == nil,
+            project.canFilm, let board = project.storyboard, board.id == boardID else { return nil }
+        let usedElsewhere = usedPhotoSources(outside: id)
+        var record = project.deliveryRecord
+        var plan = record.plans[boardID] ?? MiraClipPlan()
+        var finder = plan.finder ?? MiraClipFinderPlan()
+        if let searchedUntil { finder.searchedUntil = max(finder.searchedUntil ?? searchedUntil, searchedUntil) }
+        var saved: Set<UUID> = []
+        for shot in board.shots {
+            guard let match = matches[shot.id], replacing || plan.assignments[shot.id] == nil,
+                !usedElsewhere.contains(match.candidate.sourceID) else { continue }
+            let candidate = match.candidate
+            let sourceClips = record.clips.filter { $0.sourceID == candidate.sourceID }
+            let sourceIDs = Set(sourceClips.map(\.id))
+            if let other = plan.assignments.first(where: { $0.key != shot.id && sourceIDs.contains($0.value) })?.key {
+                guard replacing else { continue }
+                plan.assignments[other] = nil
+                finder.weakShots.remove(other)
+            }
+            let trim = MiraClipTrim(start: match.start, duration: match.duration)
+            let clip = sourceClips.first { $0.photoTrim == trim }
+                ?? MiraClip(id: UUID(), fileExtension: "mov", sourceID: candidate.sourceID, name: candidate.name,
+                    seconds: candidate.duration, createdAt: candidate.createdAt, bytes: 0, photoTrim: trim)
+            if !sourceIDs.contains(clip.id) { record.clips.append(clip) }
+            plan.assignments[shot.id] = clip.id
+            if match.weak && !replacing {
+                finder.weakShots.insert(shot.id)
+            } else {
+                finder.weakShots.remove(shot.id)
+            }
+            saved.insert(shot.id)
+        }
+        plan.finder = finder
+        record.plans[boardID] = plan
+        storeDelivery(record, for: id)
+        return saved
+    }
+
+    func confirmFoundClip(_ shotID: UUID, in id: UUID, boardID: UUID) {
+        guard let project = project(id), project.canFilm, project.storyboard?.id == boardID else { return }
+        var record = project.deliveryRecord
+        guard record.plans[boardID]?.finder?.weakShots.remove(shotID) != nil else { return }
+        storeDelivery(record, for: id)
+    }
+
+    func joinFoundClips(
+        _ id: UUID, boardID: UUID, using render: @escaping @MainActor (MiraRenderRecipe) async throws -> MiraReelExport
+    ) {
+        guard !isRenderingReel(id), !isImportingClips(id), !isUpdatingDelivery(id),
+            let project = project(id), project.canFilm, project.storyboard?.id == boardID,
+            project.delivery?.post == nil, project.delivery?.plans[boardID]?.finder != nil else { return }
+        var record = project.deliveryRecord
+        record.plans[boardID]?.finder?.allowsMissingClips = true
+        storeDelivery(record, for: id)
+        joinReel(id, using: render)
     }
 
     func assignClip(_ clip: UUID, to shot: UUID, in id: UUID) {

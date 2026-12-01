@@ -73,36 +73,39 @@ export async function handleInstagramConnectRequest(
 
   let tokens;
   try {
-    tokens = await exchangeCodeForTokens({ code, appID, appSecret, redirectURI });
+    tokens = await exchangeCodeForTokens({
+      code,
+      appID,
+      appSecret,
+      redirectURI,
+    });
   } catch (error) {
     // Expected outcomes the app explains to the creator, so 200 + error code.
     if (error instanceof InstagramAccountNotLinkedError) {
-      return jsonResponse({ connected: false, error: "instagram_account_not_linked" });
+      return jsonResponse({
+        connected: false,
+        error: "instagram_account_not_linked",
+      });
     }
     if (error instanceof InstagramPermissionError) {
-      return jsonResponse({ connected: false, error: "instagram_permission_denied" });
+      return jsonResponse({
+        connected: false,
+        error: "instagram_permission_denied",
+      });
     }
     return jsonResponse({ error: "instagram_connect_failed" }, 502);
   }
 
-  const { error: upsertError } = await admin
-    .from("creator_instagram_connections")
-    .upsert({
-      workspace_id: session.workspaceID,
-      creator_id: creatorID,
-      ig_user_id: tokens.igUserID,
-      username: tokens.username,
-      account_type: tokens.accountType,
-      access_token: tokens.accessToken,
-      token_expires_at: tokens.expiresAt,
-      scopes: "instagram_basic,instagram_manage_insights",
-      connected_at: new Date().toISOString(),
-      revoked_at: null,
-    }, { onConflict: "workspace_id,creator_id" });
-
-  if (upsertError) {
-    return jsonResponse({ error: "connection_store_failed" }, 500);
-  }
+  const { error } = await admin.rpc("mira_history_connect", {
+    p_workspace: session.workspaceID,
+    p_creator: creatorID,
+    p_instagram: tokens.igUserID,
+    p_username: tokens.username,
+    p_account_type: tokens.accountType,
+    p_access_token: tokens.accessToken,
+    p_expires: tokens.expiresAt,
+  });
+  if (error) return jsonResponse({ error: "connection_store_failed" }, 500);
 
   return jsonResponse({
     connected: true,

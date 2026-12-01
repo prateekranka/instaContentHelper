@@ -27,6 +27,8 @@ scripts/mira-sim-pair.sh --dry-run --tag @core
 
 The pair script builds one app unless you supply its path. It assigns shard 1 to Sim Guard iPhone 1 and shard 2 to iPhone 2. Single mode defaults to iPhone 2. Use `--sims 1 --iphone 1` to select iPhone 1. Each shard gets its own runner, fixture, HTTPS port, CA and evidence. The simulator app uses sample data and the loopback D2 fixture.
 
+For a shard with `@clips-fixture`, the script enables Photos and Speech through Sim Guard. It adds four dated videos made with FFmpeg and the macOS Samantha voice.
+
 Each shard continues after a scenario fails. The pair waits for both and writes `summary.md` and `summary.json` under the printed evidence path. Reports include scenario results, error codes and times. A failed build, install, fixture or test gives a nonzero exit. A busy simulator or held lease stops the run. Cleanup stops owned runners and fixtures and releases the simulators. It preserves existing simulator apps and keychain entries. The fixture CA expires after two days.
 
 ## Tags
@@ -36,7 +38,9 @@ Each shard continues after a scenario fails. The pair waits for both and writes 
 | `@home`, `@words`, `@shots` | Home, script, shot list and filming |
 | `@brand`, `@deals`, `@reel` | My Brand, deal briefs, saved Reels and delivery |
 | `@insights`, `@consent`, `@d2` | Instagram insights, AI permission, wait steps and shot pictures |
-| `@core` | Seven simulator checks for the main paths |
+| `@clips` | Add your clips and the Photos clip finder |
+| `@clips-fixture` | Photos and Speech setup for clip-finder cases |
+| `@core` | Simulator checks for the main paths |
 | `@phone-smoke` | Scenarios used in the short phone round |
 | `@phone-only` | Real keyboard, account state, live AI, Photos, Join Reel or share targets |
 
@@ -51,6 +55,7 @@ Core checks:
 5. The D2 wait screen follows server steps and opens the first ready card.
 6. The Projects shot list asks for word approval before filming.
 7. Sample Instagram insights offer Connect again after permission is missing.
+8. The clip finder matches videos from Photos and starts the join. Completed export and playback require a physical iPhone.
 
 ```sh
 npx e2e list --tag @core

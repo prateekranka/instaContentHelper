@@ -102,3 +102,11 @@ export async function openPickedShotList(app: App, screen: Screen) {
   await expect(film).toBeVisible();
   await scrollToControl(screen, plan, 'up', undefined, { momentum: 'fast' });
 }
+
+export async function miraTabControl(screen: Screen, name: string) {
+  const tabs = screen.getByRole('tablist', 'Tab Bar', { exact: true, visible: true });
+  const tab = tabs.getByRole('tab', name, { exact: true });
+  const button = tabs.getByRole('button', name, { exact: true });
+  await expect.poll(async () => await tab.count() + await button.count()).toBe(1);
+  return await tab.count() === 1 ? tab : button;
+}

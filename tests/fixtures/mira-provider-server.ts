@@ -69,7 +69,7 @@ const tables: Record<string, Row[]> = {
     { id: 'other-installation', workspace_id: workspaceID, member_id: otherMember, token_hash: otherTokenHash, revoked_at: null },
   ],
   members: [memberID, otherMember].map(id => ({ id, workspace_id: workspaceID, role: 'creator', status: 'active' })),
-  creators: [creatorID, '10000000-0000-4000-8000-000000000005'].map(id => ({ id, workspace_id: workspaceID })),
+  creators: [creatorID, '10000000-0000-4000-8000-000000000005'].map(id => ({ id, workspace_id: workspaceID, status: 'active' })),
 };
 
 class Query {
@@ -83,6 +83,7 @@ class Query {
   in(key: string, values: unknown[]) { this.conditions.push((row) => values.includes(row[key])); return this; }
   gt(key: string, value: string) { this.conditions.push((row) => String(row[key]) > value); return this; }
   order(_key: string) { this.many = true; return this; }
+  limit(_count: number) { this.many = true; return this; }
   update(changes: Row) { this.changes = changes; return this; }
   result() {
     const rows = this.table === 'mira_generation_jobs' ? [...jobs.values()] :
@@ -224,6 +225,24 @@ Deno.serve({ hostname: '127.0.0.1', port: Number(Deno.env.get('MIRA_FIXTURE_PORT
   const fixtureToken = request.headers.get('x-mco-device-token') ?? '';
   const fixtureMember = /^fixture-member:([a-f0-9-]{36})$/.exec(fixtureToken)?.[1];
   const extraRows: Record<string, Row[]> = {};
+  if (mode.startsWith('e-history-')) {
+    const scoped = { workspace_id: workspaceID, creator_id: creatorID };
+    extraRows.creator_instagram_connections = [{
+      ...scoped, ig_user_id: mode === 'e-history-switched' ? '2' : '1',
+      account_type: 'business', revoked_at: null,
+    }];
+    extraRows.mira_history_jobs = [{
+      ...scoped, id: 'fixture-history', instagram_id: '1', member_id: memberID,
+      decision: mode === 'e-history-declined' ? 'declined' : 'allowed',
+      consent_version: mode === 'e-history-declined' ? null : 2,
+    }];
+    extraRows.mira_history_brand_summaries = [{
+      job_id: 'fixture-history', revision: 2, points: [{
+        text: 'Open on the finished dish.',
+        example: 'Fixture private example', exampleURL: 'https://www.instagram.com/p/fixture/',
+      }],
+    }];
+  }
   if (usesLocalDatabase && fixtureMember) {
     extraRows.device_installations = [{ id: id + '-fixture', workspace_id: workspaceID, member_id: fixtureMember,
       token_hash: await sha256Hex(fixtureToken), revoked_at: null }];
@@ -253,7 +272,9 @@ Deno.serve({ hostname: '127.0.0.1', port: Number(Deno.env.get('MIRA_FIXTURE_PORT
     const input = JSON.parse(payload.messages?.[1]?.content ?? payload.contents?.[0]?.parts?.[0]?.text ?? '{}');
     let result: unknown = phaseEFixture(input.operation, mode, input) ?? output;
     const oneIdea = ['todayIdea', 'pickIdea'].includes(input.operation);
-    if (mode === 'astra-recorded-today') {
+    if (input.operation === 'script' && mode === 'e-history-allowed') {
+      result = { script: recordedToday.script, conflicts: [] };
+    } else if (mode === 'astra-recorded-today') {
       const idea = { ...output.ideas[0], title: 'A quick sled routine', hook: recordedToday.script.hook };
       result = { ideas: [idea], ...recordedToday, conflicts: [] };
     } else if (oneIdea || ['storyboard', 'reviseStoryboard', 'reviseShot'].includes(input.operation)) {
@@ -373,7 +394,7 @@ Deno.serve({ hostname: '127.0.0.1', port: Number(Deno.env.get('MIRA_FIXTURE_PORT
       storage: database?.storage ?? admin.storage,
       rpc: (name: string, args: Row) => database ? database.rpc(name, args) : admin.rpc(name, args, mode),
     },
-    generate: (input, config, signal, _fetch, onStep) => generate(input, config, signal, providerFetch, onStep),
+    generate: (input, config, signal, _fetch, onStep, history) => generate(input, config, signal, providerFetch, onStep, history),
     pictureFetch: providerFetch,
     ...(['d2-stream', 'd2-cut', 'e-local-pick-stream', 'e-local-astra-late-upload'].includes(mode) ? {
       defer: (work: Promise<unknown>) => { void work.catch(() => {}); },

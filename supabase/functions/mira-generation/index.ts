@@ -14,6 +14,7 @@ import {
   type TodayStep,
 } from "./contracts.ts";
 import { leaseSeconds, providerDeadline } from "./job-policy.ts";
+import { readHistoryGuidance } from "../mira-history/guidance.ts";
 import { isPhaseEInput } from "./phase-e.ts";
 import { generate } from "./provider.ts";
 import { pictureCount, shotPictures } from "./shot-pictures.ts";
@@ -25,6 +26,7 @@ const envelope = z.object({
   input: inputSchema.optional(),
   consentVersion: z.literal(1).optional(),
   pictures: z.boolean().optional(),
+  useHistoryGuidance: z.boolean().optional(),
 }).strict();
 // deno-lint-ignore no-explicit-any
 type Admin = any;
@@ -131,7 +133,10 @@ export async function handleMira(
       p_creator: body.creatorID,
       p_member: session.memberID,
       p_revision: body.inputRevision,
-      p_input: body.input,
+      p_input: body.useHistoryGuidance === true &&
+          ["pickIdea", "script", "reviseScript"].includes(startInput.operation)
+        ? { ...startInput, useHistoryGuidance: true }
+        : startInput,
     });
     if (result.error) {
       const reason = result.error.message;
@@ -262,7 +267,8 @@ async function runJob(
   let output: MiraOutput;
   let input: MiraInput;
   try {
-    input = inputSchema.parse(row.input);
+    const { useHistoryGuidance, ...creativeInput } = row.input;
+    input = inputSchema.parse(creativeInput);
     const signal = providerDeadline(input.operation, row.lease_until);
     const started = await update({ provider_started: true })
       .gt("lease_until", new Date().toISOString()).select("id").maybeSingle();
@@ -277,7 +283,14 @@ async function runJob(
         .gt("lease_until", new Date().toISOString());
       if (result.error) console.error(`mira_step_persist_failed ${id}`);
     };
-    output = await generator(input, env, signal, undefined, onStep);
+    const history = useHistoryGuidance === true &&
+        ["pickIdea", "script", "reviseScript"].includes(input.operation)
+      ? await readHistoryGuidance(admin, row.workspace_id, row.creator_id)
+      : undefined;
+    signal.throwIfAborted();
+    output = history?.length
+      ? await generator(input, env, signal, undefined, onStep, history)
+      : await generator(input, env, signal, undefined, onStep);
   } catch (error) {
     const transient = error instanceof Error &&
       (error.message === "transient_provider_error" ||

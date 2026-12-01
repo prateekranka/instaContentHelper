@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>NSPhotoLibraryUsageDescription</key>
+    <string>Mira looks for videos from your Reel day. The videos stay on your phone.</string>
+    <key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>
+    <true/>
     <key>NSPhotoLibraryAddUsageDescription</key>
     <string>Save a copy of your clips and Reels in Photos.</string>
 	<key>CFBundleDevelopmentRegion</key>
@@ -71,7 +75,7 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Record sound in your clips or speak to Mira.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Move the words on screen as you speak and turn your voice into text on your phone.</string>
+	<string>Your phone turns speech into words when you talk to Mira, film, find your shots, or let Mira watch Reels. Video audio stays on your phone.</string>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>

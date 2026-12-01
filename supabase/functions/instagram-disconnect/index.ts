@@ -56,17 +56,11 @@ export async function handleInstagramDisconnectRequest(
     return creatorResult;
   }
 
-  const { error: updateError } = await admin
-    .from("creator_instagram_connections")
-    .update({ revoked_at: new Date().toISOString(), access_token: "" })
-    .eq("workspace_id", session.workspaceID)
-    .eq("creator_id", creatorID)
-    .is("revoked_at", null);
-
-  if (updateError) {
-    return jsonResponse({ error: "disconnect_failed" }, 500);
-  }
-
+  const { error } = await admin.rpc("mira_history_disconnect", {
+    p_workspace: session.workspaceID,
+    p_creator: creatorID,
+  });
+  if (error) return jsonResponse({ error: "disconnect_failed" }, 500);
   return jsonResponse({ connected: false });
 }
 

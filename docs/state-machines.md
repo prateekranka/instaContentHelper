@@ -428,7 +428,9 @@ and the matching words and shots before presenting the pick. On Make, the store
 checks that the deal and checklist still match. A change resets the pick. The
 new Reel keeps the checklist revision and item IDs in its confirmed brief.
 The store opens Your words. Only the accepted pick gives the saved shot list a
-picture source.
+picture source. The ready pick holds any picture URLs returned with its job.
+Asking for another pick or resetting Home releases those URLs. Accepting the
+pick transfers the picture replies to the saved Reel's in-memory request state.
 
 | State | Allowed events | Next state | Next step |
 | --- | --- | --- | --- |
@@ -710,7 +712,9 @@ stateDiagram-v2
     matched --> matched: import or swap
 ```
 
-The store keeps clip copies in the project library. It keeps a separate match list for each shot-list revision. The match uses clip duration, recording time when available, and pick order. Assigning a clip that another shot uses exchanges the two matches. A short match stays visible until the creator picks a longer clip.
+The store keeps a separate match list for each shot-list revision. Manual picks keep copies in the project library and match by duration, recording time, and pick order. A manual swap exchanges the two matches. A short manual match stays visible until the creator picks a longer clip.
+
+Find my clips uses locally available Photos videos. It saves the Photos identifier, trim range, and any weak match for review. The scan keeps existing assignments. A manual replacement from the result can move a video from another slot. The store keeps the source video in Photos.
 
 Keep in the Mira camera assigns the new clip to the shot being filmed. It saves the match, the filmed mark, and the next unfilmed shot in one project update. The store checks that the same approved shot list is active before saving. Mira saves the pending Photos copy in that same update. If the app closes during the Photos write, it shows the saved shot again. The creator can check Photos and either save the copy or continue. A completed take that is still under review reopens with its original shot and selected take.
 
@@ -726,7 +730,7 @@ Keep in the Mira camera assigns the new clip to the shot being filmed. It saves 
 
 ```mermaid
 stateDiagram-v2
-    needsClips --> ready: complete usable clip plan
+    needsClips --> ready: complete plan or explicit join of found clips
     ready --> rendering: build
     rendering --> failed: failed
     rendering --> finished: rendered
@@ -734,7 +738,7 @@ stateDiagram-v2
     finished --> ready: matches changed
 ```
 
-The store accepts the export only if its render ID and recipe match. The export remains current only while its recipe matches the approved shot list, clip assignments and overlay text.
+A manual join needs a usable clip for each shot. After a scan, **Make my Reel** can join the usable clips in shot order when a shot is missing. The store accepts the export only if its render ID and recipe match. The export remains current only while its recipe matches the approved shot list, clip assignments and overlay text.
 
 | State | Events | Next state | Next action |
 | --- | --- | --- | --- |
@@ -881,3 +885,46 @@ The first request for pictures on a completed, enabled card can reserve each sho
 The picture API returns `pending` during generation or when it cannot sign a ready picture's link. The table describes the API contract. The client must opt in to show the previews.
 
 The shared TLA+ suite covers bounded S1 and D2 behavior. [Phase E evidence](mira-evidence/2026-11-28-phase-e-server.md) covers its additional limits and Daily Note rules.
+
+## Instagram history job
+
+The server holds one job for each creator and connected Instagram account.
+Scheduled requests advance the reading and summary steps while Mira is closed.
+The Reel watch step needs Mira open in the foreground. A short lease gives one
+request the right to change the current server step.
+
+| State | Event and result | Next step |
+| --- | --- | --- |
+| `posts` | Read one page from Instagram. Save posts and the next cursor. | Repeat or go to `insights`. |
+| `insights` | Save each post's available numbers and update the progress count. | Repeat or go to `comments`. |
+| `comments` | Read a text sample for each current post. Record a skip if Instagram denies comment access. | Go to `rank`. |
+| `rank` | Rank eligible Reels and save their identifiers. | Go to `niche` for the first run or `watch` for a daily run. |
+| `niche` | Wait for approval when there are suggestions. Score approved accounts in small groups. | Repeat or go to `watch`. |
+| `watch` | Issue the media link for the next position on request. Accept evidence for that position and reserve the cursor and any OpenAI attempt before dispatch. | Repeat or go to `summary` after the last position. |
+| `summary` | Reserve the summary call. Publish valid points with the creator's examples. Keep creator corrections. | Go to `complete`. |
+| `complete` | Wait until the next daily or approved weekly refresh is due. | Go to `posts` or `niche`. |
+
+A separate consent decision controls eligibility. A worker claims only an allowed
+job with current history consent. The server binds each consent, edit and pool approval to the connection the creator saw.
+Pool approval records exactly the displayed handles. Before OpenAI dispatch the worker
+checks the lease, the consent, the member's active creator role, the creator's status
+and the Instagram connection again. Each reservation checks current server limits. A withdrawal
+invalidates the lease and the phone ticket. A reserved call can remain spent if the worker stops
+before it saves a result. A connection error delays the same step until a later
+attempt or a reconnect. A creator who allowed the earlier disclosure must
+approve the current disclosure to continue.
+
+The foreground watcher uses the server's processed and total counts on Home
+and Profile. It requests one position at a time. Each link is freshly fetched
+from Meta and used for that position in memory. The watcher downloads the Reel,
+extracts pictures and optional words, and deletes its temporary files before
+submission. Cancellation before submission leaves the position available.
+Reopening Mira retries that position. A download failure advances with an
+empty submission. If iOS blocks data access, the position stays available.
+A denied or unavailable speech request yields pictures only.
+
+The server accepts a repeat submission for an already processed position in
+the same run without another OpenAI call. The next position remains unavailable
+while the current note holds its lease. Ideas and words use the saved summary only when the generation request carries the creator’s separate permission to use Instagram results. The bounded
+[MiraHistory model](../specs/tla/MiraHistory.tla) checks consent, claim loss,
+and reservations for one run.

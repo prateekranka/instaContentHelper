@@ -1,7 +1,8 @@
 import { createServer } from 'node:http';
 import { createServer as createSecureServer } from 'node:https';
 import { readFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { PNG } from 'pngjs';
 import recordedToday from './mira-recorded-today.json' with { type: 'json' };
 
 const port = Number(process.env.MIRA_D2_FIXTURE_PORT ?? 18796);
@@ -9,7 +10,20 @@ const tls = process.env.MIRA_D2_FIXTURE_TLS_DIR;
 let origin = process.env.MIRA_E2E_D2_ENDPOINT;
 const jobs = new Map();
 let e5;
+let history;
+const heldHistoryDownloads = new Map();
+const historyClip = readFileSync(new URL('./mira-history-reel.mp4', import.meta.url));
 const preview = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAADYAAABgCAIAAADZ8BZgAAAAw0lEQVR4nO3OsQ0CQQxE0SuFniiBAIkS6I0WaIeUhBS4tX1aa/WkH8+87XS7Nm+bLkBERETsFSJilxARu4SI2CXEJsTX8/6t+cQfuEJokLgTVwKNEAO+jHKYGPaFlWPEpC+mXItY4gsoFyIW+kaViIiIiIgxYq1y/+lyxCrl0OOKxLxy9C5CzCgDX0FiTBk7ihOHoJmLLPEvND9eQzw6RMQuISJ+elzOR4eIiIiIiIiIiIiIiIiIiIiIiIiIiIiIOJn4BkTalCNcrb77AAAAAElFTkSuQmCC', 'base64');
+
+const preparedPictures = [0, 1, 2].map(rotation => {
+  const image = PNG.sync.read(preview);
+  for (let pixel = 0; pixel < image.data.length; pixel += 4) {
+    const [red, green, blue] = image.data.subarray(pixel, pixel + 3);
+    const channels = [red, green, blue];
+    for (let index = 0; index < 3; index++) image.data[pixel + index] = channels[(index + rotation) % 3];
+  }
+  return PNG.sync.write(image);
+});
 
 function output(input, card) {
   const language = input.profile.language;
@@ -83,10 +97,204 @@ function dailyNote(body, response) {
   return json(response, { job: { ...e5.job, state, output: e5.fail ? undefined : e5.job.output } });
 }
 
+function finishHistory() {
+  history.state.stage = 'complete';
+  history.state.processed = history.state.total;
+  history.state.commentsMissing = history.missingComments;
+  history.state.points = [
+    { text: 'Show the full exercise in the first shot.', example: 'My first sled push', exampleURL: 'https://www.instagram.com/reel/E6SledPush/' },
+    { text: 'Share one small step people can try today.', example: 'A stronger warm-up', exampleURL: 'https://www.instagram.com/reel/E6WarmUp/' },
+    { text: 'Keep the opening sentence short.', example: 'Three rounds at the gym', exampleURL: 'https://www.instagram.com/reel/E6ThreeRounds/' },
+  ];
+  history.state.revision = 1;
+  history.providerBatches += 1;
+  if (!history.missingComments) history.commentReads += 1;
+}
+
+function historyControl(body, response) {
+  if (body.begin) {
+    for (const pending of heldHistoryDownloads.keys()) pending.destroy();
+    history = {
+      state: {
+        available: true, connectionVersion: '2026-11-30T00:00:00Z', decision: 'pending', stage: null, processed: 0, total: 0,
+        commentsMissing: false, points: [], revision: 0, candidates: [], poolPending: false, issue: null,
+      },
+      missingComments: body.missingComments === true,
+      suggestPool: body.suggestPool === true,
+      declineUnavailable: body.declineUnavailable === true,
+      requests: [],
+      runStarts: 0,
+      providerBatches: 0,
+      commentReads: 0,
+      watch: body.watch ? {
+        runID: randomUUID(),
+        total: body.watch.total,
+        failIndex: body.watch.failIndex,
+        retryIndex: body.watch.retryIndex,
+        holdIndex: body.watch.holdIndex,
+        released: false,
+        next: [],
+        downloads: [],
+        interrupted: [],
+        inFlight: 0,
+        maxInFlight: 0,
+        submissions: [],
+      } : null,
+    };
+  }
+  if (!history) return json(response, {}, 404);
+  if (body.restoreDecline) history.declineUnavailable = false;
+  if (body.concurrentEdit) {
+    history.state.points[0].text = 'Show how to set up the sled.';
+    history.state.revision += 1;
+  }
+  if (body.suggest) {
+    if (!history.suggestPool || history.state.stage !== 'insights') return json(response, {}, 409);
+    Object.assign(history.state, {
+      stage: 'niche', processed: history.state.total, candidates: ['fixture_stride_training', 'fixture_sled_club'],
+      poolPending: true,
+    });
+  }
+  if (body.finish) {
+    if (!['insights', 'niche'].includes(history.state.stage) || history.state.poolPending) return json(response, {}, 409);
+    finishHistory();
+  }
+  if (body.release) {
+    if (!history.watch) return json(response, {}, 409);
+    history.watch.released = true;
+    for (const finish of heldHistoryDownloads.values()) finish();
+  }
+  return json(response, history);
+}
+
+function jpegSize(bytes) {
+  if (bytes.length < 4 || bytes.readUInt16BE(0) !== 0xffd8
+    || bytes.readUInt16BE(bytes.length - 2) !== 0xffd9) return null;
+  for (let cursor = 2; cursor + 4 <= bytes.length;) {
+    const marker = bytes.readUInt16BE(cursor);
+    const length = bytes.readUInt16BE(cursor + 2);
+    if (length < 2 || cursor + 2 + length > bytes.length) return null;
+    if (marker >= 0xffc0 && marker <= 0xffc3 && length >= 8) {
+      return { width: bytes.readUInt16BE(cursor + 7), height: bytes.readUInt16BE(cursor + 5) };
+    }
+    cursor += 2 + length;
+  }
+  return null;
+}
+
+function historySubmission(body, response) {
+  const { state, watch } = history;
+  if (!watch || state.stage !== 'watch' || body.runID?.toLowerCase() !== watch.runID
+    || body.index !== state.watchProcessed) return json(response, {}, 409);
+  const fields = Object.keys(body).sort();
+  const shapeValid = fields.every(key => ['action', 'creatorID', 'runID', 'index', 'frames', 'transcript'].includes(key))
+    && (!('transcript' in body) || typeof body.transcript === 'string');
+  const frames = Array.isArray(body.frames) ? body.frames : [];
+  const distinct = new Set();
+  const validFrames = frames.filter(encoded => {
+    if (typeof encoded !== 'string' || encoded.length > 200_000) return false;
+    const bytes = Buffer.from(encoded, 'base64');
+    const size = jpegSize(bytes);
+    if (bytes.toString('base64') !== encoded || !size
+      || size.width < 1 || size.height < 1 || Math.max(size.width, size.height) > 480) return false;
+    distinct.add(createHash('sha256').update(bytes).digest('hex'));
+    return true;
+  }).length;
+  watch.submissions.push({
+    index: body.index, frameCount: frames.length, validFrames, distinctFrames: distinct.size,
+    hasTranscript: 'transcript' in body, shapeValid,
+  });
+  if (!shapeValid || !Array.isArray(body.frames) || frames.length > 6 || validFrames !== frames.length) {
+    return json(response, { error: 'invalid_watch_submission' }, 400);
+  }
+  state.watchProcessed += 1;
+  if (state.watchProcessed === state.watchTotal) finishHistory();
+  return json(response, {});
+}
+
+function historyDownload(response, runID, position) {
+  const watch = history?.watch;
+  const index = Number(position);
+  if (!watch || watch.runID !== runID || !Number.isInteger(index)
+    || index !== history.state.watchProcessed || history.state.stage !== 'watch') return json(response, {}, 404);
+  watch.downloads.push(index);
+  if (watch.failIndex === index) return json(response, {}, 404);
+  if (watch.retryIndex === index && watch.downloads.filter(item => item === index).length === 1) {
+    return json(response, {}, 503);
+  }
+  watch.inFlight += 1;
+  watch.maxInFlight = Math.max(watch.maxInFlight, watch.inFlight);
+  response.once('close', () => {
+    watch.inFlight -= 1;
+    heldHistoryDownloads.delete(response);
+    if (!response.writableFinished) watch.interrupted.push(index);
+  });
+  response.writeHead(200, {
+    'Content-Type': 'video/mp4',
+    'Content-Length': historyClip.length,
+    'Cache-Control': 'no-store',
+  });
+  if (watch.holdIndex === index && !watch.released) {
+    let sent = 512;
+    const drip = setInterval(() => {
+      response.write(historyClip.subarray(sent, sent + 1));
+      sent += 1;
+    }, 2_000);
+    response.once('close', () => clearInterval(drip));
+    heldHistoryDownloads.set(response, () => {
+      clearInterval(drip);
+      response.end(historyClip.subarray(sent));
+    });
+    return response.write(historyClip.subarray(0, sent));
+  }
+  return response.end(historyClip);
+}
+
+function historyRequest(body, response) {
+  if (!history) return json(response, {}, 404);
+  if (body.action === 'submitReel') return historySubmission(body, response);
+  history.requests.push(body);
+  const { state, watch } = history;
+  if (['allow', 'decline', 'change', 'approvePool'].includes(body.action)
+    && body.connectionVersion !== state.connectionVersion) return json(response, {}, 409);
+  if (body.action === 'decline' && history.declineUnavailable) return json(response, {}, 503);
+  if (body.action === 'allow' && state.decision !== 'allowed') {
+    if (body.consentVersion !== 2) return json(response, { error: 'invalid_consent_version' }, 409);
+    Object.assign(state, { decision: 'allowed', stage: 'insights', processed: 40, total: 212 });
+    if (watch) Object.assign(state, { stage: 'watch', watchProcessed: 0, watchTotal: watch.total });
+    history.runStarts += 1;
+  } else if (body.action === 'nextReel') {
+    if (!watch || state.stage !== 'watch') return json(response, { item: null });
+    const index = state.watchProcessed;
+    watch.next.push(index);
+    return json(response, { item: {
+      runID: watch.runID, index, mediaURL: `${origin}/history-media/${watch.runID}/${index}`, frameLimit: 6,
+    } });
+  } else if (body.action === 'decline' && state.decision === 'pending') {
+    state.decision = 'declined';
+  } else if (body.action === 'approvePool' && state.poolPending) {
+    if (JSON.stringify(body.handles) !== JSON.stringify(state.candidates)) return json(response, {}, 409);
+    state.poolPending = false;
+  } else if (body.action === 'change') {
+    const point = state.points[body.index];
+    if (!point || state.revision !== body.revision || typeof body.text !== 'string' || !body.text.trim()) {
+      return json(response, { error: 'invalid_change' }, 409);
+    }
+    point.text = body.text.trim();
+    state.revision += 1;
+  } else if (!['status', 'allow', 'decline'].includes(body.action)) {
+    return json(response, { error: 'invalid_history_action' }, 400);
+  }
+  return json(response, state);
+}
+
 async function handle(request, response) {
   const path = new URL(request.url, 'http://fixture.invalid').pathname;
   const parts = path.split('/');
   if (request.method === 'GET' && parts.at(-1) === 'health') return json(response, { ready: true });
+  if (request.method === 'GET' && parts.at(-3) === 'history-media') {
+    return historyDownload(response, parts.at(-2), parts.at(-1));
+  }
   if (request.method === 'GET' && parts.at(-3) === 'image') {
     const job = jobs.get(parts.at(-2));
     if (!job) return json(response, {}, 404);
@@ -96,7 +304,8 @@ async function handle(request, response) {
     }
     job.freshGets += 1;
     response.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' });
-    return response.end(preview);
+    const shot = Number(new URL(request.url, origin).searchParams.get('shot'));
+    return response.end(preparedPictures[shot - 1] ?? preview);
   }
 
   if (request.method !== 'POST') return json(response, {}, 405);
@@ -104,6 +313,7 @@ async function handle(request, response) {
   for await (const part of request) raw += part;
   const body = JSON.parse(raw);
   if (path === '/control') {
+    if (body.scenario === 'E6') return historyControl(body, response);
     if (body.scenario === 'E5') {
       if (body.begin) e5 = { action: body.action, insights: body.insights, fail: body.fail, seedRevision: body.seedRevision,
         calls: 0, starts: [], statuses: [], picks: [] };
@@ -120,6 +330,7 @@ async function handle(request, response) {
       if (body.step) entry.step = body.step;
       if (body.finish) entry.finished = true;
       if (body.previews) entry.previews = body.previews;
+      if (body.previews === 'prepared') entry.output.storyboard.shots[1].onScreenText = 'Add the fruit slowly.';
     }
     return json(response, matching.map(entry => {
       const { card, starts, prematureOptIns, optedIn, expiredGets, freshGets, refreshes } = entry;
@@ -127,6 +338,7 @@ async function handle(request, response) {
         dealChecklist: entry.job.input.dealChecklist };
     }));
   }
+  if (path.endsWith('/functions/v1/mira-history')) return historyRequest(body, response);
   if (path.endsWith('/functions/v1/instagram-insights') && e5) {
     if (e5.insights === 'missing') return json(response, { state: 'no_data' });
     if (e5.insights === 'legacy') {
@@ -168,7 +380,14 @@ async function handle(request, response) {
   const state = body.action === 'cancel' ? 'cancelled' : entry.finished ? 'succeeded' : 'working';
   const job = { ...entry.job, phase: state === 'working' ? 'running' : state, state };
   if (entry.step && entry.job.input.request !== 'Demo D2 legacy') job.step = entry.step;
-  if (state === 'succeeded') job.output = entry.output;
+  if (state === 'succeeded') {
+    job.output = entry.output;
+    if (entry.previews === 'prepared') {
+      job.pictures = entry.output.storyboard.shots.map((shot, index) => ({
+        shotID: shot.id, status: 'ready', url: `${origin}/image/${id}/fresh?shot=${index + 1}`,
+      }));
+    }
+  }
   if (body.action === 'status' && body.pictures === true) {
     entry.optedIn += 1;
     if (!entry.finished) entry.prematureOptIns += 1;
