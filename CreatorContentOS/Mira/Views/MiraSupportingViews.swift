@@ -204,6 +204,7 @@ struct MiraProfileView: View {
     var onStepByStep: () -> Void
     var onDemo: () -> Void
     @AppStorage(MiraLook.defaultsKey) private var look: MiraLook = .system
+    @AppStorage(MiraCameraPreferences.voiceKey, store: MiraCameraPreferences.defaults) private var cameraVoice = true
     @Environment(AppState.self) private var appState
     @Environment(AppServices.self) private var services
     @Environment(MiraProblemReports.self) private var problemReports
@@ -212,6 +213,9 @@ struct MiraProfileView: View {
         MiraPage {
             MiraHistoryRows(surface: .profile)
             lookSetting
+            Toggle("Mira's voice", isOn: $cameraVoice)
+                .font(.title3)
+                .accessibilityIdentifier("mira.profile.cameraVoice")
             Divider()
             Text(
                 "A little context helps Mira write like you. Every field is optional; you can come back later."

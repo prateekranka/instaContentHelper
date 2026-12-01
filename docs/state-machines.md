@@ -716,6 +716,8 @@ The store keeps a separate match list for each shot-list revision. Manual picks 
 
 Find my clips uses locally available Photos videos. It saves the Photos identifier, trim range, and any weak match for review. The scan keeps existing assignments. A manual replacement from the result can move a video from another slot. The store keeps the source video in Photos.
 
+Keep in the Mira camera assigns the new clip to the shot being filmed. It saves the match, the filmed mark, and the next unfilmed shot in one project update. The store checks that the same approved shot list is active before saving. Mira saves the pending Photos copy in that same update. It waits for the project save and closes the camera before copying the saved file to Photos. If Photos denies access or cannot save the copy, Mira keeps the clip and continues with “Saved in Mira. Not saved to Photos.” If the app closes during the Photos write, it shows the saved shot again. The creator can check Photos and either save the copy or continue. Recovery identifies the shot from the original list. After the decision, filming uses the current approved list. A completed take that is still under review reopens with its original shot and selected take.
+
 | State | Events | Next state | Next action |
 | --- | --- | --- | --- |
 | `empty` | Import | `matching` or `matched` | Add your clips |

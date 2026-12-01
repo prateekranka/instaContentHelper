@@ -18,6 +18,7 @@ struct MiraRootView: View {
     @State private var dealNeedsAIConsent = false
     @State private var sharedBriefWaiting = false
     @State private var checkingSharedBriefs = false
+    @State private var cameraPhotosNoticeProject: UUID?
     var body: some View {
         libraryContent
         .tint(MiraTheme.accent)
@@ -685,8 +686,12 @@ struct MiraRootView: View {
                 .task { reconnectCards(id, reportError: false) }
         case .shooting(let id):
             MiraShootingView(
-                store: store, projectID: id, tab: tab, onAsk: { shot in sheet = .ask(id, .reviseShot, shot) },
-                onDone: { push(.done(id)) }, onWords: { showWords(id) })
+                store: store, projectID: id, tab: tab, media: dependencies.reelMedia,
+                onAsk: { shot in sheet = .ask(id, .reviseShot, shot) },
+                onDone: { photoCopyFailed in
+                    cameraPhotosNoticeProject = photoCopyFailed ? id : nil
+                    push(.done(id))
+                }, onWords: { showWords(id) })
                 .task(id: store.project(id)?.storyboard?.id) { watchPictures(id) }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     if let project = store.project(id), project.canFilm, let board = project.storyboard, !board.shots.isEmpty {
@@ -720,6 +725,12 @@ struct MiraRootView: View {
                 },
                 onCheck: { performDeliveryRequest(id, isNote: false) },
                 onWriteNote: { performDeliveryRequest(id, isNote: true) })
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if cameraPhotosNoticeProject == id { MiraCameraPhotosNotice() }
+                }
+                .onDisappear {
+                    if cameraPhotosNoticeProject == id { cameraPhotosNoticeProject = nil }
+                }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     askBar("Ask Mira to change the plan", identifier: "mira.ask.done") { sheet = .ask(id, .reviseStoryboard, nil, note: $0) }
                 }

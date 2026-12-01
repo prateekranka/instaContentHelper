@@ -300,7 +300,7 @@ lines = ["# Mira simulator results", "", f"Wall time: {summary['wallSeconds']} s
 pairs = json.loads((root / "selection.json").read_text())["pairs"]
 expected = Counter((pair["file"], tuple(pair["titlePath"])) for pair in pairs)
 required = {(pair["file"], tuple(pair["titlePath"])) for pair in pairs
-            if {"@history", "@core"}.intersection(pair["tags"])}
+            if {"@camera", "@history", "@core"}.intersection(pair["tags"])}
 observed = Counter()
 failed = False
 for slot in sys.argv[3:]:

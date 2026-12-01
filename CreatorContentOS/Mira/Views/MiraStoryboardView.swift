@@ -184,9 +184,17 @@ struct MiraShootingView: View {
     var store: MiraStore
     var projectID: UUID
     var tab: MiraMainTab
+    var media: MiraReelMedia
     var onAsk: (UUID) -> Void
-    var onDone: () -> Void
+    var onDone: (Bool) -> Void
     var onWords: () -> Void
+    @State private var openedCamera = false
+    @State private var showingCamera = false
+    @State private var cameraIndex = 0
+    @State private var recoveredPhoto: MiraPendingCameraPhoto?
+    @State private var photoCopyFailed = false
+    @State private var cameraFinished = false
+
     var body: some View {
         MiraPage {
             if let project = store.project(projectID), !project.isApproved {
@@ -200,6 +208,10 @@ struct MiraShootingView: View {
                 let shot = board.shots[index]
                 let step = store.taskStep(.filming(projectID), in: project)
                 MiraTaskHeading(step: step)
+                if MiraCameraCapture.showsCamera, project.deliveryRecord.post == nil {
+                    Button("Film with Mira") { openCamera(at: index) }
+                        .buttonStyle(.bordered)
+                }
                 Text("Shot \(index+1) of \(board.shots.count)").font(.title2)
                 Text("\(board.shots.filter{project.filmed.contains($0.id)}.count) filmed by you").font(
                     .callout)
@@ -233,22 +245,92 @@ struct MiraShootingView: View {
                         index == board.shots.count - 1)
                 }.buttonStyle(.bordered)
                 Button("Make this easier") { onAsk(shot.id) }
-                Text("Mira does not record or analyse footage. Filmed is progress you report yourself.")
+                Text(MiraCameraCapture.showsCamera
+                    ? "Use your camera, then add your clips from Photos."
+                    : "Mira does not record or analyse footage. Filmed is progress you report yourself.")
                     .font(
                         .footnote
                     ).foregroundStyle(.secondary)
                 if project.stage == .complete {
-                    Button(step.nextAction.title, action: onDone).buttonStyle(MiraPrimaryStyle())
+                    Button(step.nextAction.title) { onDone(photoCopyFailed) }.buttonStyle(MiraPrimaryStyle())
                         .accessibilityIdentifier("mira.filming.finish")
                 }
             } else {
                 Text("Make a shot list before filming.")
             }
         }.navigationTitle("Filming").navigationBarTitleDisplayMode(.inline)
+            .toolbarVisibility(MiraCameraCapture.showsCamera ? .hidden : .automatic, for: .tabBar)
             .onAppear {
                 store.startFilming(projectID, tab: tab)
+                guard !openedCamera, MiraCameraCapture.showsCamera,
+                    let project = store.project(projectID), project.canFilm,
+                    project.stage != .complete || project.delivery?.pendingCameraPhoto != nil,
+                    project.deliveryRecord.post == nil, let board = project.storyboard, !board.shots.isEmpty
+                else { return }
+                openCamera(at: min(max(0, project.shotIndex), board.shots.count - 1))
+            }
+            .fullScreenCover(isPresented: $showingCamera, onDismiss: cameraDismissed) {
+                if let pending = recoveredPhoto, let project = store.project(projectID),
+                    let clip = project.delivery?.clips.first(where: { $0.id == pending.clipID }) {
+                    MiraCameraPhotosView(
+                        clip: clip, media: media, store: store, projectID: projectID,
+                        title: recoveryTitle(pending, in: project), recovering: true, onDone: advanceCamera
+                    )
+                } else if let project = store.project(projectID), project.canFilm,
+                    let board = project.storyboard, board.shots.indices.contains(cameraIndex) {
+                    let shot = board.shots[cameraIndex]
+                    MiraCameraView(
+                        shot: shot, index: cameraIndex, total: board.shots.count, language: store.document.profile.language,
+                        projectID: projectID, boardID: board.id, store: store, media: media,
+                        photoCopyFailed: photoCopyFailed,
+                        onClose: { showingCamera = false }, onAdvance: advanceCamera
+                    )
+                    .id([board.id, shot.id])
+                } else {
+                    MiraPage {
+                        Text("The filming plan changed.")
+                        Button("Back to filming plan") { showingCamera = false }.buttonStyle(MiraPrimaryStyle())
+                    }
+                }
             }
     }
+
+    private func openCamera(at index: Int) {
+        openedCamera = true
+        recoveredPhoto = store.project(projectID)?.delivery?.pendingCameraPhoto
+        cameraIndex = index
+        showingCamera = true
+    }
+
+    private func recoveryTitle(_ pending: MiraPendingCameraPhoto, in project: MiraProject) -> String {
+        guard let board = project.storyboards.first(where: { $0.id == pending.boardID }),
+            let index = board.shots.firstIndex(where: { $0.id == pending.shotID }) else { return "Your saved clip" }
+        return "Shot \(index + 1) of \(board.shots.count)"
+    }
+
+    private func advanceCamera(photoCopyFailed: Bool) {
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        self.photoCopyFailed = photoCopyFailed
+        recoveredPhoto = nil
+        guard let project = store.project(projectID) else {
+            showingCamera = false
+            return
+        }
+        guard project.stage != .complete else {
+            cameraFinished = true
+            showingCamera = false
+            return
+        }
+        cameraIndex = project.shotIndex
+    }
+
+    private func cameraDismissed() {
+        if cameraFinished {
+            cameraFinished = false
+            onDone(photoCopyFailed)
+        }
+    }
+
     private func move(_ index: Int) {
         store.moveShot(projectID, to: index)
     }

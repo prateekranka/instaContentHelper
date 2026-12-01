@@ -48,7 +48,7 @@ targets:
         ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: YES
       configs:
         Release:
-          EXCLUDED_SOURCE_FILE_NAMES: "E4Fixture*.mp4"
+          EXCLUDED_SOURCE_FILE_NAMES: "E4Fixture*.mp4 MiraCameraFixture.mov MiraCameraFixtureLandmarks.json"
     entitlements:
       path: CreatorContentOS/CreatorContentOS.entitlements
       properties:

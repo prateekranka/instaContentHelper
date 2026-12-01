@@ -1481,6 +1481,49 @@ extension MiraStore {
         storeDelivery(next.record, for: id)
     }
 
+    func keepCameraClip(_ clip: MiraClip, projectID id: UUID, boardID: UUID, shot: MiraShot,
+                        replacing expectedClipID: UUID?) -> Bool {
+        let shotID = shot.id
+        guard !isRenderingReel(id), !isImportingClips(id), !deliveryRequests.contains(id),
+            let project = project(id), project.delivery?.post == nil, project.canFilm,
+            let board = project.storyboard, board.id == boardID,
+            project.delivery?.pendingCameraPhoto == nil,
+            project.delivery?.plans[boardID]?.assignments[shotID] == expectedClipID,
+            clip.seconds + 0.05 >= Double(shot.editedSeconds),
+            let index = board.shots.firstIndex(of: shot)
+        else { return false }
+        var record = project.deliveryRecord
+        record.clips.append(clip)
+        record.pendingCameraPhoto = .init(clipID: clip.id, boardID: boardID, shotID: shotID)
+        guard let match = MiraClipMatchState(record: record, board: board)
+            .handle(.assign(shot: shotID, clip: clip.id, board: board))
+        else { return false }
+        update(id) { project in
+            project.delivery = match.record
+            if !project.filmed.contains(shotID) { project.filmed.append(shotID) }
+            project.needsReview.removeAll { $0 == shotID }
+            let next = board.shots.indices.dropFirst(index + 1).first {
+                let id = board.shots[$0].id
+                return !project.filmed.contains(id) || project.needsReview.contains(id)
+            } ?? board.shots.indices.prefix(index).first {
+                let id = board.shots[$0].id
+                return !project.filmed.contains(id) || project.needsReview.contains(id)
+            }
+            project.shotIndex = next ?? index
+            project.updatedAt = Date()
+        }
+        return true
+    }
+
+    func finishCameraPhoto(projectID id: UUID, clipID: UUID) async -> Bool {
+        guard let project = project(id) else { return false }
+        if let pending = project.delivery?.pendingCameraPhoto {
+            guard pending.clipID == clipID else { return false }
+            update(id) { $0.delivery?.pendingCameraPhoto = nil }
+        }
+        return await flush()
+    }
+
     func reelJoinState(for project: MiraProject) -> MiraReelJoinState {
         if case .rendering = reelJoins[project.id] { return reelJoins[project.id] ?? .needsClips }
         if let export = project.currentReelExport { return .finished(export) }

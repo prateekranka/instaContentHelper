@@ -1,0 +1,327 @@
+@preconcurrency import AVFoundation
+import Foundation
+@preconcurrency import Speech
+
+enum MiraCameraFailure: LocalizedError {
+    case capture
+    case recording
+    case interrupted
+
+    var errorDescription: String? {
+        switch self {
+        case .capture: "Mira could not start the camera. Try again."
+        case .recording: "Mira could not save this take. Try again."
+        case .interrupted: "The camera stopped."
+        }
+    }
+}
+
+final class MiraCameraCapturePipeline: NSObject, @unchecked Sendable {
+    let session = AVCaptureSession()
+    private let sessionQueue = DispatchQueue(label: "com.contenthelper.camera.session")
+    private let videoQueue = DispatchQueue(label: "com.contenthelper.camera.video", qos: .userInitiated, autoreleaseFrequency: .workItem)
+    private let audioQueue = DispatchQueue(label: "com.contenthelper.camera.audio", qos: .userInitiated)
+    private let videoOutput = AVCaptureVideoDataOutput()
+    private let audioOutput = AVCaptureAudioDataOutput()
+    private let movieOutput = AVCaptureMovieFileOutput()
+    private let framing: MiraCameraFramingAnalysis
+    private let onFraming: @Sendable (MiraCameraCue?) -> Void
+    private let onWords: @Sendable (String) -> Void
+    private let onSpeechUnavailable: @Sendable () -> Void
+    private let onInterruption: @Sendable () -> Void
+    private var lastFrame = ContinuousClock.now
+    private var microphone: AVCaptureDeviceInput?
+    private var isClosing = false
+    private var movieURL: URL?
+    private var finishedURL: URL?
+    private var interrupted = false
+    private var interruptionContinuation: CheckedContinuation<URL?, Never>?
+    private var startContinuation: CheckedContinuation<Bool, any Error>?
+    private var stopContinuation: CheckedContinuation<Void, any Error>?
+    private var actualSpeech = false
+    private var recognizer: SFSpeechRecognizer?
+    private var recognition: SFSpeechRecognitionTask?
+    private var speechAttempt: UUID?
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+
+    init(
+        framing: MiraFrameType,
+        onFraming: @escaping @Sendable (MiraCameraCue?) -> Void,
+        onWords: @escaping @Sendable (String) -> Void,
+        onSpeechUnavailable: @escaping @Sendable () -> Void,
+        onInterruption: @escaping @Sendable () -> Void
+    ) {
+        self.framing = MiraCameraFramingAnalysis(framing: framing)
+        self.onFraming = onFraming
+        self.onWords = onWords
+        self.onSpeechUnavailable = onSpeechUnavailable
+        self.onInterruption = onInterruption
+    }
+
+    func open() async -> Bool {
+        await withCheckedContinuation { continuation in
+            sessionQueue.async { [self] in
+                guard !isClosing, configureCamera() else {
+                    continuation.resume(returning: false)
+                    return
+                }
+                session.startRunning()
+                continuation.resume(returning: session.isRunning)
+            }
+        }
+    }
+
+    func setPreviewSize(_ size: CGSize) {
+        videoQueue.async { [self] in framing.previewSize = size }
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    func inspectFixture(_ landmarks: MiraCameraLandmarks, imageSize: CGSize) async -> MiraCameraCue? {
+        await withCheckedContinuation { continuation in
+            videoQueue.async { [self] in
+                continuation.resume(returning: framing.cue(for: landmarks, imageSize: imageSize))
+            }
+        }
+    }
+    #endif
+
+    func startRecording(to url: URL, speechLocale: String?) async throws -> Bool {
+        try await withCheckedThrowingContinuation { continuation in
+            sessionQueue.async { [self] in
+                guard !isClosing, !interrupted, movieURL == nil, session.isRunning, enableMicrophone() else {
+                    continuation.resume(throwing: MiraCameraFailure.capture)
+                    return
+                }
+                if let speechLocale, audioOutput.connection(with: .audio)?.isEnabled == true {
+                    actualSpeech = audioQueue.sync { beginRecognition(locale: speechLocale) }
+                }
+                finishedURL = nil
+                movieURL = url
+                startContinuation = continuation
+                movieOutput.startRecording(to: url, recordingDelegate: self)
+            }
+        }
+    }
+
+    func stopRecording() async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            sessionQueue.async { [self] in
+                guard !interrupted else {
+                    continuation.resume(throwing: MiraCameraFailure.interrupted)
+                    return
+                }
+                guard !isClosing, movieURL != nil, stopContinuation == nil else {
+                    continuation.resume(throwing: MiraCameraFailure.recording)
+                    return
+                }
+                stopContinuation = continuation
+                if movieOutput.isRecording { movieOutput.stopRecording() }
+            }
+        }
+    }
+
+    func finishInterruptedRecording() async -> URL? {
+        await withCheckedContinuation { continuation in
+            sessionQueue.async { [self] in
+                interrupted = true
+                guard movieURL != nil else {
+                    continuation.resume(returning: finishedURL)
+                    return
+                }
+                interruptionContinuation = continuation
+                if movieOutput.isRecording { movieOutput.stopRecording() }
+            }
+        }
+    }
+
+    func close() async {
+        await withCheckedContinuation { continuation in
+            sessionQueue.async { [self] in
+                isClosing = true
+                if movieOutput.isRecording { movieOutput.stopRecording() }
+                session.stopRunning()
+                disableMicrophone()
+                videoOutput.setSampleBufferDelegate(nil, queue: nil)
+                continuation.resume()
+            }
+        }
+    }
+
+    func resumePreview() {
+        sessionQueue.async { [self] in
+            guard !isClosing, !interrupted else { return }
+            finishedURL = nil
+            guard !session.isRunning else { return }
+            session.startRunning()
+            if !session.isRunning { onInterruption() }
+        }
+    }
+
+    static func orient(_ connection: AVCaptureConnection?) {
+        guard let connection else { return }
+        if connection.isVideoOrientationSupported { connection.videoOrientation = .portrait }
+        if connection.isVideoMirroringSupported {
+            connection.automaticallyAdjustsVideoMirroring = false
+            connection.isVideoMirrored = true
+        }
+    }
+
+    private func configureCamera() -> Bool {
+        session.beginConfiguration()
+        defer { session.commitConfiguration() }
+        session.automaticallyConfiguresApplicationAudioSession = false
+        if session.canSetSessionPreset(.hd1920x1080) { session.sessionPreset = .hd1920x1080 }
+        guard let camera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front),
+            let input = try? AVCaptureDeviceInput(device: camera), session.canAddInput(input)
+        else { return false }
+        session.addInput(input)
+
+        guard session.canAddOutput(movieOutput) else { return false }
+        session.addOutput(movieOutput)
+        guard session.canAddOutput(videoOutput) else { return false }
+        session.addOutput(videoOutput)
+        videoOutput.alwaysDiscardsLateVideoFrames = true
+        videoOutput.setSampleBufferDelegate(self, queue: videoQueue)
+        Self.orient(movieOutput.connection(with: .video))
+        Self.orient(videoOutput.connection(with: .video))
+        return movieOutput.connection(with: .video) != nil && videoOutput.connection(with: .video) != nil
+    }
+
+    private func enableMicrophone() -> Bool {
+        guard let device = AVCaptureDevice.default(for: .audio),
+            let input = try? AVCaptureDeviceInput(device: device) else { return false }
+        session.beginConfiguration()
+        guard session.canAddInput(input) else {
+            session.commitConfiguration()
+            return false
+        }
+        session.addInput(input)
+        microphone = input
+        if session.canAddOutput(audioOutput) {
+            session.addOutput(audioOutput)
+            audioOutput.setSampleBufferDelegate(self, queue: audioQueue)
+        }
+        session.commitConfiguration()
+        guard movieOutput.connection(with: .audio) != nil else {
+            disableMicrophone()
+            return false
+        }
+        return true
+    }
+
+    private func disableMicrophone() {
+        audioQueue.sync { endRecognition() }
+        guard let microphone else { return }
+        session.beginConfiguration()
+        if session.outputs.contains(audioOutput) {
+            audioOutput.setSampleBufferDelegate(nil, queue: nil)
+            session.removeOutput(audioOutput)
+        }
+        session.removeInput(microphone)
+        self.microphone = nil
+        session.commitConfiguration()
+    }
+
+    private func beginRecognition(locale: String) -> Bool {
+        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: locale)),
+            recognizer.supportsOnDeviceRecognition, recognizer.isAvailable else { return false }
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.requiresOnDeviceRecognition = true
+        request.shouldReportPartialResults = true
+        request.taskHint = .dictation
+        let attempt = UUID()
+        self.recognizer = recognizer
+        self.request = request
+        speechAttempt = attempt
+        recognition = recognizer.recognitionTask(with: request) { [weak self] result, error in
+            let text = result?.bestTranscription.formattedString
+            let failed = error != nil
+            let ended = failed || result?.isFinal == true
+            guard let self else { return }
+            audioQueue.async { [self] in
+                guard speechAttempt == attempt else { return }
+                if let text { onWords(text) }
+                if ended {
+                    endRecognition()
+                    onSpeechUnavailable()
+                }
+            }
+        }
+        return true
+    }
+
+    private func endRecognition() {
+        speechAttempt = nil
+        request?.endAudio()
+        recognition?.cancel()
+        request = nil
+        recognition = nil
+        recognizer = nil
+    }
+}
+
+extension MiraCameraCapturePipeline: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate {
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        if output === videoOutput {
+            let now = ContinuousClock.now
+            guard lastFrame.duration(to: now) >= .milliseconds(240), let buffer = sampleBuffer.imageBuffer else { return }
+            lastFrame = now
+            onFraming(framing.cue(for: buffer))
+        } else {
+            request?.appendAudioSampleBuffer(sampleBuffer)
+        }
+    }
+}
+
+extension MiraCameraCapturePipeline: AVCaptureFileOutputRecordingDelegate {
+    func fileOutput(_ output: AVCaptureFileOutput, didStartRecordingTo url: URL, from connections: [AVCaptureConnection]) {
+        sessionQueue.async { [self] in
+            guard movieURL == url else { return }
+            if isClosing || interrupted {
+                if movieOutput.isRecording { movieOutput.stopRecording() }
+            } else {
+                startContinuation?.resume(returning: actualSpeech)
+                startContinuation = nil
+            }
+        }
+    }
+
+    func fileOutput(
+        _ output: AVCaptureFileOutput, didFinishRecordingTo url: URL,
+        from connections: [AVCaptureConnection], error: (any Error)?
+    ) {
+        let successful = error == nil || (error as NSError?)?.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool == true
+        sessionQueue.async { [self] in
+            guard movieURL == url else { return }
+            movieURL = nil
+            actualSpeech = false
+            disableMicrophone()
+
+            let unexpected = startContinuation == nil && stopContinuation == nil
+            interrupted = interrupted || unexpected
+            finishedURL = successful && !isClosing ? url : nil
+            if let startContinuation {
+                startContinuation.resume(throwing: interrupted ? MiraCameraFailure.interrupted : .capture)
+            }
+            if let stopContinuation {
+                if interrupted {
+                    stopContinuation.resume(throwing: MiraCameraFailure.interrupted)
+                } else if finishedURL != nil {
+                    session.stopRunning()
+                    stopContinuation.resume()
+                } else {
+                    stopContinuation.resume(throwing: MiraCameraFailure.recording)
+                }
+            }
+            if let interruptionContinuation {
+                interruptionContinuation.resume(returning: finishedURL)
+                self.interruptionContinuation = nil
+            } else if unexpected && !isClosing {
+                onInterruption()
+            }
+            if finishedURL == nil { try? FileManager.default.removeItem(at: url) }
+            startContinuation = nil
+            stopContinuation = nil
+        }
+    }
+}

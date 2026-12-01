@@ -7,7 +7,7 @@
     <key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>
     <true/>
     <key>NSPhotoLibraryAddUsageDescription</key>
-    <string>Save the Reel you made in Mira to your Photos library.</string>
+    <string>Save a copy of your clips and Reels in Photos.</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleExecutable</key>
@@ -70,10 +70,12 @@
 	</dict>
 	<key>CFBundleDisplayName</key>
 	<string>Mira</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Film your clips in Mira and get help staying in the frame.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Mira uses the microphone when you tap it. You can check the words before you send them.</string>
+	<string>Record sound in your clips or speak to Mira.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Your phone turns speech into words when you talk to Mira, find your shots, or let Mira watch Reels. Video audio stays on your phone.</string>
+	<string>Your phone turns speech into words when you talk to Mira, film, find your shots, or let Mira watch Reels. Video audio stays on your phone.</string>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
