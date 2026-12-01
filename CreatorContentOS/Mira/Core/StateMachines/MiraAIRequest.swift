@@ -13,7 +13,7 @@ enum MiraShotPictureState: Equatable, Sendable {
     case failed
 }
 
-struct MiraShotPictureReply: Decodable, Sendable {
+struct MiraShotPictureReply: Decodable, Equatable, Sendable {
     enum Status: String, Decodable, Sendable { case pending, ready, failed }
     let shotID: UUID
     let status: Status
@@ -109,7 +109,7 @@ enum MiraAIRequest: Equatable {
         return .working(jobID: response.job.id, step: response.step)
     }
 
-    private static func updatedPictures(
+    static func updatedPictures(
         _ pictures: [UUID: MiraShotPictureState], replies: [MiraShotPictureReply]
     ) -> [UUID: MiraShotPictureState] {
         var next: [UUID: MiraShotPictureState] = [:]

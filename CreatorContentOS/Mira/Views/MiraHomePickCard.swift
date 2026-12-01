@@ -14,14 +14,20 @@ struct MiraHomePickCard: View {
                 if let previous { idea(previous) }
                 ProgressView(progressText(step))
                     .accessibilityIdentifier("mira.pick.wait")
-            case .ready(_, let job):
-                if let output = job.output { idea(output) }
+            case .ready(_, let job, _):
+                if let output = job.output {
+                    idea(output)
+                    if let board = output.storyboard {
+                        let pictures = state.pictures
+                        MiraGhostReelPreview(
+                            reel: MiraGhostReel(board: board, hook: output.script?.hook ?? "",
+                                                picture: { pictures[$0] }), placement: .home)
+                            .id(board.id)
+                    }
+                }
                 Button(state.nextAction.title, action: onMake)
                     .buttonStyle(MiraPrimaryStyle())
                     .accessibilityIdentifier("mira.pick.make")
-                Button("Show another idea", action: onAnother)
-                    .font(.subheadline).padding(.vertical, 8)
-                    .accessibilityIdentifier("mira.pick.another")
             case .failed(_, _, let previous, let message):
                 if let previous { idea(previous) }
                 Text(message).accessibilityIdentifier("mira.pick.error")

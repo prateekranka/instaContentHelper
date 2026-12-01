@@ -34,7 +34,8 @@ final class MiraDependencies {
             directory: directory,
             seedDamagedFixture: fixtureSession != nil && DebugLaunchConfiguration.isEnabled("MCO_QA_DAMAGED_LIBRARY"),
             seedDeliveryFixture: fixtureSession != nil && DebugLaunchConfiguration.isEnabled("MCO_QA_E4"),
-            clipsFixtureDate: clipsFixtureDate)
+            clipsFixtureDate: clipsFixtureDate,
+            singleShotFixture: fixtureSession != nil && DebugLaunchConfiguration.isEnabled("MCO_QA_GHOST_ONE_SHOT"))
         return MiraDependencies(repository: repository,
             reelMedia: MiraReelMedia(directory: directory.appendingPathComponent("Media", isDirectory: true)),
             makeSpeechInput: { MiraSpeechInput() })

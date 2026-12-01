@@ -165,7 +165,11 @@ struct MiraRootView: View {
             get: { store.location.tab }, set: { store.navigate(.selectTab($0)) })
         return TabView(selection: selection) {
             NavigationStack(path: tabPath(.home)) {
-                home.navigationDestination(for: MiraRoute.self) { destination($0, tab: .home) }
+                home.navigationDestination(for: MiraRoute.self) { route in
+                    destination(route, tab: .home)
+                        .toolbarVisibility(.hidden, for: .tabBar)
+                        .environment(\.miraTabBarClearance, 0)
+                }
             }.tabItem { Label("Home", systemImage: "house") }.tag(MiraMainTab.home)
             NavigationStack {
                 MiraDealsView(
@@ -210,7 +214,14 @@ struct MiraRootView: View {
     }
 
     private func makeToday(_ text: String) {
-        beginE2(.pick(text))
+        let words = text.lowercased().split { !$0.isLetter }.filter { $0 != "please" }
+        let asksForAnother = ["another", "different"].contains(words.last ?? "")
+            || (["idea", "one"].contains(words.last ?? "") && ["another", "different"].contains(words.dropLast().last ?? ""))
+        if case .ready = store.pickState, asksForAnother {
+            beginE2(.pick(""))
+        } else {
+            beginE2(.pick(text))
+        }
     }
 
     private func startFromAsk(_ text: String) {
@@ -254,11 +265,16 @@ struct MiraRootView: View {
         .toolbar { ToolbarItem(placement: .topBarTrailing) { profileButton } }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !showsTodayForm {
-                askBar("What can you shoot for today's Reel?", identifier: "mira.ask.home",
+                askBar(homePrompt, identifier: "mira.ask.home",
                        enabled: canPickFromHome, draft: $todayRequest, send: { makeToday($0) })
             }
         }
         .modifier(MiraInputScope())
+    }
+
+    private var homePrompt: String {
+        if case .ready = store.pickState { return "Ask for another idea" }
+        return "What can you shoot for today's Reel?"
     }
 
     private var showsTodayForm: Bool {
@@ -1043,7 +1059,7 @@ struct MiraTodayHome: View {
             MiraHomePickCard(state: store.pickState, onMake: onMakePick, onAnother: onAnother)
                 .disabled(checkingInstagram)
         }
-        dailyNote
+        if store.pickState == .idle { dailyNote }
         switch store.homeFeed {
         case .empty:
             if showsTodayForm {
@@ -1055,9 +1071,15 @@ struct MiraTodayHome: View {
                 }.accessibilityIdentifier("mira.home.idea")
             }
         case .deals(let deals):
-            Text(deals.count == 1 ? "You have one open deal." : "You have \(deals.count) open deals.")
-                .font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-            dealCards(deals)
+            if store.pickState == .idle {
+                Text(deals.count == 1 ? "You have one open deal." : "You have \(deals.count) open deals.")
+                    .font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                dealCards(deals)
+            }
+        case .continuing(let reels, _) where store.pickState != .idle:
+            ForEach(reels) { reel in
+                continueButton(reel, title: "Continue \(reel.title)").frame(minHeight: 44)
+            }
         case .continuing(let reels, let deals):
             Text(reels.count == 1 ? "You have one Reel in progress." : "You have \(reels.count) Reels in progress.")
                 .font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
@@ -1068,15 +1090,17 @@ struct MiraTodayHome: View {
                     ProgressView(value: Double(reel.completedSteps), total: Double(MiraTaskStep.total))
                         .accessibilityLabel("Reel progress")
                         .accessibilityValue("\(reel.completedSteps) of \(MiraTaskStep.total) steps complete")
-                    Button(reel.nextAction.title) { onContinue(reel.id) }
-                        .buttonStyle(MiraPrimaryStyle())
-                        .accessibilityIdentifier("mira.today.continue")
+                    continueButton(reel, title: reel.nextAction.title).buttonStyle(MiraPrimaryStyle())
                 }
             }
             dealCards(deals)
         }
         consentRecovery
-        insights
+        if store.pickState == .idle { insights }
+    }
+
+    private func continueButton(_ reel: MiraContinueReel, title: String) -> some View {
+        Button(title) { onContinue(reel.id) }.accessibilityIdentifier("mira.today.continue")
     }
 
     private func dealCards(_ deals: [MiraDeal]) -> some View {
