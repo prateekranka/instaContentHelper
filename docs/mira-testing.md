@@ -1,6 +1,15 @@
 # Mira test rounds
 
-Use TesterArmy e2e. For each PR, run the changed areas and core scenarios on two simulators. Then run the phone smoke check. Allow about 40 minutes for the round. Plan about 6 minutes for core on two warm simulators and about 15 minutes for phone smoke. Builds, runner startup, live AI and the number of changed areas affect the time. Use the full simulator list before TestFlight or on request.
+Use TesterArmy e2e. These test time rules (owner, 1 Dec 2026) replace the older round plan. The full simulator list runs only before TestFlight or on request.
+
+## Test time rules
+
+1. Run only the tags for the screens and files that the change touches, plus the `Smoke Keep` scenario. Do not add `@core` to each round. `scripts/mira-test-areas.py` gives the touched tags.
+2. Run the simulator tests one time per phase, at the end, on the final source. A reviewer runs only the tags for the files that it changed.
+3. The phone check on real data is the main check. Use a short list for the changed screens and the Keep checks. Time box: 45 minutes. Never wait more than 20 minutes for the phone. Send the owner a notification when the phone needs a tap.
+4. If a test fails because of the test or the tool, retry it one time. If it fails again, mark it skipped, record the reason and continue. Do not spend more than 15 minutes to repair one test.
+5. GitHub builds the app with Xcode 27, the same major version as the owner's Mac. Changes merge straight into main. Check the GitHub build after each push to main and fix a failure at once.
+6. The full simulator list runs only before TestFlight or on request.
 
 ## Simulator round
 
