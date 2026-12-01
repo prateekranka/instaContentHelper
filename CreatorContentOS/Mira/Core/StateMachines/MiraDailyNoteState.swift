@@ -6,7 +6,12 @@ struct MiraDailyNoteScope: Equatable {
     let memberID: UUID
     let day: Int
 
-    static var utcDay: Int { Int(floor(Date().timeIntervalSince1970 / 86_400)) }
+    static var localDay: Int {
+        let parts = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+        return (parts.year ?? 0) * 10_000 + (parts.month ?? 0) * 100 + (parts.day ?? 0)
+    }
+
+    static var utcDay: Int { localDay }
 }
 
 struct MiraDailyNoteItem: Codable, Equatable, Sendable {

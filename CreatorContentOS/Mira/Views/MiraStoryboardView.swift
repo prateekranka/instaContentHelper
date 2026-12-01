@@ -47,27 +47,30 @@ struct MiraStoryboardView: View {
                         if project.filmed.contains(shot.id) {
                             Label("Filmed by you", systemImage: "checkmark.circle").font(.headline)
                         }
-                        Divider()
-                        MiraShotRow(title: "Phone position", icon: "iphone", value: shot.placement)
-                        MiraShotRow(title: "Distance", icon: "ruler", value: shot.distance)
-                        MiraShotRow(title: "Framing", icon: "viewfinder", value: shot.framing)
-                        MiraShotRow(
-                            title: "Seconds", icon: "clock",
-                            value: "\(shot.editedSeconds) seconds in the final video")
-                        MiraShotRow(title: "Words to say", icon: "mic", value: shot.words)
-                        if shot.voiceover && !shot.words.isEmpty {
-                            Text("Record these words separately.").font(.title3)
+                        Text(shot.action).font(.title3)
+                        if !shot.words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            MiraShotRow(title: shot.voiceover ? "Voiceover" : "Words to say", icon: "mic", value: shot.words)
+                            if shot.voiceover {
+                                Text("Record these words separately.").font(.title3)
+                            }
                         }
-                        MiraShotRow(title: "On-screen text", icon: "textformat", value: shot.onScreenText)
-                        MiraShotRow(title: "Where", icon: "location", value: shot.location)
-                        if !shot.props.isEmpty {
-                            MiraShotRow(title: "What you need", icon: "bag", value: shot.props)
+                        Text("About \(shot.editedSeconds) seconds in your Reel · record for \(shot.recordingSeconds) seconds")
+                            .font(.title3)
+                        DisclosureGroup("Filming details") {
+                            VStack(alignment: .leading, spacing: 12) {
+                                MiraShotRow(title: "Phone position", icon: "iphone", value: shot.placement)
+                                MiraShotRow(title: "Distance", icon: "ruler", value: shot.distance)
+                                MiraShotRow(title: "Framing", icon: "viewfinder", value: shot.framing)
+                                MiraShotRow(title: "On-screen text", icon: "textformat", value: shot.onScreenText)
+                                MiraShotRow(title: "Where", icon: "location", value: shot.location)
+                                MiraShotRow(title: "What you need", icon: "bag", value: shot.props)
+                                if !shot.simplerAlternative.isEmpty {
+                                    Text("Simpler option: \(shot.simplerAlternative)").font(.title3)
+                                }
+                            }
+                            .padding(.top, 8)
                         }
-                        Text("Record for about \(shot.recordingSeconds) seconds.")
-                        Text(shot.action)
-                        if !shot.simplerAlternative.isEmpty {
-                            Text("Simpler option: \(shot.simplerAlternative)")
-                        }
+                        .font(.title3.bold())
                     }
                     .padding(16)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -140,12 +143,15 @@ private struct MiraShotRow: View {
     let value: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: icon).accessibilityHidden(true)
-                Text(title)
-            }.font(.title3.bold())
-            Text(value.isEmpty ? "None" : value).font(.title3)
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: icon).accessibilityHidden(true)
+                    Text(title)
+                }.font(.title3.bold())
+                Text(trimmed).font(.title3)
+            }
         }
     }
 }

@@ -81,12 +81,39 @@ Use the requested angle, creator profile, constraints and request. Avoid recentI
     signal,
     onText: oneIdea && onStep ? trackTodaySteps(onStep) : undefined,
   });
-  return validateOutput(
+  const prepare = (value: unknown) =>
     isPhaseEInput(requestInput) || requestInput.operation === "pickIdea"
-      ? result
-      : normalizeOutput(result),
-    requestInput,
-  );
+      ? value
+      : normalizeOutput(value);
+  try {
+    return validateOutput(prepare(result), requestInput);
+  } catch (firstError) {
+    const repairable = firstError instanceof Error &&
+      (firstError.name === "ZodError" ||
+        firstError.message.startsWith("invalid_output:"));
+    if (!repairable || signal.aborted) {
+      throw firstError;
+    }
+    const reason = firstError.name === "ZodError"
+      ? firstError.message.slice(0, 600)
+      : firstError.message;
+    try {
+      const repaired = await adapter.generateJson({
+        system: system +
+          "\nYour previous JSON failed strict validation. Fix ONLY the reported validation error while preserving all valid fields and IDs. Return valid JSON only.",
+        input: {
+          originalInput: input,
+          previousOutput: result,
+          validationError: reason,
+        },
+        schema,
+        signal,
+      });
+      return validateOutput(prepare(repaired), requestInput);
+    } catch {
+      throw firstError;
+    }
+  }
 }
 
 function trackTodaySteps(onStep: (step: TodayStep) => Promise<void>) {
