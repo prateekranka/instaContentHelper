@@ -107,6 +107,10 @@ function finishHistory() {
     { text: 'Keep the opening sentence short.', example: 'Three rounds at the gym', exampleURL: 'https://www.instagram.com/reel/E6ThreeRounds/' },
   ];
   history.state.revision = 1;
+  if (history.done) {
+    const { posts, reels } = history.done;
+    Object.assign(history.state, { processed: posts, total: posts, watchProcessed: reels, watchTotal: reels });
+  }
   history.providerBatches += 1;
   if (!history.missingComments) history.commentReads += 1;
 }
@@ -122,6 +126,7 @@ function historyControl(body, response) {
       missingComments: body.missingComments === true,
       suggestPool: body.suggestPool === true,
       declineUnavailable: body.declineUnavailable === true,
+      done: body.done,
       requests: [],
       runStarts: 0,
       providerBatches: 0,
@@ -158,6 +163,13 @@ function historyControl(body, response) {
   if (body.finish) {
     if (!['insights', 'niche'].includes(history.state.stage) || history.state.poolPending) return json(response, {}, 409);
     finishHistory();
+  }
+  if (body.weekly) {
+    if (history.state.stage !== 'complete') return json(response, {}, 409);
+    Object.assign(history.state, { processed: 0, total: 0, watchProcessed: 5, watchTotal: 5 });
+    history.state.revision += 1;
+    if (body.weekly === 'new') history.state.points[0].text = 'Start with a slow warm-up.';
+    else history.state.points.reverse();
   }
   if (body.release) {
     if (!history.watch) return json(response, {}, 409);

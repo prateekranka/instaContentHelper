@@ -27,6 +27,7 @@ enum MiraLook: String, CaseIterable {
 @main
 @MainActor
 struct CreatorContentOSApp: App {
+    @UIApplicationDelegateAdaptor(MiraHistoryAppDelegate.self) private var historyAppDelegate
     @AppStorage(MiraLook.defaultsKey) private var look: MiraLook = .system
     @Environment(\.scenePhase) private var scenePhase
     @State private var appState = AppState.makeLaunchState()

@@ -12,7 +12,7 @@ export const d2FixtureArguments = process.env.MIRA_E2E_D2_ENDPOINT
   ? ['-MCO_QA_D2_ENDPOINT', process.env.MIRA_E2E_D2_ENDPOINT] : [];
 
 export default {
-  tests: 'tests/mira-journey.e2e.ts',
+  tests: ['tests/mira-journey.e2e.ts', 'tests/mira-history-done.e2e.ts'],
   targets: [{
     name: 'mira-ios',
     engine: mobile({

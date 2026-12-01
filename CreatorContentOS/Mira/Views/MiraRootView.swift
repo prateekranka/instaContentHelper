@@ -42,6 +42,8 @@ struct MiraRootView: View {
                             sheet = nil
                             open(store.addDemo(), tab: .home)
                         })
+                case .historySummary:
+                    MiraHistorySummaryPresentation()
                 case .compareIdeas(let id):
                     MiraTodayHome(
                         store: store, request: $legacyRequest, blockedConsent: nil,
@@ -143,10 +145,12 @@ struct MiraRootView: View {
 
     private var historyScope: MiraHistoryScope {
         let libraryReady = if case .loaded = store.library { true } else { false }
-        let canPrompt = libraryReady && sheet == nil && !services.isAIConsentSheetPresented
-            && store.location.tab == .home && store.location.path(.home).isEmpty
-        let niche = store.document.brandDoc?.pillars.joined(separator: ", ") ?? store.document.profile.themes
-        return MiraHistoryScope(canPrompt: canPrompt, niche: niche, language: store.document.profile.language)
+        let canOpenSummary = libraryReady && !services.isAIConsentSheetPresented
+        let canPrompt = canOpenSummary && sheet == nil && store.location.tab == .home && store.location.path(.home).isEmpty
+        let niche = store.document.brandDoc?.pillars.joined(separator: ", ").nilIfBlank ?? store.document.profile.themes
+        return MiraHistoryScope(
+            canPrompt: canPrompt, canOpenSummary: canOpenSummary, niche: niche, language: store.document.profile.language,
+            openSummary: { sheet = .historySummary })
     }
     @ViewBuilder private var libraryContent: some View {
         switch store.library {
