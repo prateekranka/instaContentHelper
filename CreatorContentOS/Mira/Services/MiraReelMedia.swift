@@ -33,7 +33,7 @@ struct MiraReelMedia {
     }
 
     @MainActor func importClips(
-        _ items: [PhotosPickerItem], known: [MiraClip], onIssue: (String) -> Void
+        _ items: [PhotosPickerItem], known: [MiraClip], minimumDuration: Int? = nil, onIssue: (String) -> Void
     ) async throws -> [MiraClip] {
         var sources = Set(known.compactMap(\.sourceID))
         var clips: [MiraClip] = []
@@ -45,10 +45,12 @@ struct MiraReelMedia {
                     throw MiraError.invalid("Mira could not open this clip.")
                 }
                 defer { try? FileManager.default.removeItem(at: movie.url) }
-                let clip = try await copyClip(movie.url, name: movie.originalName, sourceID: item.itemIdentifier)
+                let clip = try await copyClip(movie.url, name: movie.originalName, sourceID: item.itemIdentifier,
+                    minimumDuration: minimumDuration)
                 clips.append(clip)
                 if let id = clip.sourceID { sources.insert(id) }
             } catch {
+                if minimumDuration != nil { throw error }
                 failures += 1
             }
         }
@@ -60,13 +62,16 @@ struct MiraReelMedia {
         return clips
     }
 
-    @MainActor func copyClip(_ source: URL, name: String, sourceID: String?) async throws -> MiraClip {
+    @MainActor func copyClip(_ source: URL, name: String, sourceID: String?, minimumDuration: Int? = nil) async throws -> MiraClip {
         let asset = AVURLAsset(url: source)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {
             throw MiraError.invalid("This file has no video.")
         }
         let duration = try await track.load(.timeRange).duration.seconds
         guard duration.isFinite, duration > 0 else { throw MiraError.invalid("This clip has no playable duration.") }
+        if let minimumDuration, duration + 0.05 < Double(minimumDuration) {
+            throw MiraError.invalid("That video is too short. Pick a longer one.")
+        }
         let metadata = try? await asset.load(.creationDate)
         let date = try? await metadata?.load(.dateValue)
         let access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
@@ -85,6 +90,22 @@ struct MiraReelMedia {
         return clip
     }
 
+    static func cutRange(for clip: MiraClip, seconds: Int, in sourceRange: CMTimeRange) throws -> CMTimeRange {
+        let planned = CMTime(seconds: Double(seconds), preferredTimescale: 600)
+        let available = clip.photoTrim?.duration ?? sourceRange.duration.seconds
+        guard planned.seconds > 0, available.isFinite, available > 0, available + 0.05 >= planned.seconds,
+            sourceRange.duration.seconds.isFinite, sourceRange.duration.seconds > 0,
+            sourceRange.duration.seconds + 0.05 >= planned.seconds else {
+            throw MiraError.invalid("\(clip.name) is too short for its shot.")
+        }
+        let duration = CMTimeMinimum(sourceRange.duration,
+            CMTimeMinimum(planned, CMTime(seconds: available, preferredTimescale: 600)))
+        let trimStart = clip.photoTrim?.start ?? 0
+        let offset = CMTimeMinimum(sourceRange.duration - duration,
+            CMTime(seconds: trimStart.isFinite ? max(0, trimStart) : 0, preferredTimescale: 600))
+        return CMTimeRange(start: sourceRange.start + offset, duration: duration)
+    }
+
     @MainActor func render(_ recipe: MiraRenderRecipe) async throws -> MiraReelExport {
         let composition = AVMutableComposition()
         guard let video = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
@@ -94,17 +115,21 @@ struct MiraReelMedia {
         var instructions: [AVMutableVideoCompositionInstruction] = []
         var overlays: [(String, CMTimeRange)] = []
         for cut in recipe.cuts {
-            let asset = AVURLAsset(url: url(for: cut.clip))
+            let asset: AVAsset
+            if cut.clip.photoTrim != nil {
+                guard let id = cut.clip.sourceID, let original = await MiraClipFinder.localAsset(id) else {
+                    throw MiraError.invalid("Mira cannot open \(cut.clip.name) in Photos. Pick that clip again.")
+                }
+                asset = original
+            } else {
+                asset = AVURLAsset(url: url(for: cut.clip))
+            }
             guard let source = try await asset.loadTracks(withMediaType: .video).first else {
                 throw MiraError.invalid("Mira cannot read \(cut.clip.name). Pick that clip again.")
             }
             let sourceRange = try await source.load(.timeRange)
-            let planned = CMTime(seconds: Double(cut.seconds), preferredTimescale: 600)
-            guard sourceRange.duration.seconds + 0.05 >= planned.seconds else {
-                throw MiraError.invalid("\(cut.clip.name) is too short for its shot.")
-            }
-            let duration = CMTimeMinimum(sourceRange.duration, planned)
-            let range = CMTimeRange(start: sourceRange.start, duration: duration)
+            let range = try Self.cutRange(for: cut.clip, seconds: cut.seconds, in: sourceRange)
+            let duration = range.duration
             try video.insertTimeRange(range, of: source, at: cursor)
             if let sourceAudio = try await asset.loadTracks(withMediaType: .audio).first {
                 let audioRange = try await sourceAudio.load(.timeRange).intersection(range)

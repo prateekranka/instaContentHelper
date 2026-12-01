@@ -712,7 +712,9 @@ stateDiagram-v2
     matched --> matched: import or swap
 ```
 
-The store keeps clip copies in the project library. It keeps a separate match list for each shot-list revision. The match uses clip duration, recording time when available, and pick order. Assigning a clip that another shot uses exchanges the two matches. A short match stays visible until the creator picks a longer clip.
+The store keeps a separate match list for each shot-list revision. Manual picks keep copies in the project library and match by duration, recording time, and pick order. A manual swap exchanges the two matches. A short manual match stays visible until the creator picks a longer clip.
+
+Find my clips uses locally available Photos videos. It saves the Photos identifier, trim range, and any weak match for review. The scan keeps existing assignments. A manual replacement from the result can move a video from another slot. The store keeps the source video in Photos.
 
 | State | Events | Next state | Next action |
 | --- | --- | --- | --- |
@@ -726,7 +728,7 @@ The store keeps clip copies in the project library. It keeps a separate match li
 
 ```mermaid
 stateDiagram-v2
-    needsClips --> ready: complete usable clip plan
+    needsClips --> ready: complete plan or explicit join of found clips
     ready --> rendering: build
     rendering --> failed: failed
     rendering --> finished: rendered
@@ -734,7 +736,7 @@ stateDiagram-v2
     finished --> ready: matches changed
 ```
 
-The store accepts the export only if its render ID and recipe match. The export remains current only while its recipe matches the approved shot list, clip assignments and overlay text.
+A manual join needs a usable clip for each shot. After a scan, **Make my Reel** can join the usable clips in shot order when a shot is missing. The store accepts the export only if its render ID and recipe match. The export remains current only while its recipe matches the approved shot list, clip assignments and overlay text.
 
 | State | Events | Next state | Next action |
 | --- | --- | --- | --- |

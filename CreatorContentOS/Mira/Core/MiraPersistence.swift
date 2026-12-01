@@ -62,12 +62,15 @@ actor MiraFileRepository: MiraProjectRepository, MiraCreatorProfileRepository {
     private var latestSequence = -1
     private let seedDamagedFixture: Bool
     private let seedDeliveryFixture: Bool
+    private let clipsFixtureDate: Date?
     private let singleShotFixture: Bool
 
-    init(directory: URL, seedDamagedFixture: Bool = false, seedDeliveryFixture: Bool = false, singleShotFixture: Bool = false) {
+    init(directory: URL, seedDamagedFixture: Bool = false, seedDeliveryFixture: Bool = false,
+        clipsFixtureDate: Date? = nil, singleShotFixture: Bool = false) {
         self.directory = directory
         self.seedDamagedFixture = seedDamagedFixture
         self.seedDeliveryFixture = seedDeliveryFixture
+        self.clipsFixtureDate = clipsFixtureDate
         self.singleShotFixture = singleShotFixture
     }
     private var file: URL { directory.appendingPathComponent("mira-v2.json") }
@@ -76,6 +79,10 @@ actor MiraFileRepository: MiraProjectRepository, MiraCreatorProfileRepository {
         let manager = FileManager.default
         try manager.createDirectory(at: directory, withIntermediateDirectories: true)
 #if DEBUG
+        if let clipsFixtureDate, !manager.fileExists(atPath: file.path), !manager.fileExists(atPath: backup.path) {
+            let document = MiraClipFinderFixture.document(for: clipsFixtureDate)
+            try JSONEncoder().encode(document).write(to: file, options: .withoutOverwriting)
+        }
         if seedDeliveryFixture, !manager.fileExists(atPath: file.path), !manager.fileExists(atPath: backup.path) {
             let document = MiraDeliveryFixture.sampleDocument(singleShot: singleShotFixture)
             try JSONEncoder().encode(document).write(to: file, options: .withoutOverwriting)

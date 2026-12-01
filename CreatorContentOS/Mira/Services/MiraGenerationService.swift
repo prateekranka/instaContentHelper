@@ -27,10 +27,14 @@ final class MiraDependencies {
         let fixtureSession = DebugLaunchFlags.forceFixtureUI ? DebugLaunchConfiguration.fixtureSession : nil
         let library = fixtureSession.map { "Mira-Fixtures-\($0)" } ?? "Mira"
         let directory = support.appendingPathComponent(library, isDirectory: true)
+        let clipsFixtureDate = fixtureSession.flatMap { _ in
+            DebugLaunchConfiguration.value(for: "MCO_QA_CLIPS").flatMap { try? Date($0, strategy: .iso8601) }
+        }
         let repository = MiraFileRepository(
             directory: directory,
             seedDamagedFixture: fixtureSession != nil && DebugLaunchConfiguration.isEnabled("MCO_QA_DAMAGED_LIBRARY"),
             seedDeliveryFixture: fixtureSession != nil && DebugLaunchConfiguration.isEnabled("MCO_QA_E4"),
+            clipsFixtureDate: clipsFixtureDate,
             singleShotFixture: fixtureSession != nil && DebugLaunchConfiguration.isEnabled("MCO_QA_GHOST_ONE_SHOT"))
         return MiraDependencies(repository: repository,
             reelMedia: MiraReelMedia(directory: directory.appendingPathComponent("Media", isDirectory: true)),

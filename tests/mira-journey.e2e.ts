@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { PNG } from 'pngjs';
 import { test, type Device } from '@e2e-dev/mobile';
 import { expect, type App, type Locator, type Screen } from 'e2e';
+import { execFileSync } from 'node:child_process';
 import { answerBrandInterview, denySpeechPermission, openLegacyIdeas, openPickedShotList, miraTabControl } from './mira-e2-support';
 import miraConfig, { d2FixtureArguments, fixtureSessionArguments } from '../e2e.mira.config';
 import { e3Brief, e3Deliverables } from './fixtures/mira-deal-brief';
@@ -546,7 +547,7 @@ test('Today cards swipe into the matching filming plan and retry one failed card
   await expect(title('A small pause in my day')).toBeVisible();
 });
 
-test('Your words gate leads to approved filming and the Done screen', { tags: ['@words', '@shots', '@reel'] }, async ({ app, screen, device }) => {
+test('Your words gate leads to approved filming and the Done screen', { tags: ['@words', '@shots', '@reel', '@clips'] }, async ({ app, screen, device }) => {
   await launchMira(app, screen, device, true);
   await openToday(screen);
   await openLegacyIdeas(screen);
@@ -604,12 +605,19 @@ test('Your words gate leads to approved filming and the Done screen', { tags: ['
   await scrollToControl(screen, finish);
   await tap(screen, finish);
   await expect(title('3 clips filmed')).toBeVisible();
+  const showCaption = screen.getByTestId('mira.delivery.showCaption');
+  await expect(showCaption).toHaveCount(1);
+  await tap(screen, showCaption);
   const copy = screen.getByTestId('mira.done.copy');
   await scrollToControl(screen, copy);
   await tap(screen, copy);
   const copied = screen.getByRole('button', 'Copied', { exact: true });
   await expect(copied).toBeVisible();
-  await bottomAboveTabs(app, screen, copied, 'mira.ask.done', 'done-screen');
+  await expect(screen.getByRole('tablist', 'Tab Bar', { exact: true, visible: true })).toHaveCount(0);
+  const askBounds = await screen.getByTestId('mira.ask.done').boundingBox();
+  const copyBounds = await copied.boundingBox();
+  expect(copyBounds.y + copyBounds.height).toBeLessThanOrEqual(askBounds.y - 8);
+  await app.screenshot('done-screen');
   const addClips = screen.getByTestId('mira.delivery.add');
   await scrollToControl(screen, addClips, 'up');
   await expect(addClips).toBeVisible();
@@ -1919,6 +1927,7 @@ async function checkSampleDelivery(screen: Screen) {
 
 async function sampleTrackerPending(screen: Screen, device: Device, field: 'Posted' | 'Brand told') {
   const tabs = screen.getByRole('tablist', 'Tab Bar', { exact: true });
+  if (!await tabs.isVisible()) await backOut(screen);
   const deals = tabs.getByRole('tab', 'Deals', { exact: true });
   const tab = await deals.count() ? deals : tabs.getByRole('button', 'Deals', { exact: true });
   await expect(tab).toHaveCount(1);
@@ -1982,6 +1991,185 @@ async function matchAndSwapSampleClips(app: App, screen: Screen, device: Device)
 test('E4 sample clips match by length and keep swaps after relaunch', { tags: ['@reel', '@shots'] }, async ({ app, screen, device }) => {
   await matchAndSwapSampleClips(app, screen, device);
   await app.screenshot('e4-persisted-clip-order');
+});
+
+const clipsCase = { tags: ['@clips', '@clips-fixture'], platforms: ['ios'] };
+const clipResult = (screen: Screen) => screen.getByText('I found 4 of 5 shots.', { exact: true });
+const clipButton = (screen: Screen, name: string | RegExp) =>
+  screen.getByRole('button', name, { exact: true, visible: true });
+const photosPrompt = (screen: Screen) => screen.getByTestId(/^kTCCServicePhotos(?:-staged)?-alert$/, { visible: true });
+const speechPrompt = (screen: Screen) => screen.getByTestId('kTCCServiceSpeechRecognition-alert', { visible: true });
+
+async function openClipFinder(app: App, screen: Screen, device: Device, denySpeechFirst = false) {
+  const date = process.env.MIRA_E2E_CLIPS_DATE;
+  const udid = process.env.MIRA_E2E_DEVICE;
+  const pool = ['55806CE9-F67E-4C13-9A5E-CC33F6661EFE', '9B8EA2C0-C0EC-413F-BA28-81E584D6E09C'];
+  if (!date || !udid || !pool.includes(udid) || process.env.MIRA_E2E_DRIVER_SESSION !== fixtureSessionArguments[1]) {
+    throw new Error('Run scripts/mira-sim-pair.sh with --tag @clips to set up the simulator Photos clips.');
+  }
+  execFileSync('xcrun', ['simctl', 'privacy', udid, 'reset', 'all', bundleId], { timeout: 15_000 });
+  await launchMira(app, screen, device, false,
+    ['-MCO_QA_CLIPS', date, '-AppleTimeZone', 'UTC', '-MCO_QA_DISABLE_DAILY_NOTE', '1']);
+  await openToday(screen);
+  if (denySpeechFirst) {
+    const mic = clipButton(screen, 'Speak instead of typing');
+    await expect(mic).toHaveCount(1);
+    await mic.tap();
+    await expect(speechPrompt(screen)).toBeVisible();
+    await app.screenshot('clips-speech-permission');
+    await respondToSpeech(screen, 'deny');
+    await expect(clipButton(screen, 'Open Settings')).toHaveCount(1);
+  }
+  const resume = screen.getByTestId('mira.today.continue');
+  await expect(resume).toHaveCount(1);
+  await tap(screen, resume);
+  const find = screen.getByTestId('mira.clips.find');
+  await expect(find).toHaveCount(1);
+  await expect(find).toHaveAccessibleName('Find my clips');
+  await expect(screen.getByRole('tablist', 'Tab Bar', { exact: true, visible: true })).toHaveCount(0);
+  await expect(photosPrompt(screen)).toHaveCount(0);
+  await expect(speechPrompt(screen)).toHaveCount(0);
+  await app.screenshot('clips-find');
+  await tap(screen, find);
+  await expect(photosPrompt(screen)).toBeVisible();
+}
+
+async function respondToPhotos(screen: Screen, decision: 'allow' | 'deny') {
+  const prompt = photosPrompt(screen);
+  const action = prompt.getByTestId(`kTCCServicePhotos-${decision}-button`);
+  await expect(action).toHaveCount(1);
+  await action.tap();
+  await expect(prompt).not.toBeVisible();
+}
+
+async function respondToSpeech(screen: Screen, decision: 'allow' | 'deny') {
+  const prompt = speechPrompt(screen);
+  if (decision === 'allow') {
+    await expect.poll(async () => await prompt.isVisible() || await clipResult(screen).isVisible()).toBe(true);
+    if (!await prompt.isVisible()) return;
+  } else {
+    await expect(prompt).toBeVisible();
+  }
+  const action = prompt.getByTestId(`kTCCServiceSpeechRecognition-${decision}-button`);
+  await expect(action).toHaveCount(1);
+  await action.tap();
+  await expect(prompt).not.toBeVisible();
+}
+
+async function expectFourFound(screen: Screen) {
+  const result = clipResult(screen);
+  await expect(result).toBeVisible({ timeout: 90_000 });
+  await expect(result).toHaveCount(1);
+  const missing = screen.getByText('Shot 3 is missing.', { exact: true });
+  await scrollToControl(screen, missing);
+  await expect(missing).toHaveCount(1);
+  await expect(missing).toBeVisible();
+  await expect(clipButton(screen, 'Film it now')).toHaveCount(1);
+  await expect(clipButton(screen, 'Pick it myself')).toHaveCount(1);
+}
+
+async function openClipDetail(screen: Screen, shot: number, filename: string) {
+  const slot = screen.getByTestId(`mira.clips.slot.${shot}`);
+  await scrollToControl(screen, slot, 'up');
+  await expect(slot).toHaveCount(1);
+  await slot.tap();
+  const source = screen.getByTestId('mira.clips.source');
+  await expect(source).toHaveCount(1);
+  await expect(source).toHaveText(filename);
+}
+
+test('Clip finder matches four of five Photos shots, saves a replacement across restart and starts the join', { ...clipsCase, tags: [...clipsCase.tags, '@core'], video: 'on' }, async ({ app, screen, device }) => {
+  await openClipFinder(app, screen, device);
+  await app.screenshot('clips-photos-permission');
+  await respondToPhotos(screen, 'allow');
+  await respondToSpeech(screen, 'allow');
+  await expectFourFound(screen);
+  await app.screenshot('clips-four-of-five');
+  await openClipDetail(screen, 1, 'shot-1.mov');
+  const change = clipButton(screen, 'Use a different clip');
+  await expect(change).toHaveCount(1);
+  await app.screenshot('clips-match-detail');
+  await change.tap();
+  const title = screen.getByText('Choose a video', { exact: true });
+  await expect(title).toBeVisible();
+  await expect(screen.getByTestId(/^mira\.clips\.candidate\./)).toHaveCount(3);
+  await app.screenshot('clips-other-videos');
+  const replacement = clipButton(screen, /^shot-2\.mov\b[\s\S]*Move from Shot 2$/);
+  await expect(replacement).toHaveCount(1);
+  await replacement.tap();
+  await expect(title).not.toBeVisible();
+  const moved = screen.getByText('I found 3 of 5 shots.', { exact: true });
+  await scrollToControl(screen, moved, 'up');
+  await expect(moved).toHaveCount(1);
+  await expect(moved).toBeVisible();
+  await launchMira(app, screen, device, false, ['-AppleTimeZone', 'UTC', '-MCO_QA_DISABLE_DAILY_NOTE', '1']);
+  await expect(moved).toHaveCount(1);
+  await expect(moved).toBeVisible();
+  const empty = screen.getByTestId('mira.clips.missing.2');
+  await scrollToControl(screen, empty);
+  await expect(empty).toHaveCount(1);
+  await expect(empty).toHaveText('Shot 2 is missing.');
+  await openClipDetail(screen, 1, 'shot-2.mov');
+  await app.screenshot('clips-saved-replacement');
+  await expect(change).toHaveCount(1);
+  await change.tap();
+  const original = clipButton(screen, /^shot-1\.mov\b/);
+  await expect(original).toHaveCount(1, { timeout: 90_000 });
+  await original.tap();
+  await expect(title).not.toBeVisible();
+  const more = clipButton(screen, 'Find more clips');
+  await scrollToControl(screen, more, 'up');
+  await expect(more).toHaveCount(1);
+  await more.tap();
+  await expectFourFound(screen);
+  const make = screen.getByRole('button', 'Make my Reel', { exact: true });
+  await scrollToControl(screen, make, 'up');
+  await expect(make).toHaveCount(1);
+  await tap(screen, make);
+  const joining = screen.getByText('Joining your Reel…', { exact: true, visible: true });
+  await expect(joining).toHaveCount(1);
+});
+
+test('Clip finder opens the system picker after Photos access is denied', clipsCase, async ({ app, screen, device }) => {
+  await openClipFinder(app, screen, device);
+  await respondToPhotos(screen, 'deny');
+  const explanation = screen.getByText('Mira can’t look through Photos. You can still pick your videos.', { exact: true });
+  await expect(explanation).toHaveCount(1);
+  await expect(explanation).toBeVisible();
+  await expect(speechPrompt(screen)).toHaveCount(0);
+  await app.screenshot('clips-photos-denied');
+  const pick = clipButton(screen, 'Pick videos');
+  await expect(pick).toHaveCount(1);
+  await tap(screen, pick);
+  const cancel = clipButton(screen, 'Cancel');
+  await expect(cancel).toBeVisible();
+  await expect(cancel).toHaveCount(1);
+  const videos = screen.getByLabel(/^Video, /i, { visible: true });
+  await expect.poll(() => videos.count(), { timeout: 45_000 }).toBeGreaterThan(0);
+  await app.screenshot('clips-manual-picker');
+  await cancel.tap();
+  await expect(explanation).toBeVisible();
+});
+
+test('Clip finder still matches Photos videos after Speech access is denied', clipsCase, async ({ app, screen, device }) => {
+  await openClipFinder(app, screen, device, true);
+  await respondToPhotos(screen, 'allow');
+  await expectFourFound(screen);
+  await expect(speechPrompt(screen)).toHaveCount(0);
+  await app.screenshot('clips-speech-denied-matches');
+  const firstConfirmation = screen.getByTestId('mira.clips.confirm.1');
+  await scrollToControl(screen, firstConfirmation, 'up');
+  await expect(firstConfirmation).toHaveCount(1);
+  await expect(firstConfirmation).toHaveAccessibleName('Yes, use this clip for Shot 1');
+  await firstConfirmation.tap();
+  await expect(firstConfirmation).toHaveCount(0);
+  const film = screen.getByTestId('mira.clips.film.3');
+  await scrollToControl(screen, film);
+  await expect(film).toHaveCount(1);
+  await film.tap();
+  const shot = screen.getByText('Shot 3 of 5', { exact: true, visible: true });
+  await expect(shot).toHaveCount(1);
+  await expect(shot).toBeVisible();
 });
 
 test('E4 sample clips match by length, can swap, persist, and join in the new order', joinedReel, async ({ app, screen, device }) => {

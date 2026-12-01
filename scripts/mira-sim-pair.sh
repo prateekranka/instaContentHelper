@@ -120,10 +120,6 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-unset AGENT_DEVICE_DAEMON_BASE_URL AGENT_DEVICE_DAEMON_AUTH_TOKEN
-unset AGENT_DEVICE_IOS_PROVISIONING_PROFILE AGENT_DEVICE_IOS_SIGNING_IDENTITY AGENT_DEVICE_IOS_TEAM_ID
-unset MIRA_E2E_INSTALL MIRA_E2E_CONSENT_FIXTURE MIRA_E2E_D2_ENDPOINT MIRA_D2_FIXTURE_CONTROL
-"${e2e[@]}" list "${selection[@]}" >"$run/selection.txt" 2>&1 || fail "Test selection failed. See $run/selection.txt."
 mkdir -p "$lease_root"
 "$guard" preflight >"$run/sim-guard.log" 2>&1 || fail "Sim Guard preflight failed. See $run/sim-guard.log."
 for index in "${!devices[@]}"; do
@@ -136,11 +132,48 @@ for index in "${!devices[@]}"; do
   xcrun simctl list devices --json | jq -e --arg id "$udid" \
     'any(.devices[][]; .udid == $id and .state == "Shutdown" and .isAvailable)' >/dev/null \
     || fail "Sim Guard iPhone $slot is busy or unavailable."
-  SIM_GUARD_CONFIG="$run/pool-$slot" "$guard" acquire >>"$run/sim-guard.log" 2>&1 \
+done
+
+unset AGENT_DEVICE_DAEMON_BASE_URL AGENT_DEVICE_DAEMON_AUTH_TOKEN
+unset AGENT_DEVICE_IOS_PROVISIONING_PROFILE AGENT_DEVICE_IOS_SIGNING_IDENTITY AGENT_DEVICE_IOS_TEAM_ID
+unset MIRA_E2E_INSTALL MIRA_E2E_CONSENT_FIXTURE MIRA_E2E_D2_ENDPOINT MIRA_D2_FIXTURE_CONTROL
+"${e2e[@]}" list "${selection[@]}" >"$run/selection.txt" 2>&1 || fail "Test selection failed. See $run/selection.txt."
+unset MIRA_E2E_CLIPS_DATE
+clip_slots=()
+if rg -q ' #@clips-fixture([[:space:]]|$)' "$run/selection.txt"; then
+  bash scripts/mira-clip-fixtures.sh "$run/clips" >"$run/clips.log" 2>&1 \
+    || fail "Could not generate the Photos videos. See $run/clips.log."
+  MIRA_E2E_CLIPS_DATE="$(cat "$run/clips/date.txt")"
+  export MIRA_E2E_CLIPS_DATE
+  for index in "${!devices[@]}"; do
+    if ((sims == 2)); then
+      shard_selection="$run/selection-${slots[index]}.txt"
+      "${e2e[@]}" list "${selection[@]}" --shard "$((index + 1))/2" --pass-with-no-tests >"$shard_selection" 2>&1 \
+        || fail "Shard selection failed. See $shard_selection."
+      if ! rg -q ' #@clips-fixture([[:space:]]|$)' "$shard_selection"; then continue; fi
+    fi
+    clip_slots[index]=1
+  done
+fi
+for index in "${!devices[@]}"; do
+  udid="${devices[index]}"
+  slot="${slots[index]}"
+  sim_profile=",${SIMSLIM_EXCEPT:-store,web},"
+  if [[ "${clip_slots[index]:-}" == 1 ]]; then
+    for category in photos siri; do
+      if [[ "$sim_profile" != *",$category,"* ]]; then sim_profile+="$category,"; fi
+    done
+  fi
+  sim_profile="${sim_profile#,}"
+  SIM_GUARD_CONFIG="$run/pool-$slot" SIMSLIM_EXCEPT="${sim_profile%,}" "$guard" acquire >>"$run/sim-guard.log" 2>&1 \
     || fail "Could not acquire Sim Guard iPhone $slot. See $run/sim-guard.log."
   leased+=("$udid")
   "$bin/simulator-preflight.sh" --udid "$udid" >>"$run/sim-guard.log" 2>&1 \
     || fail "Simulator preflight failed for iPhone $slot. See $run/sim-guard.log."
+  if [[ "${clip_slots[index]:-}" == 1 ]]; then
+    simslim doctor "$udid" --requires photos,siri >>"$run/sim-guard.log" 2>&1 \
+      || fail "Photos or Speech is disabled on iPhone $slot. See $run/sim-guard.log."
+  fi
   if minimization="$(keyboard_preference "$udid" read 2>&1)"; then
     [[ "$minimization" == 0 || "$minimization" == 1 ]] || fail "Unexpected keyboard preference on iPhone $slot."
     if [[ "$minimization" == 1 ]]; then
@@ -168,8 +201,7 @@ if [[ -z "$app" ]]; then
   "$bin/command-watchdog.sh" --timeout-seconds 1200 --stdout "$run/build.stdout.log" --stderr "$run/build.stderr.log" -- \
     xcodebuild -quiet -project CreatorContentOS.xcodeproj -scheme CreatorContentOS \
       -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$derived" \
-      -resultBundlePath "$result_bundle" CODE_SIGNING_ALLOWED=NO \
-      PRODUCT_BUNDLE_IDENTIFIER=com.prateekranka.creatorcontenthelper.codexverify build \
+      -resultBundlePath "$result_bundle" CODE_SIGNING_ALLOWED=NO build \
     || fail "The simulator build failed. See $run/build.stderr.log."
   app="$derived/Build/Products/Debug-iphonesimulator/ContentHelper.app"
 elif [[ "$app" != /* ]]; then
@@ -214,6 +246,10 @@ for index in "${!devices[@]}"; do
   mkdir -p "$run/iphone-$slot"
   xcrun simctl install "$udid" "$app" >"$run/iphone-$slot/install.log" 2>&1 \
     || fail "The app install failed on iPhone $slot. See $run/iphone-$slot/install.log."
+  if [[ "${clip_slots[index]:-}" == 1 ]]; then
+    xcrun simctl addmedia "$udid" "$run/clips/"*.mov >"$run/iphone-$slot/clips.log" 2>&1 \
+      || fail "Could not add the videos to Photos on iPhone $slot. See $run/iphone-$slot/clips.log."
+  fi
   start_fixture "$slot" "$udid"
 done
 for index in "${!devices[@]}"; do
