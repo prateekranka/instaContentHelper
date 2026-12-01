@@ -541,6 +541,8 @@ struct MiraAskBar: View {
     let language: MiraLanguage
     var enabled = true
     var draft: Binding<String>?
+    var sendIdentifier: String?
+    var onRecordingChange: ((Bool) -> Void)?
     let onSend: (String) -> Void
     @Environment(MiraDependencies.self) private var dependencies
     @Environment(\.scenePhase) private var scenePhase
@@ -576,6 +578,7 @@ struct MiraAskBar: View {
                         Image(systemName: "arrow.up.circle.fill")
                             .font(.title2).frame(width: 44, height: 44)
                     }.accessibilityLabel("Send to Mira")
+                        .accessibilityIdentifier(sendIdentifier ?? "\(identifier).send")
                         .disabled(speech?.state.isRecording == true)
                 }
             }
@@ -585,6 +588,7 @@ struct MiraAskBar: View {
         .frame(maxWidth: 680).frame(maxWidth: .infinity)
         .background(MiraTheme.paper)
         .overlay(alignment: .top) { Divider() }
+        .onChange(of: speech?.state.isRecording ?? false) { _, recording in onRecordingChange?(recording) }
         .onAppear { if speech == nil { speech = dependencies.makeSpeechInput() } }
         .onDisappear { speech?.stop() }
         .onChange(of: speech?.transcript ?? "") { _, transcript in

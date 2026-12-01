@@ -19,7 +19,7 @@ enum MiraReelJoinState {
              (.failed(let current, _), .build(let id, let recipe)) where current == recipe:
             return .rendering(id, recipe)
         case (.rendering(let current, let recipe), .rendered(let id, let output))
-            where current == id && recipe == output.recipe:
+            where current == id && recipe == output.recipe.sourceRecipe:
             return .finished(output)
         case (.rendering(let current, let recipe), .failed(let id, let issue)) where current == id:
             return .failed(recipe, issue)

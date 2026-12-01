@@ -13,6 +13,7 @@ type JsonGenerationRequest = {
   signal: AbortSignal;
   onText?: (delta: string) => Promise<void>;
   imageDataURLs?: string[];
+  maxOutputTokens?: number;
 };
 
 export interface MiraGenerationAdapter {
@@ -26,7 +27,15 @@ function completionAdapter(
 ): MiraGenerationAdapter {
   return {
     async generateJson(
-      { system, input, schema, signal, onText, imageDataURLs },
+      {
+        system,
+        input,
+        schema,
+        signal,
+        onText,
+        imageDataURLs,
+        maxOutputTokens = 7000,
+      },
     ) {
       const stream = provider.provider === "openai";
       if (imageDataURLs?.length && (!stream || imageDataURLs.length > 6)) {
@@ -66,8 +75,11 @@ function completionAdapter(
             }
             : { type: "json_object" },
           ...(provider.provider === "openai" && /^(gpt-[5-9]|o\d)/.test(model)
-            ? { max_completion_tokens: 7000, reasoning_effort: "low" }
-            : { max_tokens: 7000 }),
+            ? {
+              max_completion_tokens: maxOutputTokens,
+              reasoning_effort: "low",
+            }
+            : { max_tokens: maxOutputTokens }),
         }),
       });
       if (!response.ok) {
@@ -102,7 +114,7 @@ function geminiAdapter(
   fetchFn: typeof fetch,
 ): MiraGenerationAdapter {
   return {
-    async generateJson({ system, input, signal }) {
+    async generateJson({ system, input, signal, maxOutputTokens = 7000 }) {
       const response = await fetchFn(
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
         {
@@ -120,7 +132,7 @@ function geminiAdapter(
             }],
             generationConfig: {
               responseMimeType: "application/json",
-              maxOutputTokens: 7000,
+              maxOutputTokens,
             },
           }),
         },

@@ -39,6 +39,7 @@ Each shard continues after a scenario fails. The pair waits for both and writes 
 | `@brand`, `@deals`, `@reel` | My Brand, deal briefs, saved Reels and delivery |
 | `@insights`, `@consent`, `@d2` | Instagram insights, AI permission, wait steps and shot pictures |
 | `@clips` | Add your clips and the Photos clip finder |
+| `@edit` | Reel versions, Ask Mira edits, Undo and the share handoff |
 | `@clips-fixture` | Photos and Speech setup for clip-finder cases |
 | `@core` | Simulator checks for the main paths |
 | `@phone-smoke` | Scenarios used in the short phone round |
@@ -55,7 +56,8 @@ Core checks:
 5. The D2 wait screen follows server steps and opens the first ready card.
 6. The Projects shot list asks for word approval before filming.
 7. Sample Instagram insights offer Connect again after permission is missing.
-8. The clip finder matches videos from Photos and starts the join. Completed export and playback require a physical iPhone.
+8. The clip finder matches videos from Photos and starts the edit.
+9. The edit fixture renders three versions from bundled clips. It opens the recommendation, accepts Faster, undoes it and shows the Instagram share action.
 
 ```sh
 npx e2e list --tag @core

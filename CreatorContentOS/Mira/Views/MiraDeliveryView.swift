@@ -14,7 +14,7 @@ struct MiraDeliveryView: View {
     @Environment(\.openURL) private var openURL
     @State private var preview: MiraReelExport?
     @State private var sharedFile: MiraReelExport?
-    @State private var showPreviewAfterJoin = false
+    @State private var editSource: MiraEditSource?
     @State private var showCaption = false
     @State private var copied = false
     @State private var savingPhotos = false
@@ -52,14 +52,14 @@ struct MiraDeliveryView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .environment(\.miraTabBarClearance, 0)
-        .onChange(of: store.project(projectID)?.currentReelExport) { _, export in
-            if showPreviewAfterJoin, let export {
-                showPreviewAfterJoin = false
-                preview = export
-            }
+        .fullScreenCover(item: $editSource) { source in
+            MiraEditView(session: MiraEditSession(source: source, media: media), projectID: projectID,
+                language: store.document.profile.language, isDemo: store.project(projectID)?.isDemo == true,
+                onChoose: { store.acceptReelEdit(projectID, source: source, output: $0) })
+                .onDisappear { store.closeReelEdit(projectID, source: source) }
         }
         .fullScreenCover(item: $preview) { export in
-            MiraReelPreview(url: media.url(for: export))
+            MiraReelPreview(url: media.url(for: export), cover: media.coverURL(for: export))
         }
         .sheet(item: $sharedFile) { export in
             MiraReelShareSheet(url: media.url(for: export))
@@ -105,8 +105,7 @@ struct MiraDeliveryView: View {
             onFilm: onFilm, onPick: { items, shot in
                 importSelection(items, forShot: shot, boardID: board.id)
             }, onJoin: {
-                showPreviewAfterJoin = true
-                store.joinFoundClips(projectID, boardID: board.id) { recipe in try await media.render(recipe) }
+                editSource = store.beginReelEdit(projectID, boardID: board.id, useFoundClips: true)
             })
             .id(board.id)
         if !hasFinderPlan {
@@ -143,8 +142,7 @@ struct MiraDeliveryView: View {
         }
         if match.nextAction == .joinReel, project.deliveryRecipe() != nil {
             Button(join.nextAction == .retry ? "Try joining again" : match.nextAction.title) {
-                showPreviewAfterJoin = true
-                store.joinReel(projectID) { recipe in try await media.render(recipe) }
+                editSource = store.beginReelEdit(projectID, boardID: board.id, useFoundClips: false)
             }
             .buttonStyle(MiraPrimaryStyle())
             .disabled(store.isImportingClips(projectID) || store.isUpdatingDelivery(projectID))
@@ -469,6 +467,7 @@ private func deliveryButton(_ control: some View, prominent: Bool) -> some View 
 
 private struct MiraReelPreview: View {
     let url: URL
+    let cover: URL?
     @Environment(\.dismiss) private var dismiss
     @State private var player: AVPlayer?
 
@@ -480,8 +479,13 @@ private struct MiraReelPreview: View {
                 Button("Close") { dismiss() }.buttonStyle(.bordered)
             }
             .padding(.horizontal)
-            VideoPlayer(player: player)
-                .accessibilityIdentifier("mira.delivery.player")
+            ZStack {
+                if let cover, let image = UIImage(contentsOfFile: cover.path) {
+                    Image(uiImage: image).resizable().scaledToFit().accessibilityHidden(true)
+                }
+                VideoPlayer(player: player)
+                    .accessibilityIdentifier("mira.delivery.player")
+            }
         }
         .background(.black)
         .foregroundStyle(.white)

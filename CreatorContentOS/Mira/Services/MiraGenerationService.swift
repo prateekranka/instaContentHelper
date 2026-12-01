@@ -34,6 +34,7 @@ final class MiraDependencies {
             directory: directory,
             seedDamagedFixture: fixtureSession != nil && DebugLaunchConfiguration.isEnabled("MCO_QA_DAMAGED_LIBRARY"),
             seedDeliveryFixture: fixtureSession != nil && DebugLaunchConfiguration.isEnabled("MCO_QA_E4"),
+            linkDeliveryFixtureDeal: !DebugLaunchConfiguration.isEnabled("MCO_QA_EDIT"),
             clipsFixtureDate: clipsFixtureDate,
             singleShotFixture: fixtureSession != nil && DebugLaunchConfiguration.isEnabled("MCO_QA_GHOST_ONE_SHOT"))
         return MiraDependencies(repository: repository,
@@ -160,6 +161,26 @@ struct MiraSupabaseGenerationService: MiraGenerationService, MiraDealBriefServic
     func brandNote(_ job: MiraDeliveryJob<MiraBrandNoteInput>, start: Bool) async throws
         -> MiraDeliveryReply<MiraBrandNoteInput, MiraBrandNoteOutput> {
         try await sendDelivery(job, start: start)
+    }
+
+    func editRank(_ input: MiraEditRankInput) async throws -> MiraEditRank {
+        try await finishEdit(MiraDeliveryJob(creatorID: creatorID, input: input))
+    }
+
+    func editRequest(_ input: MiraEditRequest) async throws -> MiraEditProposal {
+        try await finishEdit(MiraDeliveryJob(creatorID: creatorID, input: input))
+    }
+
+    private func finishEdit<Input, Output: Decodable & Sendable>(_ job: MiraDeliveryJob<Input>) async throws -> Output {
+        var reply: MiraDeliveryReply<Input, Output> = try await sendDelivery(job, start: true)
+        for _ in 0..<28 {
+            guard reply.matches(job) else { throw MiraError.invalid("Mira could not match this edit.") }
+            if let output = reply.output, reply.state == .succeeded { return output }
+            guard reply.state == .working else { break }
+            try await Task.sleep(for: .seconds(1))
+            reply = try await sendDelivery(job, start: false)
+        }
+        throw MiraError.invalid("Mira could not read this edit request. Try again.")
     }
 
     private func sendDelivery<Input, Output>(_ job: MiraDeliveryJob<Input>, start: Bool) async throws

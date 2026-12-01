@@ -16,6 +16,7 @@ import {
 import { leaseSeconds, providerDeadline } from "./job-policy.ts";
 import { readHistoryGuidance } from "../mira-history/guidance.ts";
 import { isPhaseEInput } from "./phase-e.ts";
+import { isEditInput, isEditOperation } from "./edit.ts";
 import { generate } from "./provider.ts";
 import { pictureCount, shotPictures } from "./shot-pictures.ts";
 const envelope = z.object({
@@ -89,7 +90,10 @@ export async function handleMira(
       body.consentVersion !== 1
     ) return jsonResponse({ error: "input_and_consent_required" }, 400);
     const startInput = body.input;
-    if (!isPhaseEInput(startInput) && startInput.operation !== "pickIdea") {
+    if (
+      !isEditInput(startInput) && !isPhaseEInput(startInput) &&
+      startInput.operation !== "pickIdea"
+    ) {
       if (startInput.operation === "todayIdea" && !startInput.angle?.trim()) {
         return jsonResponse({ error: "angle_required" }, 400);
       }
@@ -295,7 +299,9 @@ async function runJob(
     const transient = error instanceof Error &&
       (error.message === "transient_provider_error" ||
         error.name === "TimeoutError");
-    const retry = transient && row.input.operation !== "dailyNote" &&
+    const operation = row.input.operation;
+    const edit = isEditOperation(operation);
+    const retry = transient && !edit && operation !== "dailyNote" &&
       row.attempts < 3;
     const reason = failureReason(error);
     console.error(`mira_job_failed ${id} ${reason}`);
@@ -303,8 +309,10 @@ async function runJob(
       status: retry ? "queued" : "failed",
       ...(retry ? { provider_started: false } : {}),
       error: transient
-        ? row.input.operation === "dailyNote"
+        ? operation === "dailyNote"
           ? "Daily note interrupted. Try again tomorrow."
+          : edit
+          ? "The edit request was interrupted. Your Reel is still available."
           : "Generation interrupted. Retrying is bounded; a prior provider request may have completed."
         : `Generation failed validation or provider configuration. Your saved work is unchanged. (${reason})`,
       next_attempt_at: new Date(Date.now() + row.attempts * 5000).toISOString(),

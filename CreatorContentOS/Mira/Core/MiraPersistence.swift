@@ -62,14 +62,16 @@ actor MiraFileRepository: MiraProjectRepository, MiraCreatorProfileRepository {
     private var latestSequence = -1
     private let seedDamagedFixture: Bool
     private let seedDeliveryFixture: Bool
+    private let linkDeliveryFixtureDeal: Bool
     private let clipsFixtureDate: Date?
     private let singleShotFixture: Bool
 
-    init(directory: URL, seedDamagedFixture: Bool = false, seedDeliveryFixture: Bool = false,
+    init(directory: URL, seedDamagedFixture: Bool = false, seedDeliveryFixture: Bool = false, linkDeliveryFixtureDeal: Bool = true,
         clipsFixtureDate: Date? = nil, singleShotFixture: Bool = false) {
         self.directory = directory
         self.seedDamagedFixture = seedDamagedFixture
         self.seedDeliveryFixture = seedDeliveryFixture
+        self.linkDeliveryFixtureDeal = linkDeliveryFixtureDeal
         self.clipsFixtureDate = clipsFixtureDate
         self.singleShotFixture = singleShotFixture
     }
@@ -84,7 +86,7 @@ actor MiraFileRepository: MiraProjectRepository, MiraCreatorProfileRepository {
             try JSONEncoder().encode(document).write(to: file, options: .withoutOverwriting)
         }
         if seedDeliveryFixture, !manager.fileExists(atPath: file.path), !manager.fileExists(atPath: backup.path) {
-            let document = MiraDeliveryFixture.sampleDocument(singleShot: singleShotFixture)
+            let document = MiraDeliveryFixture.sampleDocument(singleShot: singleShotFixture, linkDeal: linkDeliveryFixtureDeal)
             try JSONEncoder().encode(document).write(to: file, options: .withoutOverwriting)
         }
         if seedDamagedFixture, !manager.fileExists(atPath: file.path), !manager.fileExists(atPath: backup.path) {

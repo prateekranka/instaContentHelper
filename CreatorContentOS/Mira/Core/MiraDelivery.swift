@@ -42,9 +42,16 @@ struct MiraRenderRecipe: Codable, Equatable, Sendable {
     let cuts: [Cut]
     let hook: String
     let extraText: String
+    var edit: MiraEditTimeline? = nil
+
+    var sourceRecipe: Self { .init(cuts: cuts, hook: hook, extraText: extraText) }
 
     var visibleText: String {
-        ([hook] + cuts.map(\.text) + [extraText]).filter { !$0.isEmpty }.joined(separator: "\n")
+        guard let edit else {
+            return ([hook] + cuts.map(\.text) + [extraText]).filter { !$0.isEmpty }.joined(separator: "\n")
+        }
+        let renderedText = edit.showShotText ? cuts.map(\.text) : []
+        return ([edit.hook] + renderedText + [extraText]).filter { !$0.isEmpty }.joined(separator: "\n")
     }
 }
 
@@ -53,6 +60,7 @@ struct MiraReelExport: Codable, Equatable, Identifiable, Sendable {
     let recipe: MiraRenderRecipe
     let bytes: Int64
     var filename: String { "\(id.uuidString).mp4" }
+    var coverFilename: String? { recipe.edit.map { _ in "\(id.uuidString).jpg" } }
 }
 
 struct MiraPendingCameraPhoto: Codable, Equatable, Sendable {
@@ -242,14 +250,18 @@ extension MiraProject {
     var deliveryRecord: MiraDelivery { delivery ?? MiraDelivery() }
     var deliveryCaption: String { delivery?.caption ?? script?.caption ?? "" }
 
-    func deliveryRecipe(extraText: String? = nil) -> MiraRenderRecipe? {
-        guard canFilm, let board = storyboard, let plan = delivery?.plans[board.id],
-            !board.shots.isEmpty else { return nil }
-        let cuts = board.shots.compactMap { shot -> MiraRenderRecipe.Cut? in
+    func deliveryShotCuts() -> [(shot: MiraShot, cut: MiraRenderRecipe.Cut)] {
+        guard canFilm, let board = storyboard, let plan = delivery?.plans[board.id] else { return [] }
+        return board.shots.compactMap { shot in
             guard let id = plan.assignments[shot.id], let clip = delivery?.clips.first(where: { $0.id == id }),
                 shot.editedSeconds > 0, clip.usableSeconds + 0.05 >= Double(shot.editedSeconds) else { return nil }
-            return .init(clip: clip, seconds: shot.editedSeconds, text: shot.onScreenText)
+            return (shot, .init(clip: clip, seconds: shot.editedSeconds, text: shot.onScreenText))
         }
+    }
+
+    func deliveryRecipe(extraText: String? = nil) -> MiraRenderRecipe? {
+        guard let board = storyboard, let plan = delivery?.plans[board.id] else { return nil }
+        let cuts = deliveryShotCuts().map(\.cut)
         guard !cuts.isEmpty, cuts.count == board.shots.count || plan.finder?.allowsMissingClips == true else { return nil }
         return MiraRenderRecipe(cuts: cuts, hook: script?.hook ?? "",
             extraText: extraText ?? plan.extraText ?? "")
@@ -275,7 +287,7 @@ extension MiraProject {
 
     var currentReelExport: MiraReelExport? {
         guard let board = storyboard, let export = delivery?.plans[board.id]?.export,
-            export.recipe == deliveryRecipe() else { return nil }
+            export.recipe.sourceRecipe == deliveryRecipe() else { return nil }
         return export
     }
 }
