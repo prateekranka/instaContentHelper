@@ -193,6 +193,7 @@ start_fixture() {
       'keyUsage=critical,digitalSignature,keyEncipherment' 'extendedKeyUsage=serverAuth' 'subjectAltName=DNS:localhost,IP:127.0.0.1')
     xcrun simctl keychain "$udid" add-root-cert "$tls/ca.pem"
   } >"$dir/tls.log" 2>&1
+  : >"$dir/fixture.log"
   MIRA_D2_FIXTURE_TLS_DIR="$tls" MIRA_D2_FIXTURE_PORT=0 node tests/fixtures/mira-d2-server.mjs >"$dir/fixture.log" 2>&1 &
   fixtures+=("$!")
   for ((check=0; check<50; check++)); do
@@ -222,7 +223,7 @@ for index in "${!devices[@]}"; do
   if ((sims == 2)); then shard=(--shard "$((index + 1))/2" --pass-with-no-tests); fi
   endpoint="https://127.0.0.1:$(cat "$dir/port")"
   AGENT_DEVICE_STATE_DIR="$dir/agent-device" AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH="$dir/runner-derived" \
-  AGENT_DEVICE_IOS_RUNNER_LEASE_DIR="$dir/runner-leases" MIRA_E2E_FIXTURE_SESSION="$fixture_session-$slot" \
+  AGENT_DEVICE_IOS_RUNNER_LEASE_DIR="$dir/runner-leases" MIRA_E2E_OUTPUT="$dir" MIRA_E2E_FIXTURE_SESSION="$fixture_session-$slot" \
   MIRA_E2E_DRIVER_SESSION="$fixture_session-$slot" MIRA_E2E_DEVICE="${devices[index]}" \
   MIRA_E2E_D2_ENDPOINT="$endpoint" MIRA_D2_FIXTURE_CONTROL="$endpoint" NODE_EXTRA_CA_CERTS="$dir/tls/ca.pem" \
   "$bin/command-watchdog.sh" --timeout-seconds 2400 --stdout "$dir/e2e.stdout.log" --stderr "$dir/e2e.stderr.log" -- \
