@@ -39,6 +39,7 @@ The three rendered files measured 11.47, 10.57 and 8.87 seconds at 1080 × 1920 
 | --- | --- |
 | Source rules and state tables | Eight rules passed. The proof rejected 19 historical violations. The state check matched 26 enums and 137 cases. |
 | Backend type checks | `deno task ci:backend` passed. |
+| Standalone Swift build | Replaced an app-only blank-string helper in `MiraStore` with the existing Core whitespace cleanup and an empty check. The standalone Core build passed with a macOS 14 target. |
 | Debug simulator build | Xcode 27.2 passed from 09:17:22 to 09:17:50 IST on 1 Dec 2026. The verification build with the camera fixture bundle ID passed from 09:32:14 to 09:32:23 IST. |
 | TesterArmy `@edit,@core` | 23 distinct cases passed across the paired run and focused retest. Zero failures or skips remained. |
 | Live AI | Zero text calls and zero images in the build lane. |

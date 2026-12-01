@@ -1541,7 +1541,8 @@ extension MiraStore {
         guard let next = reelJoinState(for: input).handle(.build(token, recipe)) else { return nil }
         reelJoins[id] = next
         let shots = input.deliveryShotCuts().enumerated().map { index, entry in
-            let purpose = MiraBriefCheckInput.line(entry.shot.purpose).nilIfBlank ?? "Shot \(index + 1)"
+            let shotPurpose = MiraBriefCheckInput.line(entry.shot.purpose)
+            let purpose = shotPurpose.isEmpty ? "Shot \(index + 1)" : shotPurpose
             let action = MiraBriefCheckInput.line(entry.shot.action)
             let label = action.isEmpty || action == purpose ? purpose : purpose + " — " + action
             return MiraEditShot(id: entry.shot.id, title: MiraEditText.bounded(label, to: 160))
