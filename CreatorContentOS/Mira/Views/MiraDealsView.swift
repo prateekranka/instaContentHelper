@@ -92,7 +92,7 @@ struct MiraDealBriefView: View {
         VStack(alignment: .leading, spacing: 16) {
             MiraTextInput(title: "Brand brief", text: Binding(
                 get: { store.dealBriefState.record?.text ?? blankText },
-                set: edit), axis: .vertical)
+                set: { edit($0) }), axis: .vertical)
                 .lineLimit(8...18)
                 .accessibilityLabel("Brand brief")
             PasteButton(payloadType: String.self) { strings in
