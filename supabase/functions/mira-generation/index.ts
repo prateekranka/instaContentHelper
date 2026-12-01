@@ -317,18 +317,16 @@ async function runJob(
       ? pictureCount(env)
       : null;
   for (let attempt = 0; attempt < 3; attempt++) {
-    const saved = await update({ output, picture_count: count }).is(
-      "output",
-      null,
-    )
+    const saved = await update({
+      output,
+      picture_count: count,
+      status: "succeeded",
+      error: null,
+    }).is("output", null)
       .select("id").maybeSingle();
     if (saved.error) {
       console.error(`mira_result_save_failed ${id}`);
       continue;
-    }
-    if (saved.data) {
-      const finished = await update({ status: "succeeded", error: null });
-      if (finished.error) console.error(`mira_result_finish_failed ${id}`);
     }
     return;
   }

@@ -326,6 +326,30 @@ const metricLabels = Object.entries(metricNames).map(([metric, names]) => ({
   label: new RegExp("^\\s+(?:" + names + ")(?![\\p{L}\\p{M}\\p{N}_])", "iu"),
 }));
 
+const claimNames = Object.values(metricNames).join("|") +
+  "|engagement|impressions?|subscribers?|plays?|watch time|एंगेजमेंट|इंप्रेशन";
+const scaleWords = "lakh|lac|thousand|million|crore|लाख|हज़ार|हजार|करोड़";
+const claimAfter = new RegExp(
+  "^(?:[km]\\b|\\s*(?:" + scaleWords + ")(?![\\p{L}\\p{M}]))?\\+?\\s*(?:[x×]\\s*)?(?:more\\s+)?(?:" +
+    claimNames + ")(?![\\p{L}\\p{M}\\p{N}_])",
+  "iu",
+);
+const claimBefore = new RegExp(
+  "(?:^|[^\\p{L}\\p{M}])(?:" + claimNames + ")[^.!?।\\n]{0,24}$",
+  "iu",
+);
+
+function isMetricClaim(
+  text: string,
+  number: string,
+  index: number,
+  strict: boolean,
+) {
+  return claimAfter.test(text.slice(index + number.length)) ||
+    (strict &&
+      (/[%％]$/u.test(number) || claimBefore.test(text.slice(0, index))));
+}
+
 function snapshotMetrics(snapshots: z.infer<typeof snapshotSchema>[]) {
   const values = new Map<Metric, Set<string>>();
   const add = (metric: Metric, value: number | undefined) => {
@@ -360,11 +384,11 @@ export function validatePhaseEOutput(
       if (new Set(pillars).size !== pillars.length) {
         invalidOutput("repeated_brand_pillar");
       }
-      if (
-        !numberMentions(asciiDigits(JSON.stringify(output.brandDoc))).next()
-          .done
-      ) {
-        invalidOutput("brand_doc_numeric_claim");
+      const brandText = asciiDigits(JSON.stringify(output.brandDoc));
+      for (const { 0: number, index } of numberMentions(brandText)) {
+        if (isMetricClaim(brandText, number, index, false)) {
+          invalidOutput("brand_doc_numeric_claim");
+        }
       }
       return output;
     }
@@ -403,6 +427,7 @@ export function validatePhaseEOutput(
       for (const text of [noticed, buttonText]) {
         const normalized = asciiDigits(text);
         for (const { 0: number, index } of numberMentions(normalized)) {
+          if (!isMetricClaim(normalized, number, index, true)) continue;
           const match = metricLabels.find(({ label }) =>
             label.test(normalized.slice(index + number.length))
           );
@@ -420,7 +445,7 @@ export function validatePhaseEOutput(
 
 export const phaseEPrompts = {
   brandDoc:
-    "Build My Brand from the interview, the optional previous document and any supplied Instagram summary. Prefer the new answers if they disagree. Write 3 to 5 distinct pillars and 1 to 3 goals with a short tone, audience, dos and don'ts. Use plain words. Do not include numerical claims or invent personal history. Work with interview answers alone if needed.",
+    "Build My Brand from the interview, the optional previous document and any supplied Instagram summary. Prefer the new answers if they disagree. Write 3 to 5 distinct pillars and 1 to 3 goals with a short tone, audience, dos and don'ts. Use plain words. Do not invent performance numbers such as follower, view, like, save, reach or engagement counts, and do not invent personal history. Plain facts the creator gave, such as an age, a time or a count of stations, are fine. Work with interview answers alone if needed.",
   dealBrief:
     "Extract the deal. Copy the brand, fee, disclosures and exact codes as written. Leave brand or fee empty if absent. Use one short checklist item per obligation with a unique UUID, the closest kind and an exact source excerpt. Include requiredText only when the excerpt has exact text to use, such as a code or disclosure, and copy it verbatim. Put missing values, unclear disclosures or codes, unsupported health claims and unclear dates in unresolved. Only normalize an unambiguous deadline with an explicit year. Use an ISO date, a named English or Hindi month with day and year, or a numeric date with only one possible reading. Copy the exact deadline clause into deadlineExcerpt, or use empty strings for the deadline and its excerpt if absent. Never invent terms.",
   briefCheck:
@@ -428,5 +453,5 @@ export const phaseEPrompts = {
   brandNote:
     "Write a short, polite WhatsApp draft to the brand using only the completed items supplied. Do not say a Reel is live unless a post link is supplied. If the postLink is present, place it verbatim on its own line. Do not add any other link or invented outcome. The creator sends the draft herself.",
   dailyNote:
-    "Write one short Mira noticed sentence and one next action. Snapshots are older first, then newer. Every number must be immediately followed by its matching metric name, such as 27 saves or २७ सेव. Use the exact count for that metric from a supplied snapshot. Use followers, reach, saves, views, likes, comments or shares, or their Hindi equivalents. Do not calculate new numbers, infer trends, or infer metrics from captions. If there are no metrics, use open work or a simple observation about the available context. For continueReel or openDeal use one ID from the matching list. Use an empty buttonText for none, and a short buttonText for other actions.",
+    "Write one short Mira noticed sentence and one next action. Snapshots are older first, then newer. Every Instagram number must be immediately followed by its matching metric name, such as 27 saves or २७ सेव. Use the exact count for that metric from a supplied snapshot. Other numbers, such as minutes or how many Reels are open, need no metric name. Use followers, reach, saves, views, likes, comments or shares, or their Hindi equivalents. Do not calculate new numbers, infer trends, or infer metrics from captions. If there are no metrics, use open work or a simple observation about the available context. For continueReel or openDeal use one ID from the matching list. Use an empty buttonText for none, and a short buttonText for other actions.",
 } satisfies Record<PhaseEOperation, string>;

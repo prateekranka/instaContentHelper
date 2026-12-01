@@ -232,116 +232,29 @@ async function autoProvisionCreatorMembership(
   }
   | { ok: false; error: string; status: number }
 > {
-  // Re-check in case another request provisioned between the first lookup and now.
-  const { data: racedMemberships, error: raceError } = await admin
-    .from("members")
-    .select("id,workspace_id,email,display_name,role,status")
-    .eq("auth_user_id", user.id)
-    .eq("status", "active")
-    .limit(3);
-  if (raceError) {
-    return { ok: false, error: "device_session_failed", status: 500 };
-  }
-  if (Array.isArray(racedMemberships) && racedMemberships.length === 1) {
-    const member = racedMemberships[0] as MemberRecord;
-    const { data: workspace } = await admin
-      .from("workspaces")
-      .select("id,name")
-      .eq("id", member.workspace_id)
-      .eq("status", "active")
-      .maybeSingle();
-    const { data: creator } = await admin
-      .from("creators")
-      .select("id,display_name")
-      .eq("workspace_id", member.workspace_id)
-      .eq("status", "active")
-      .order("created_at", { ascending: true })
-      .limit(1)
-      .maybeSingle();
-    if (workspace && creator) {
-      return {
-        ok: true,
-        member,
-        workspace: workspace as WorkspaceRecord,
-        creator: creator as CreatorRecord,
-      };
-    }
-  }
-
-  const displayName = creatorDisplayName(user);
-  const email = normalizeEmail(user.email);
-
-  const { data: workspace, error: workspaceError } = await admin
-    .from("workspaces")
-    .insert({
-      name: `${displayName}'s Workspace`,
-      status: "active",
-    })
-    .select("id,name")
-    .single();
-  if (workspaceError || !workspace) {
-    return { ok: false, error: "device_session_failed", status: 500 };
-  }
-
-  const { data: creator, error: creatorError } = await admin
-    .from("creators")
-    .insert({
-      workspace_id: workspace.id,
-      display_name: displayName,
-      status: "active",
-    })
-    .select("id,display_name")
-    .single();
-  if (creatorError || !creator) {
-    await admin.from("workspaces").delete().eq("id", workspace.id);
-    return { ok: false, error: "device_session_failed", status: 500 };
-  }
-
-  const { data: member, error: memberError } = await admin
-    .from("members")
-    .insert({
-      workspace_id: workspace.id,
-      auth_user_id: user.id,
-      email,
-      display_name: displayName,
-      role: "creator",
-      status: "active",
-    })
-    .select("id,workspace_id,email,display_name,role,status")
-    .single();
-  if (memberError || !member) {
-    await admin.from("workspaces").delete().eq("id", workspace.id);
-    return { ok: false, error: "device_session_failed", status: 500 };
-  }
-
-  const { error: profileError } = await admin.from("creator_profiles").insert({
-    workspace_id: workspace.id,
-    creator_id: creator.id,
-    status: "active",
-    version: 1,
-    onboarding_state: "new",
-    content_pillars: [],
-    voice_rules: [],
-    never_say: [],
-    recurring_formats: [],
-    custom_subjects: [],
-    taste_example_ids: [],
-    production_formats: [],
-    on_camera_restrictions: {},
-    recent_context: [],
-    first_idea_handoff: {},
-    created_by_member_id: member.id,
+  const { data, error } = await admin.rpc("provision_creator_membership", {
+    p_auth_user_id: user.id,
+    p_email: normalizeEmail(user.email),
+    p_display_name: creatorDisplayName(user),
   });
-  if (profileError) {
-    await admin.from("workspaces").delete().eq("id", workspace.id);
+  if (error || !data || typeof data !== "object") {
     return { ok: false, error: "device_session_failed", status: 500 };
   }
-
+  if (typeof data.error === "string") {
+    return {
+      ok: false,
+      error: data.error,
+      status: typeof data.status === "number" ? data.status : 500,
+    };
+  }
+  if (!data.member?.id || !data.workspace?.id || !data.creator?.id) {
+    return { ok: false, error: "device_session_failed", status: 500 };
+  }
   return {
     ok: true,
-    member: member as MemberRecord,
-    workspace: workspace as WorkspaceRecord,
-    creator: creator as CreatorRecord,
+    member: data.member as MemberRecord,
+    workspace: data.workspace as WorkspaceRecord,
+    creator: data.creator as CreatorRecord,
   };
 }
 

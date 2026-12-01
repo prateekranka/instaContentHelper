@@ -861,7 +861,7 @@ A lease gives a worker time to finish. A new claim needs a due job, fewer than t
 
 Stop before admission records the job ID, workspace, creator, and member. The API retains the existing 404 for this Stop and refuses a later start in that scope.
 
-The worker records dispatch before calling the provider. It saves validated output before completing the job. A later claim completes saved output without spending an attempt. If the lease expires after dispatch and the database has no saved output, the job fails. A failed job requires an error.
+The worker records dispatch before calling the provider. It saves validated output and completes the job in one update. A later claim completes output saved by an earlier worker without spending an attempt. If the lease expires after dispatch and the database has no saved output, the job fails. A failed job requires an error.
 
 The API maps queued and running rows to working requests. It exposes output after success. It reports `waiting_to_retry` during backoff or after an undispatched claim expires with attempts available. The Swift request and screen machines choose the visible next step.
 
