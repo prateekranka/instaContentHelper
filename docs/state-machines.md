@@ -722,7 +722,7 @@ Keep in the Mira camera assigns the new clip to the shot being filmed. It saves 
 | --- | --- | --- | --- |
 | `empty` | Import | `matching` or `matched` | Add your clips |
 | `matching` | Import, assign or swap | `matching` or `matched` | Add your clips |
-| `matched` | Import, assign or swap | `matched` | Join your Reel |
+| `matched` | Import, assign or swap | `matched` | Make my Reel |
 
 ## `MiraReelJoinState`
 
@@ -733,18 +733,19 @@ stateDiagram-v2
     needsClips --> ready: complete plan or explicit join of found clips
     ready --> rendering: build
     rendering --> failed: failed
-    rendering --> finished: rendered
+    rendering --> ready: close review
+    rendering --> finished: choose one
     failed --> rendering: build again
     finished --> ready: matches changed
 ```
 
-A manual join needs a usable clip for each shot. After a scan, **Make my Reel** can join the usable clips in shot order when a shot is missing. The store accepts the export only if its render ID and recipe match. The export remains current only while its recipe matches the approved shot list, clip assignments and overlay text.
+A manual edit needs a usable clip for each shot. After a scan, **Make my Reel** can use the clips it found when a shot is missing. The store holds the render ID and source recipe while Mira builds and reviews three versions. The notebook records the three versions, selection and Undo for the approved shot list. The staged movies and covers stay on the phone. Returning to delivery restores a matching draft without a new rank call. **Use this one** opens delivery after the selected export and its notebook reference save. Closing review releases the render ID and keeps completed edits. The chosen export remains current while the approved shot list, clip assignments and overlay text match its source recipe.
 
 | State | Events | Next state | Next action |
 | --- | --- | --- | --- |
 | `needsClips` | Read a usable clip plan | `ready` | Add your clips |
-| `ready` | Build | `rendering` | Join your Reel |
-| `rendering` | Receive a matching export or failure | `finished` or `failed` | Wait |
+| `ready` | Build | `rendering` | Make my Reel |
+| `rendering` | Build and review, choose a matching export, or close | `rendering`, `finished` or `ready` | Use this one |
 | `failed` | Build again | `rendering` | Try again |
 | `finished` | Read a changed plan | `ready` or `needsClips` | Watch your Reel |
 

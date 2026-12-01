@@ -20,18 +20,20 @@ export const interviewAnswers = [
 ];
 
 export async function denySpeechPermission(screen: Screen, mic: Locator) {
-  const prompt = screen.getByTestId('kTCCServiceSpeechRecognition-alert', { visible: true });
+  const prompt = screen.getByTestId(/^kTCCService(SpeechRecognition|Microphone)-alert$/, { visible: true });
   const denied = screen.getByText(
     'To use voice input, allow Speech Recognition and Microphone in Settings. You can still type.', { exact: true },
   );
   await mic.tap();
   await expect.poll(async () => await denied.isVisible() || await prompt.isVisible()).toBe(true);
   if (await prompt.isVisible()) {
-    const deny = prompt.getByTestId('kTCCServiceSpeechRecognition-deny-button', { visible: true });
+    await expect(prompt).toHaveCount(1);
+    const deny = prompt.getByTestId(/^kTCCService(SpeechRecognition|Microphone)-deny-button$/, { visible: true });
     await expect(deny).toHaveCount(1);
     await deny.tap();
     await expect(prompt).not.toBeVisible();
   }
+  await expect(denied).toHaveCount(1);
   await expect(denied).toBeVisible();
 }
 

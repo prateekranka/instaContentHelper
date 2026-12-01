@@ -1116,7 +1116,7 @@ test('Smoke opens and cancels the share sheet for a saved Reel', {
 });
 
 test('Smoke opens and cancels Photos and joins sample clips in the E4 fixture', {
-  tags: ['@reel', '@shots', '@phone-smoke', '@phone-only'],
+  tags: ['@edit', '@reel', '@shots', '@phone-smoke', '@phone-only'],
 }, async ({ app, screen, device }) => {
   test.skip(process.env.MIRA_E2E_PHONE_E4 !== '1', 'This branch has no E4 clip screen.');
   const session = process.env.MIRA_E2E_FIXTURE_SESSION;
@@ -1136,9 +1136,20 @@ test('Smoke opens and cancels Photos and joins sample clips in the E4 fixture', 
   await expect(add).toBeVisible();
   await tapVisibleControl(screen, screen.getByTestId('mira.delivery.fixtures'));
   const join = screen.getByTestId('mira.delivery.join');
+  await expect(join).toHaveCount(1);
   await expect(join).toBeEnabled({ timeout: 45_000 });
   await tapVisibleControl(screen, join);
-  await expect(screen.getByTestId('mira.delivery.player')).toBeVisible({ timeout: 120_000 });
+  const editPlayer = screen.getByTestId('mira.edit.player');
+  await expect(editPlayer).toHaveCount(1, { timeout: 120_000 });
+  await expect(editPlayer).toBeVisible();
+  const use = screen.getByTestId('mira.edit.use');
+  await expect(use).toHaveCount(1);
+  await expect(use).toHaveAccessibleName('Use this one');
+  await use.tap();
+  const watch = button(screen, 'Watch your Reel');
+  await expect(watch).toHaveCount(1);
+  await tapVisibleControl(screen, watch);
+  await expect(screen.getByTestId('mira.delivery.player')).toBeVisible();
   await app.screenshot('joined-sample-reel');
   await button(screen, 'Close').tap();
 });

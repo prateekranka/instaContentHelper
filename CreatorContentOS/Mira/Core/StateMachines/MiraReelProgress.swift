@@ -50,7 +50,7 @@ enum MiraNextAction {
         case .markFilmed: "Mark filmed"
         case .finishFilming: "Finish"
         case .prepareClips: "Add your clips"
-        case .joinReel: "Join your Reel"
+        case .joinReel: "Make my Reel"
         case .previewReel: "Watch your Reel"
         case .checkReelBrief: "Check the brief"
         case .shareReel: "Share to Instagram"

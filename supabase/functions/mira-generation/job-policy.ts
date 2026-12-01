@@ -20,6 +20,8 @@ export const AI_TIMEOUT_MS = {
   briefCheck: 40_000,
   brandNote: 25_000,
   dailyNote: 25_000,
+  editRank: 25_000,
+  editRequest: 25_000,
   shotPictures: 100_000,
 } satisfies Record<MiraInput["operation"] | "shotPictures", number>;
 

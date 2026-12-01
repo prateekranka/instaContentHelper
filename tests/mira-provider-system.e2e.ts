@@ -45,7 +45,7 @@ afterAll(async () => { if (server && server.exitCode === null) server.kill('SIGT
 
 async function call(
   id: string, action: 'start' | 'status' | 'cancel', provider: string,
-  mode = 'ok', consent = true, token: boolean | string = true, jobInput: object = input,
+  mode = 'ok', consent: boolean | 2 = true, token: boolean | string = true, jobInput: object = input,
   pictures?: boolean, creator = creatorID, useHistoryGuidance?: boolean,
 ) {
   const response = await fetch(`${base}/mira-generation`, {
@@ -53,7 +53,7 @@ async function call(
     headers: { 'content-type': 'application/json', 'x-fixture-provider': provider, 'x-fixture-mode': mode, 'x-fixture-job': id,
       ...(token ? { 'x-mco-device-token': typeof token === 'string' ? token : 'fixture-device-token' } : {}) },
     body: JSON.stringify({ action, id, creatorID: creator, pictures, ...(action === 'start' ? {
-      inputRevision: 1, input: jobInput, useHistoryGuidance, ...(consent ? { consentVersion: 1 } : {}),
+      inputRevision: 1, input: jobInput, useHistoryGuidance, ...(consent ? { consentVersion: consent === 2 ? 2 : 1 } : {}),
     } : {}) }),
   });
   return { status: response.status, body: await response.json(), headers: response.headers };
@@ -683,6 +683,83 @@ test('history guidance reaches ideas and words only for the allowed Instagram ac
   }
 });
 
+const editRank = {
+  operation: 'editRank',
+  versions: [
+    { id: 1, opening: 'Prepare the glass', hook: 'Start here', pace: 'calm' },
+    { id: 2, opening: 'Show the dish', hook: 'Here is the result', pace: 'balanced' },
+    { id: 3, opening: 'Take a sip', hook: 'Ready to try it?', pace: 'fast' },
+  ],
+};
+
+const editShot = { id: '60000000-0000-4000-8000-000000000001', title: 'Pour water' };
+const editRequest = {
+  operation: 'editRequest', request: 'Faster.', shots: [editShot],
+  current: { openingShotID: editShot.id, pace: 'balanced', captions: 'full', emphasis: 'normal' },
+};
+
+test('edit ranking requires the new permission and sends only the permitted text to the model',
+  { tags: ['@edit', '@consent'] }, async () => {
+    const initial = (await observations()).calls.length;
+    for (const payload of [editRank, editRequest]) {
+      const result = await call(crypto.randomUUID(), 'start', 'openai', 'e-edit', true, true, payload);
+      expect(result.status).toBe(400);
+      expect(result.body.error).toBe('input_and_consent_required');
+    }
+    for (const forbidden of [{ evidence: { source: 'history', notes: 'Cached private note' } }, { frames: ['private'] }]) {
+      const result = await call(crypto.randomUUID(), 'start', 'openai', 'e-edit', 2, true, { ...editRank, ...forbidden });
+      expect(result.status).toBe(400);
+    }
+    expect((await observations()).calls.length).toBe(initial);
+
+    const recent = { source: 'recent', notes: 'Short recipe openings got the most saves.' };
+    for (const [mode, useHistory, expected] of [
+      ['e-history-allowed', true, { source: 'history', notes: 'Open on the finished dish.' }],
+      ['e-history-allowed', false, recent],
+      ['e-history-declined', true, recent],
+      ['e-history-switched', true, recent],
+    ] as const) {
+      const id = crypto.randomUUID();
+      const before = (await observations()).calls.length;
+      expect((await call(id, 'start', 'openai', mode, 2, true, { ...editRank, evidence: recent },
+        undefined, creatorID, useHistory)).status).toBe(200);
+      const read = () => call(id, 'status', 'openai', mode, true, true, editRank, true);
+      for (const { body } of await Promise.all([read(), read()])) {
+        expect(body.job.state).toBe('succeeded');
+        expect(body.job.output).toEqual({ bestID: 2, reason: 'The opening shows the finished dish.' });
+        expect(body.job.pictures).toBeUndefined();
+      }
+      const dispatched = (await observations()).calls.slice(before);
+      expect(dispatched).toHaveLength(1);
+      const payload = dispatched[0].payload!;
+      expect(payload.max_tokens).toBe(1500);
+      const messages = payload.messages as { role: string; content: string }[];
+      expect(JSON.parse(messages[1].content)).toEqual({ ...editRank, evidence: expected });
+    }
+  });
+
+test('edit requests accept a supported change and stop on a disabled budget or an invalid model reply',
+  { tags: ['@edit'] }, async () => {
+    for (const [mode, expectedState, expectedCalls] of [
+      ['e-edit', 'succeeded', 1], ['e-edit-disabled', 'failed', 0],
+      ['e-edit-bad-shot', 'failed', 1], ['e-edit-unavailable', 'failed', 1],
+    ] as const) {
+      const id = crypto.randomUUID();
+      const before = (await observations()).calls.length;
+      expect((await call(id, 'start', 'openai', mode, 2, true, editRequest)).status).toBe(200);
+      for (let read = 0; read < 2; read++) {
+        const { body } = await call(id, 'status', 'openai', mode);
+        expect(body.job.state).toBe(expectedState);
+        if (expectedState === 'succeeded') {
+          expect(body.job.output).toEqual({ operations: [{ type: 'pace', value: 'fast' }] });
+        } else {
+          expect(body.job.output).toBeUndefined();
+        }
+      }
+      expect((await observations()).calls.length - before).toBe(expectedCalls);
+    }
+  });
+
 const phaseERequests = { ...phaseEInputs, pickIdea: pickInput };
 const phaseEOperations = Object.keys(phaseERequests) as (keyof typeof phaseERequests)[];
 
@@ -847,6 +924,37 @@ for (const [operation, cap] of [
     expect((await observations()).calls.filter(entry => entry.mode === mode)).toHaveLength(1);
   });
 }
+
+test('concurrent edits share the final daily allowance and replay keeps the saved result', { tags: ['@edit'] }, async () => {
+  const local = await phaseELocalMember();
+  const mode = 'e-local-edit-cap';
+  for (const payload of [editRank, editRequest]) {
+    const { body: limit, status } = await local.rest('rpc/mira_operation_daily_limit', 'POST', {
+      p_operation: payload.operation,
+    });
+    expect(status).toBe(200);
+    expect(Number.isInteger(limit) && limit > 1).toBe(true);
+    await local.seedUsage(payload.operation, limit - 1);
+    const before = (await observations()).calls.length;
+    const start = (id: string) => call(id, 'start', 'openai', mode, 2, local.token, payload);
+    const starts = await Promise.all([start(crypto.randomUUID()), start(crypto.randomUUID())]);
+    const outcomes = await Promise.all(starts.map(async result => {
+      if (result.status === 429) return { state: 'failed', error: result.body.error };
+      expect(result.status).toBe(200);
+      const read = await call(result.body.job.id, 'status', 'openai', mode, true, local.token);
+      return read.body.job;
+    }));
+    expect(outcomes.map(job => job.state).sort()).toEqual(['failed', 'succeeded']);
+    expect(outcomes.find(job => job.state === 'failed').error).toBe('operation_daily_cap_reached');
+    const winner = outcomes.find(job => job.state === 'succeeded');
+    const replay = await start(winner.id);
+    expect(replay.body.job.output).toEqual(winner.output);
+    const overflow = await call(crypto.randomUUID(), 'start', 'openai', mode, 2, local.token, payload);
+    expect(overflow.status).toBe(429);
+    expect(await local.usage(payload.operation)).toEqual([{ calls: limit }]);
+    expect((await observations()).calls.length - before).toBe(1);
+  }
+});
 
 test('local Phase E concurrent claims contend for the final quota and retry attempts count', { tags: ['@deals', '@brand', '@reel'] }, async () => {
   const local = await phaseELocalMember();

@@ -1,5 +1,13 @@
 import { z } from "npm:zod@4.6.7";
 import {
+  editInputSchemas,
+  type EditOutput,
+  editOutputSchemas,
+  isEditInput,
+  isEditOperation,
+  validateEditOutput,
+} from "./edit.ts";
+import {
   brandDocSchema,
   checklistSchema,
   hasUnsupportedHealthClaim,
@@ -148,11 +156,13 @@ export const inputSchema = z.union([
   legacyInputSchema,
   pickIdeaInputSchema,
   ...Object.values(phaseEInputSchemas),
+  ...Object.values(editInputSchemas),
 ]);
 export const operationSchema = z.union([
   legacyInputSchema.shape.operation,
   pickIdeaInputSchema.shape.operation,
   ...Object.values(phaseEInputSchemas).map((schema) => schema.shape.operation),
+  ...Object.values(editInputSchemas).map((schema) => schema.shape.operation),
 ]);
 export type MiraInput = z.infer<typeof inputSchema>;
 export const outputSchema = z.object({
@@ -199,6 +209,7 @@ export type TodayStep = typeof todaySteps[number]["step"];
 export function providerOutputSchema(operation: MiraInput["operation"]) {
   if (operation === "todayIdea") return todayIdeaOutputSchema;
   if (operation === "pickIdea") return pickIdeaOutputSchema;
+  if (isEditOperation(operation)) return editOutputSchemas[operation];
   if (operation in phaseEOutputSchemas) {
     return phaseEOutputSchemas[operation as keyof typeof phaseEOutputSchemas];
   }
@@ -210,6 +221,7 @@ type LegacyOutput = Omit<z.infer<typeof outputSchema>, "storyboard"> & {
 export type MiraOutput =
   | LegacyOutput
   | z.infer<typeof pickIdeaOutputSchema>
+  | EditOutput
   | PhaseEOutput;
 
 function normalizeDialogue(text: string): string {
@@ -224,6 +236,7 @@ function scriptDialogue(script: z.infer<typeof scriptSchema>): string {
 }
 
 export function validateOutput(value: unknown, input: MiraInput): MiraOutput {
+  if (isEditInput(input)) return validateEditOutput(value, input);
   if (isPhaseEInput(input)) return validatePhaseEOutput(value, input);
   const op = input.operation;
   if (op === "todayIdea" || op === "pickIdea") {

@@ -22,7 +22,7 @@ struct MiraPickedMovie: Transferable {
 
 struct MiraReelMedia {
     let directory: URL
-    private static let frameSize = CGSize(width: 1080, height: 1920)
+    static let frameSize = CGSize(width: 1080, height: 1920)
 
     func url(for export: MiraReelExport) -> URL {
         directory.appendingPathComponent(export.filename)
@@ -118,7 +118,20 @@ struct MiraReelMedia {
         return CMTimeRange(start: sourceRange.start + offset, duration: duration)
     }
 
+    func asset(for clip: MiraClip) async throws -> AVAsset {
+        guard clip.photoTrim != nil else { return AVURLAsset(url: url(for: clip)) }
+        guard let id = clip.sourceID, let original = await MiraClipFinder.localAsset(id) else {
+            throw MiraError.invalid("Mira cannot open \(clip.name) in Photos. Pick that clip again.")
+        }
+        return original
+    }
+
+    func coverURL(for export: MiraReelExport) -> URL? {
+        export.coverFilename.map { directory.appendingPathComponent($0) }
+    }
+
     @MainActor func render(_ recipe: MiraRenderRecipe) async throws -> MiraReelExport {
+        if recipe.edit != nil { return try await renderEdited(recipe, into: directory) }
         let composition = AVMutableComposition()
         guard let video = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
             let audio = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
@@ -127,15 +140,7 @@ struct MiraReelMedia {
         var instructions: [AVMutableVideoCompositionInstruction] = []
         var overlays: [(String, CMTimeRange)] = []
         for cut in recipe.cuts {
-            let asset: AVAsset
-            if cut.clip.photoTrim != nil {
-                guard let id = cut.clip.sourceID, let original = await MiraClipFinder.localAsset(id) else {
-                    throw MiraError.invalid("Mira cannot open \(cut.clip.name) in Photos. Pick that clip again.")
-                }
-                asset = original
-            } else {
-                asset = AVURLAsset(url: url(for: cut.clip))
-            }
+            let asset = try await asset(for: cut.clip)
             guard let source = try await asset.loadTracks(withMediaType: .video).first else {
                 throw MiraError.invalid("Mira cannot read \(cut.clip.name). Pick that clip again.")
             }
@@ -194,13 +199,13 @@ struct MiraReelMedia {
         }
     }
 
-    private func fileBytes(_ url: URL) throws -> Int64 {
+    func fileBytes(_ url: URL) throws -> Int64 {
         let values = try url.resourceValues(forKeys: [.fileSizeKey])
         guard let size = values.fileSize, size > 0 else { throw MiraError.invalid("The video file is empty.") }
         return Int64(size)
     }
 
-    private static func portraitTransform(_ orientation: CGAffineTransform, size: CGSize) -> CGAffineTransform {
+    static func portraitTransform(_ orientation: CGAffineTransform, size: CGSize) -> CGAffineTransform {
         let bounds = CGRect(origin: .zero, size: size).applying(orientation).standardized
         let scale = max(frameSize.width / bounds.width, frameSize.height / bounds.height)
         let x = (frameSize.width - bounds.width * scale) / 2 - bounds.minX * scale
@@ -256,7 +261,7 @@ struct MiraReelMedia {
         root.addSublayer(layer)
     }
 
-    @MainActor private static func textImage(_ text: String, size: CGSize, font: CGFloat) -> CGImage? {
+    static func textImage(_ text: String, size: CGSize, font: CGFloat) -> CGImage? {
         let horizontal: CGFloat = 32
         let vertical: CGFloat = 22
         let paragraph = NSMutableParagraphStyle()

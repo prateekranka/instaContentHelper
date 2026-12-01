@@ -27,7 +27,7 @@ struct MiraDeliveryFixture: MiraDeliveryService {
             state: .succeeded, output: .init(message: "Hi \(job.input.brand), I posted the Reel. Thanks for working with me!"))
     }
 
-    static func sampleDocument(singleShot: Bool) -> MiraDocument {
+    static func sampleDocument(singleShot: Bool, linkDeal: Bool) -> MiraDocument {
         let requirements = [
             MiraDealChecklistItem(id: UUID(), kind: .caption, text: "Add the ad disclosure",
                 excerpt: "Put #ad in the caption.", requiredText: "#ad"),
@@ -65,7 +65,7 @@ struct MiraDeliveryFixture: MiraDeliveryService {
         project.activeStoryboardID = board.id
         project.startedFilming = true
         project.filmed = shots.map(\.id)
-        project.dealID = deal.id
+        project.dealID = linkDeal ? deal.id : nil
         project.isDemo = true
         var document = MiraDocument()
         document.projects = [project]

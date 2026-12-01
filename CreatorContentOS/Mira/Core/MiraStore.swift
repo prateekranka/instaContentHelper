@@ -1460,18 +1460,6 @@ extension MiraStore {
         storeDelivery(record, for: id)
     }
 
-    func joinFoundClips(
-        _ id: UUID, boardID: UUID, using render: @escaping @MainActor (MiraRenderRecipe) async throws -> MiraReelExport
-    ) {
-        guard !isRenderingReel(id), !isImportingClips(id), !isUpdatingDelivery(id),
-            let project = project(id), project.canFilm, project.storyboard?.id == boardID,
-            project.delivery?.post == nil, project.delivery?.plans[boardID]?.finder != nil else { return }
-        var record = project.deliveryRecord
-        record.plans[boardID]?.finder?.allowsMissingClips = true
-        storeDelivery(record, for: id)
-        joinReel(id, using: render)
-    }
-
     func assignClip(_ clip: UUID, to shot: UUID, in id: UUID) {
         guard !isRenderingReel(id), !isImportingClips(id), !deliveryRequests.contains(id),
             let project = project(id), project.delivery?.post == nil,
@@ -1534,34 +1522,110 @@ extension MiraStore {
         return .ready(recipe)
     }
 
-    private func isRenderingReel(_ id: UUID) -> Bool {
+    func isRenderingReel(_ id: UUID) -> Bool {
         if case .rendering = reelJoins[id] { return true }
         return false
     }
 
-    func joinReel(
-        _ id: UUID, using render: @escaping @MainActor (MiraRenderRecipe) async throws -> MiraReelExport
-    ) {
-        guard !isImportingClips(id), !deliveryRequests.contains(id),
-            let project = project(id), project.delivery?.post == nil, let board = project.storyboard,
-            let recipe = project.deliveryRecipe() else { return }
-        let token = UUID()
-        guard let next = reelJoinState(for: project).handle(.build(token, recipe)) else { return }
-        reelJoins[id] = next
-        Task {
-            do {
-                let output = try await render(recipe)
-                guard let next = reelJoins[id]?.handle(.rendered(token, output)) else { return }
-                reelJoins[id] = next
-                guard let current = self.project(id), current.storyboard?.id == board.id,
-                    current.deliveryRecipe() == recipe else { return }
-                var record = current.deliveryRecord
-                record.plans[board.id]?.export = output
-                storeDelivery(record, for: id)
-            } catch {
-                if let next = reelJoins[id]?.handle(.failed(token, error.localizedDescription)) { reelJoins[id] = next }
-            }
+    func beginReelEdit(_ id: UUID, boardID: UUID, useFoundClips: Bool) -> MiraEditSource? {
+        guard !isRenderingReel(id), !isImportingClips(id), !isUpdatingDelivery(id),
+            let project = project(id), project.canFilm, project.storyboard?.id == boardID,
+            project.delivery?.post == nil, project.currentReelExport == nil else { return nil }
+        var input = project
+        if useFoundClips {
+            guard input.delivery?.plans[boardID]?.finder != nil else { return nil }
+            input.delivery?.plans[boardID]?.finder?.allowsMissingClips = true
         }
+        guard let recipe = input.deliveryRecipe() else { return nil }
+        let token = UUID()
+        guard let next = reelJoinState(for: input).handle(.build(token, recipe)) else { return nil }
+        reelJoins[id] = next
+        let shots = input.deliveryShotCuts().enumerated().map { index, entry in
+            let shotPurpose = MiraBriefCheckInput.line(entry.shot.purpose)
+            let purpose = shotPurpose.isEmpty ? "Shot \(index + 1)" : shotPurpose
+            let action = MiraBriefCheckInput.line(entry.shot.action)
+            let label = action.isEmpty || action == purpose ? purpose : purpose + " — " + action
+            return MiraEditShot(id: entry.shot.id, title: MiraEditText.bounded(label, to: 160))
+        }
+        return MiraEditSource(id: token, boardID: boardID, recipe: recipe, shots: shots)
+    }
+
+    func resumeReelEdit(_ id: UUID) -> MiraEditSource? {
+        guard var current = project(id), let boardID = current.storyboard?.id,
+            let plan = current.delivery?.plans[boardID], let draft = plan.editDraft else { return nil }
+        if plan.finder != nil { current.delivery?.plans[boardID]?.finder?.allowsMissingClips = true }
+        guard let recipe = current.deliveryRecipe(), draft.matches(recipe) else { return nil }
+        return beginReelEdit(id, boardID: boardID, useFoundClips: plan.finder != nil)
+    }
+
+    func reelEditDraft(_ id: UUID, source: MiraEditSource) -> MiraEditDraft? {
+        guard let draft = project(id)?.delivery?.plans[source.boardID]?.editDraft,
+            draft.matches(source.recipe) else { return nil }
+        return draft
+    }
+
+    private func editableProjectIndex(_ id: UUID, source: MiraEditSource) -> Int? {
+        guard case .loaded = library, case .rendering(let token, _) = reelJoins[id], token == source.id,
+            let index = document.projects.firstIndex(where: { $0.id == id }) else { return nil }
+        var current = document.projects[index]
+        guard current.storyboard?.id == source.boardID, current.delivery?.post == nil,
+            current.currentReelExport == nil else { return nil }
+        current.delivery?.plans[source.boardID]?.finder?.allowsMissingClips = true
+        return current.deliveryRecipe() == source.recipe ? index : nil
+    }
+
+    func saveReelEditDraft(_ draft: MiraEditDraft, for id: UUID, source: MiraEditSource) async throws {
+        guard draft.matches(source.recipe), let index = editableProjectIndex(id, source: source) else {
+            throw MiraError.invalid("Your clips changed. Close this preview to make new versions.")
+        }
+        let previous = document.projects[index].delivery?.plans[source.boardID]?.editDraft
+        document.projects[index].delivery?.plans[source.boardID]?.editDraft = draft
+        guard await flush() else {
+            if let index = document.projects.firstIndex(where: { $0.id == id }),
+                document.projects[index].delivery?.plans[source.boardID]?.editDraft == draft {
+                document.projects[index].delivery?.plans[source.boardID]?.editDraft = previous
+                save()
+            }
+            throw MiraError.invalid("Mira couldn’t save this change. Try again.")
+        }
+    }
+
+    func selectReelEdit(_ position: Int, for id: UUID, source: MiraEditSource) {
+        guard let index = editableProjectIndex(id, source: source),
+            let draft = reelEditDraft(id, source: source), draft.reviews.indices.contains(position) else { return }
+        document.projects[index].delivery?.plans[source.boardID]?.editDraft?.position = position
+        save()
+    }
+
+    func acceptReelEdit(_ id: UUID, source: MiraEditSource, output: MiraReelExport) async throws -> Bool {
+        guard let index = editableProjectIndex(id, source: source),
+            let plan = document.projects[index].delivery?.plans[source.boardID],
+            let draft = plan.editDraft, draft.matches(source.recipe),
+            draft.reviews[draft.position].current.export == output,
+            let next = reelJoins[id]?.handle(.rendered(source.id, output)) else { return false }
+        document.projects[index].delivery?.plans[source.boardID]?.finder?.allowsMissingClips = true
+        document.projects[index].delivery?.plans[source.boardID]?.export = output
+        document.projects[index].delivery?.plans[source.boardID]?.editDraft = nil
+        document.projects[index].updatedAt = Date()
+        guard await flush() else {
+            if let index = document.projects.firstIndex(where: { $0.id == id }),
+                document.projects[index].delivery?.plans[source.boardID]?.export?.id == output.id {
+                document.projects[index].delivery?.plans[source.boardID]?.export = plan.export
+                document.projects[index].delivery?.plans[source.boardID]?.editDraft = draft
+                if let allowsMissing = plan.finder?.allowsMissingClips {
+                    document.projects[index].delivery?.plans[source.boardID]?.finder?.allowsMissingClips = allowsMissing
+                }
+                save()
+            }
+            throw MiraError.invalid("Mira couldn’t save this version. Try again.")
+        }
+        reelJoins[id] = next
+        return true
+    }
+
+    func closeReelEdit(_ id: UUID, source: MiraEditSource) {
+        guard case .rendering(let token, _) = reelJoins[id], token == source.id else { return }
+        reelJoins.removeValue(forKey: id)
     }
 
     private func storeDelivery(_ record: MiraDelivery, for id: UUID) {
@@ -1642,7 +1706,7 @@ extension MiraStore {
         let caption = isCaption ? appendDeliveryText(text, to: project.deliveryCaption) : project.deliveryCaption
         let overlay = isCaption ? original.recipe.extraText : appendDeliveryText(text, to: original.recipe.extraText)
         guard overlay.utf16.count <= 480, caption.utf16.count <= 2200,
-            let recipe = project.deliveryRecipe(extraText: overlay),
+            let recipe = updatedReelRecipe(project, export: original, overlay: overlay),
             let input = briefCheckInput(for: project, deal: deal, caption: caption, recipe: recipe),
             let next = MiraDeliveryBriefState.reviewed(review).handle(.apply(item, input)) else {
             reportError("This fix is too long to add to your Reel. Your current Reel is unchanged.")
@@ -1672,6 +1736,12 @@ extension MiraStore {
                 reportError(error.localizedDescription)
             }
         }
+    }
+
+    private func updatedReelRecipe(_ project: MiraProject, export: MiraReelExport, overlay: String) -> MiraRenderRecipe? {
+        guard var recipe = project.deliveryRecipe(extraText: overlay) else { return nil }
+        recipe.edit = export.recipe.edit
+        return recipe
     }
 
     private func appendDeliveryText(_ text: String, to current: String) -> String {

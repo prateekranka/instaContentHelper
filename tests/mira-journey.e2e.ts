@@ -1,6 +1,6 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { globSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { PNG } from 'pngjs';
 import { test, type Device } from '@e2e-dev/mobile';
 import { expect, type App, type Locator, type Screen } from 'e2e';
@@ -1651,6 +1651,7 @@ test('E3 Notes Send Copy hands text to Deals and waits for Read this brief', { t
 
 const e4Fixture = ['-MCO_QA_E4', '1', '-MCO_QA_DISABLE_DAILY_NOTE', '1'];
 const e4Control = (screen: Screen, id: string) => screen.getByTestId(`mira.delivery.${id}`);
+const editControl = (screen: Screen, id: string) => screen.getByTestId(`mira.edit.${id}`);
 const joinedReel = { tags: ['@reel', '@shots', '@phone-only', 'joined-reel'] };
 const joinedDealReel = { tags: [...joinedReel.tags, '@deals'] };
 
@@ -1707,7 +1708,8 @@ async function expectMovingClip(app: App, screen: Screen, shot: number) {
   const clip = ghost(screen, `player.clip.${shot}`);
   await expect(clip).toHaveCount(1);
   await expect(clip).toHaveAccessibleName(`Clip for shot ${shot}`);
-  expect(matchesColor(ghostCenter(await ghostPixels(app, 'ghost-real-clip')), [38, 85, 149])).toBe(true);
+  await expect.poll(async () => matchesColor(ghostCenter(await ghostPixels(app, 'ghost-real-clip')),
+    [38, 85, 149]), { timeout: 3_000, interval: 250 }).toBe(true);
   await expect.poll(async () => matchesColor(ghostCenter(await ghostPixels(app, 'ghost-clip-playing')),
     [31, 176, 127]), { timeout: 5_000, interval: 250 }).toBe(true);
 }
@@ -1878,8 +1880,8 @@ test('Ghost Reel uses still frames with fades and advances with Reduce Motion',
     expect(end.peak).toBeLessThan(bright * 0.6);
   });
 
-async function openSampleDelivery(app: App, screen: Screen, device: Device) {
-  await launchMira(app, screen, device, false, e4Fixture);
+async function openSampleDelivery(app: App, screen: Screen, device: Device, extra: string[] = []) {
+  await launchMira(app, screen, device, false, [...e4Fixture, ...extra]);
   await openToday(screen);
   const resume = screen.getByTestId('mira.today.continue');
   await expect(resume).toHaveCount(1);
@@ -1891,14 +1893,37 @@ async function openSampleDelivery(app: App, screen: Screen, device: Device) {
   await expect(e4Control(screen, 'clip.1')).toBeVisible({ timeout: 45_000 });
 }
 
-async function joinSampleDelivery(app: App, screen: Screen, screenshot: string) {
+async function startSampleEdit(screen: Screen) {
   const join = e4Control(screen, 'join');
   await scrollToControl(screen, join);
   await expect(join).toHaveCount(1);
+  await expect(join).toHaveAccessibleName('Make my Reel');
   await expect(join).toBeEnabled({ timeout: 45_000 });
   await join.tap();
+  const player = editControl(screen, 'player');
+  await expect(player).toHaveCount(1, { timeout: 120_000 });
+  await expect(player).toBeVisible();
+}
+
+async function useSampleEdit(screen: Screen) {
+  const use = editControl(screen, 'use');
+  await expect(use).toHaveCount(1);
+  await expect(use).toHaveAccessibleName('Use this one');
+  await expect(use).toBeEnabled();
+  await use.tap();
+  await expect(editControl(screen, 'player')).toHaveCount(0);
+  await expect(e4Control(screen, 'savePhotos')).toHaveCount(1);
+  await expect(e4Control(screen, 'add')).toHaveCount(0);
+}
+
+async function joinSampleDelivery(app: App, screen: Screen, screenshot: string) {
+  await startSampleEdit(screen);
+  await useSampleEdit(screen);
+  const watch = e3Button(screen, 'Watch your Reel');
+  await expect(watch).toHaveCount(1);
+  await tap(screen, watch);
   const player = e4Control(screen, 'player');
-  await expect(player).toBeVisible({ timeout: 120_000 });
+  await expect(player).toBeVisible();
   await app.screenshot(screenshot);
   const preview = screen.getByRole('window', 'Your Reel is ready', { exact: true });
   const heading = preview.getByText('Your Reel is ready', { exact: true });
@@ -1918,6 +1943,148 @@ async function joinSampleDelivery(app: App, screen: Screen, screenshot: string) 
   await expect(e4Control(screen, 'savePhotos')).toHaveCount(1);
   await expect(e4Control(screen, 'add')).toHaveCount(0);
 }
+
+async function editDuration(player: Locator) {
+  const value = await player.inputValue();
+  expect(value).toMatch(/^\d+(?:\.\d+)? sec$/);
+  return Number.parseFloat(value);
+}
+
+function editFixtureMedia() {
+  const udid = process.env.MIRA_E2E_DEVICE;
+  const driver = process.env.MIRA_E2E_DRIVER_SESSION;
+  if (!udid || !driver || driver !== fixtureSessionArguments[1] || !sampleSession.startsWith(driver + '-')) {
+    throw new Error('The edit check needs its own simulator fixture session.');
+  }
+  const container = execFileSync('xcrun', ['simctl', 'get_app_container', udid, bundleId, 'data'],
+    { encoding: 'utf8', timeout: 15_000 }).trim();
+  return join(container, 'Library', 'Application Support', `Mira-Fixtures-${sampleSession}`, 'Media');
+}
+
+function selectedEditFile(media: string) {
+  type Draft = { position: number; reviews: { current: { export: { id: string } } }[] };
+  type Plan = { editDraft?: Draft };
+  const notebook = JSON.parse(readFileSync(join(media, '..', 'mira-v2.json'), 'utf8'));
+  const plans: (Plan | string)[] = Object.values(notebook.projects[0].delivery.plans);
+  const drafts = plans.flatMap(plan => typeof plan === 'object' && plan.editDraft ? [plan.editDraft] : []);
+  expect(drafts).toHaveLength(1);
+  return `${drafts[0].reviews[drafts[0].position].current.export.id}.mp4`;
+}
+
+function readEditMovie(file: string) {
+  const duration = Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration',
+    '-of', 'csv=p=0', file], { encoding: 'utf8', timeout: 10_000 }));
+  const opening = [...execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error', '-ss', '0.5', '-i', file,
+    '-vf', 'crop=4:4:(iw-4)/2:(ih-4)/2,scale=1:1', '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
+    { timeout: 10_000 })];
+  const cover = readFileSync(file.replace(/\.mp4$/, '.jpg'));
+  expect([...cover.subarray(0, 2)]).toEqual([255, 216]);
+  return { file, duration, opening, digest: createHash('sha256').update(readFileSync(file)).digest('hex') };
+}
+
+test('The recommended edit plays first, can be changed and undone, then opens sharing',
+  { tags: ['@edit', '@core'], video: 'on' }, async ({ app, screen, device }) => {
+    await openSampleDelivery(app, screen, device, ['-MCO_QA_EDIT', '1']);
+    await startSampleEdit(screen);
+
+    const player = editControl(screen, 'player');
+    const position = editControl(screen, 'position');
+    const reason = editControl(screen, 'reason');
+    const share = e4Control(screen, 'instagram');
+    await expect(position).toHaveCount(1);
+    await expect(position).toBeVisible();
+    await expect(position).toHaveText('Version 1 of 3');
+    await expect(reason).toHaveCount(1);
+    await expect(reason).toBeVisible();
+    await expect(reason).toHaveText('This version starts with a different shot and gets moving sooner.');
+    await expect(share).toHaveCount(0);
+    const media = editFixtureMedia();
+    const staged = () => globSync(join(media, 'EditReviews', '**', '*.mp4'));
+    expect(staged()).toHaveLength(3);
+    const movies = staged().map(readEditMovie);
+    const expectedShots = [[45, 130, 97], [50, 96, 158], [159, 82, 59]];
+    const ordered = expectedShots.map(color => {
+      const matches = movies.filter(movie => matchesColor(movie.opening, color));
+      expect(matches).toHaveLength(1);
+      return matches[0];
+    });
+    const original = await editDuration(player);
+    expect(selectedEditFile(media)).toBe(basename(ordered[0].file));
+    expect(Math.abs(original - ordered[0].duration)).toBeLessThan(0.1);
+    await expect.poll(async () => matchesColor(ghostCenter(await ghostPixels(app, 'edit-playing')), expectedShots[0]))
+      .toBe(true);
+    await app.screenshot('edit-best-first');
+    await expect.poll(async () => matchesColor(ghostCenter(await ghostPixels(app, 'edit-next-shot')), expectedShots[1]))
+      .toBe(true);
+
+    const durations = new Set([original]);
+    for (const number of [2, 3]) {
+      await swipeMobileControl(player, 'right');
+      await expect(position).toHaveText(`Version ${number} of 3`);
+      await expect.poll(async () => !durations.has(await editDuration(player))).toBe(true);
+      const duration = await editDuration(player);
+      durations.add(duration);
+      expect(Math.abs(duration - ordered[number - 1].duration)).toBeLessThan(0.1);
+      await app.screenshot(`edit-version-${number}`);
+    }
+    expect(durations.size).toBe(3);
+    for (const number of [2, 1]) {
+      await swipeMobileControl(player, 'left');
+      await expect(position).toHaveText(`Version ${number} of 3`);
+    }
+    await expect.poll(() => editDuration(player)).toBe(original);
+
+    const request = editControl(screen, 'request');
+    const send = editControl(screen, 'send');
+    const undo = editControl(screen, 'undo');
+    await expect(screen.getByTestId('mira.ask.done')).toHaveCount(0);
+    const mic = screen.getByRole('button', 'Speak instead of typing', { exact: true, visible: true });
+    await expect(mic).toHaveCount(1);
+    await denySpeechPermission(screen, mic);
+    await expect(request).toHaveCount(1);
+    await fillText(request, 'Faster.');
+    await expect(send).toHaveCount(1);
+    await expect(send).toBeEnabled();
+    await send.tap();
+    await expect.poll(() => editDuration(player), { timeout: 120_000, interval: 500 }).toBeLessThan(original);
+    await expect(undo).toHaveCount(1);
+    await expect(undo).toHaveAccessibleName('Undo');
+    await expect(undo).toBeEnabled();
+    const added = staged().filter(file => !movies.some(movie => movie.file === file));
+    expect(added).toHaveLength(1);
+    const faster = readEditMovie(added[0]);
+    expect(faster.duration).toBeLessThan(ordered[0].duration);
+    expect(faster.digest).not.toBe(ordered[0].digest);
+    expect(matchesColor(faster.opening, expectedShots[0])).toBe(true);
+    await app.screenshot('edit-faster');
+    await launchMira(app, screen, device, false, [...e4Fixture, '-MCO_QA_EDIT', '1']);
+    await expect(undo).toHaveCount(1);
+    await expect(position).toHaveText('Version 1 of 3');
+    expect(Math.abs(await editDuration(player) - faster.duration)).toBeLessThan(0.1);
+    expect(selectedEditFile(media)).toBe(basename(added[0]));
+    expect(readEditMovie(added[0]).digest).toBe(faster.digest);
+    await undo.tap();
+    await expect.poll(() => editDuration(player)).toBe(original);
+    await expect(position).toHaveText('Version 1 of 3');
+    await expect(undo).toHaveCount(0);
+    await expect.poll(() => selectedEditFile(media)).toBe(basename(ordered[0].file));
+    expect(readEditMovie(ordered[0].file).digest).toBe(ordered[0].digest);
+    await app.screenshot('edit-undone');
+
+    await swipeMobileControl(player, 'right');
+    await expect(position).toHaveText('Version 2 of 3');
+    await useSampleEdit(screen);
+    await launchMira(app, screen, device, false, [...e4Fixture, '-MCO_QA_EDIT', '1']);
+    const saved = readEditMovie(join(media, basename(ordered[1].file)));
+    expect(saved.digest).toBe(ordered[1].digest);
+    await scrollToControl(screen, share);
+    await expect(share).toHaveCount(1);
+    await expect(share).toHaveAccessibleName('Share to Instagram');
+    await expect(share).toBeVisible();
+    await expect(share).toBeEnabled();
+    await expect(e4Control(screen, 'posted')).toHaveCount(0);
+    await app.screenshot('edit-share');
+  });
 
 async function checkSampleDelivery(screen: Screen) {
   await tap(screen, e4Control(screen, 'brief'));
@@ -2128,7 +2295,8 @@ test('Clip finder matches four of five Photos shots, saves a replacement across 
   await expect(make).toHaveCount(1);
   await tap(screen, make);
   const joining = screen.getByText('Joining your Reel…', { exact: true, visible: true });
-  await expect(joining).toHaveCount(1);
+  const player = editControl(screen, 'player');
+  await expect.poll(async () => await joining.count() === 1 || await player.count() === 1).toBe(true);
 });
 
 test('Clip finder opens the system picker after Photos access is denied', clipsCase, async ({ app, screen, device }) => {
