@@ -249,6 +249,7 @@ struct MiraInstagramResultsPrompt {
 
 enum MiraSheet: Identifiable {
     case profile
+    case historySummary
     case compareIdeas(UUID)
     case instagramResults(MiraInstagramResultsPrompt)
     case ask(UUID, MiraOperation, UUID?, note: String = "")
@@ -262,6 +263,7 @@ enum MiraSheet: Identifiable {
     var id: String {
         switch self {
         case .profile: "profile"
+        case .historySummary: "history-summary"
         case .compareIdeas(let id): "compare-ideas-\(id)"
         case .instagramResults: "instagram-results"
         case .ask(let id, let operation, let target, _):

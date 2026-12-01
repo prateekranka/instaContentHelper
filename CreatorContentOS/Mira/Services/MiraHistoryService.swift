@@ -1,5 +1,9 @@
+import BackgroundTasks
+import CryptoKit
 import Foundation
 import Observation
+import UIKit
+import UserNotifications
 
 struct MiraHistoryStatus: Decodable, Equatable {
     enum Decision: String, Decodable {
@@ -145,7 +149,7 @@ struct MiraHistoryService {
     #if DEBUG
     static var fixtureSession: PairedDeviceSession? {
         guard DebugLaunchFlags.forceFixtureUI, DebugLaunchConfiguration.fixtureSession != nil,
-            DebugLaunchConfiguration.isEnabled("MCO_QA_HISTORY"),
+            ["1", "notifications"].contains(DebugLaunchConfiguration.value(for: "MCO_QA_HISTORY") ?? ""),
             let endpoint = DebugLaunchConfiguration.value(for: "MCO_QA_D2_ENDPOINT"),
             let url = URL(string: endpoint), url.scheme == "https", url.host != nil,
             let id = UUID(uuidString: "E6000000-0000-4000-8000-000000000001")
@@ -184,7 +188,7 @@ final class MiraHistoryModel {
     }
 
     private func declineKey(_ session: PairedDeviceSession) -> String {
-        "mira.history.pendingDecline.\(session.workspaceID).\(session.creatorID)"
+        MiraHistoryCompletion.declineKey(session)
     }
 
     func decline(for session: PairedDeviceSession, version: String) {
@@ -223,7 +227,9 @@ final class MiraHistoryModel {
         }
         do {
             let received = try await service.send(.status)
-            if requestID == id, !Task.isCancelled { receivedStatus = received }
+            guard requestID == id, !Task.isCancelled else { return }
+            receivedStatus = received
+            await MiraHistoryCompletion.shared.record(received, for: session)
         } catch {}
     }
 
@@ -238,6 +244,7 @@ final class MiraHistoryModel {
             guard requestID == id else { return false }
             receivedStatus = received
             if case .allow = action { clearDecline(for: session) }
+            if case .change = action { MiraHistoryCompletion.shared.updatePoints(received, for: session) }
             isSaving = false
             return true
         } catch {
@@ -249,5 +256,233 @@ final class MiraHistoryModel {
             }
             throw MiraHistoryService.Failure.unavailable
         }
+    }
+}
+
+struct MiraHistoryDone: Codable, Equatable {
+    let revision: Int
+    let posts: Int
+    let reels: Int
+
+    var title: String {
+        reels == 0 ? "Mira finished reading your posts." : "Mira finished watching your Reels."
+    }
+
+    var detail: String {
+        "She read \(posts) \(posts == 1 ? "post" : "posts") and watched \(reels) \(reels == 1 ? "Reel" : "Reels")."
+    }
+}
+
+@MainActor @Observable
+final class MiraHistoryCompletion {
+    private struct Record: Codable, Equatable {
+        let connectionVersion: String
+        var revision: Int
+        var points: Set<String>
+        var card: MiraHistoryDone?
+        var notificationPending: Bool
+    }
+
+    struct Destination: Equatable, Sendable {
+        let account: String
+        let connectionVersion: String
+    }
+
+    static let shared = MiraHistoryCompletion()
+    static let refreshID = "\(Bundle.main.bundleIdentifier ?? "com.prateekranka.creatorcontenthelper").history-refresh"
+    nonisolated static let notificationPrefix = "mira.history.done."
+
+    private var records: [String: Record] = [:]
+    private var posting: Set<String> = []
+    private(set) var destination: Destination?
+
+    private var defaults: UserDefaults {
+        DebugLaunchFlags.forceFixtureUI ? DebugLaunchConfiguration.fixtureDefaults : .standard
+    }
+
+    private var usesSystemNotifications: Bool {
+        !DebugLaunchFlags.forceFixtureUI || DebugLaunchConfiguration.value(for: "MCO_QA_HISTORY") == "notifications"
+    }
+
+    nonisolated static func account(_ session: PairedDeviceSession) -> String {
+        "\(session.workspaceID).\(session.creatorID)"
+    }
+
+    nonisolated static func declineKey(_ session: PairedDeviceSession) -> String {
+        "mira.history.pendingDecline.\(account(session))"
+    }
+
+    private func load(_ account: String) -> Record? {
+        if let record = records[account] { return record }
+        guard let data = defaults.data(forKey: "mira.history.completion.\(account)") else { return nil }
+        return try? JSONDecoder().decode(Record.self, from: data)
+    }
+
+    private func save(_ record: Record, account: String) {
+        records[account] = record
+        if let data = try? JSONEncoder().encode(record) {
+            defaults.set(data, forKey: "mira.history.completion.\(account)")
+        }
+    }
+
+    private func pointKeys(_ status: MiraHistoryStatus) -> Set<String> {
+        Set(status.points.map { point in
+            let words = point.text.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            return SHA256.hash(data: Data(words.utf8)).description
+        })
+    }
+
+    func card(for session: PairedDeviceSession, status: MiraHistoryStatus) -> MiraHistoryDone? {
+        guard status.available, status.decision == .allowed, status.issue != "instagram_reconnect",
+              let record = load(Self.account(session)), record.connectionVersion == status.connectionVersion
+        else { return nil }
+        return record.card
+    }
+
+    func dismiss(for session: PairedDeviceSession, version: String?) {
+        let account = Self.account(session)
+        guard var record = load(account), record.connectionVersion == version, record.card != nil else { return }
+        record.card = nil
+        record.notificationPending = false
+        save(record, account: account)
+    }
+
+    func updatePoints(_ status: MiraHistoryStatus, for session: PairedDeviceSession) {
+        let account = Self.account(session)
+        guard var record = load(account), record.connectionVersion == status.connectionVersion,
+              status.revision > record.revision else { return }
+        record.revision = status.revision
+        record.points = pointKeys(status)
+        save(record, account: account)
+    }
+
+    func record(_ status: MiraHistoryStatus, for session: PairedDeviceSession) async {
+        guard status.available, status.decision == .allowed, status.stage == "complete",
+              status.issue == nil || status.issue == "not_enough_posts", let version = status.connectionVersion,
+              defaults.string(forKey: Self.declineKey(session)) != version, !Task.isCancelled
+        else { return }
+        let account = Self.account(session)
+        let previous = load(account).flatMap { $0.connectionVersion == version ? $0 : nil }
+        if previous == nil || status.revision > (previous?.revision ?? 0) {
+            let points = pointKeys(status)
+            let hasNewWeeklyPoints = status.processed == 0 && !points.isSubset(of: previous?.points ?? [])
+            var record = previous ?? Record(connectionVersion: version, revision: 0, points: [], notificationPending: false)
+            record.revision = status.revision
+            record.points = points
+            if previous == nil || hasNewWeeklyPoints {
+                record.card = MiraHistoryDone(
+                    revision: status.revision, posts: status.processed, reels: status.watchProcessed ?? 0)
+                record.notificationPending = true
+            }
+            save(record, account: account)
+        }
+        await postNotification(for: account, version: version)
+    }
+
+    func requestNotificationPermission() async {
+        guard usesSystemNotifications else { return }
+        let center = UNUserNotificationCenter.current()
+        if await center.notificationSettings().authorizationStatus == .notDetermined {
+            _ = try? await center.requestAuthorization(options: [.alert, .sound])
+        }
+    }
+
+    private func postNotification(for account: String, version: String) async {
+        guard load(account)?.notificationPending == true, posting.insert(account).inserted else { return }
+        defer { posting.remove(account) }
+        let center = UNUserNotificationCenter.current()
+        let permission = usesSystemNotifications ? await center.notificationSettings().authorizationStatus : .denied
+        guard var record = load(account), record.connectionVersion == version, record.notificationPending,
+              let card = record.card, !Task.isCancelled else { return }
+        if permission == .authorized || permission == .provisional || permission == .ephemeral {
+            let content = UNMutableNotificationContent()
+            content.title = card.title
+            content.body = card.detail
+            content.sound = .default
+            content.userInfo = ["account": account, "connectionVersion": version]
+            let request = UNNotificationRequest(
+                identifier: "\(Self.notificationPrefix)\(account).\(card.revision)", content: content, trigger: nil)
+            do {
+                try await center.add(request)
+            } catch {
+                return
+            }
+        }
+        guard let latest = load(account), latest.connectionVersion == version, latest.card == card else { return }
+        record = latest
+        record.notificationPending = false
+        save(record, account: account)
+    }
+
+    func open(_ destination: Destination?) {
+        self.destination = destination
+    }
+
+    static func scheduleRefresh() {
+        guard !DebugLaunchFlags.forceFixtureUI else { return }
+        let request = BGAppRefreshTaskRequest(identifier: refreshID)
+        request.earliestBeginDate = Date.now.addingTimeInterval(15 * 60)
+        try? BGTaskScheduler.shared.submit(request)
+    }
+
+    static func refreshInBackground() async throws {
+        guard !DebugLaunchFlags.forceFixtureUI,
+              let session = try RuntimeConfigurationStore().loadPairedSession() else { return }
+        let consent = UserDefaultsAIConsentStore(workspaceID: session.workspaceID, creatorID: session.creatorID)
+        guard AIConsentPolicy.allowsOutbound(consent.load()),
+              UserDefaults.standard.string(forKey: declineKey(session)) == nil else { return }
+        let status: MiraHistoryStatus
+        do {
+            status = try await MiraHistoryService(session: session).send(.status)
+        } catch {
+            scheduleRefresh()
+            throw error
+        }
+        try Task.checkCancellation()
+        let current = try RuntimeConfigurationStore().loadPairedSession()
+        guard current?.deviceToken == session.deviceToken, AIConsentPolicy.allowsOutbound(consent.load()),
+              status.available, status.decision == .allowed else { return }
+        scheduleRefresh()
+        await shared.record(status, for: session)
+    }
+}
+
+@MainActor
+final class MiraHistoryAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: MiraHistoryCompletion.refreshID, using: .main) { task in
+            MainActor.assumeIsolated { self.refresh(task) }
+        }
+        return true
+    }
+
+    private func refresh(_ task: BGTask) {
+        let work = Task {
+            do {
+                try await MiraHistoryCompletion.refreshInBackground()
+                task.setTaskCompleted(success: !Task.isCancelled)
+            } catch {
+                task.setTaskCompleted(success: false)
+            }
+        }
+        task.expirationHandler = { work.cancel() }
+    }
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        notification.request.identifier.hasPrefix(MiraHistoryCompletion.notificationPrefix) ? [.banner, .list, .sound] : []
+    }
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
+    ) async {
+        let request = response.notification.request
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+              request.identifier.hasPrefix(MiraHistoryCompletion.notificationPrefix),
+              let account = request.content.userInfo["account"] as? String,
+              let version = request.content.userInfo["connectionVersion"] as? String else { return }
+        await MiraHistoryCompletion.shared.open(.init(account: account, connectionVersion: version))
     }
 }
