@@ -17,8 +17,9 @@ struct MiraCameraView: View {
     let boardID: UUID
     let store: MiraStore
     let media: MiraReelMedia
+    let photoCopyFailed: Bool
     let onClose: () -> Void
-    let onAdvance: () -> Void
+    let onAdvance: (Bool) -> Void
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -31,8 +32,8 @@ struct MiraCameraView: View {
     let isRecoveringPhoto: Bool
 
     init(shot: MiraShot, index: Int, total: Int, language: MiraLanguage, projectID: UUID, boardID: UUID,
-         store: MiraStore, media: MiraReelMedia, recoveredClip: MiraClip?, onClose: @escaping () -> Void,
-         onAdvance: @escaping () -> Void) {
+         store: MiraStore, media: MiraReelMedia, recoveredClip: MiraClip?, photoCopyFailed: Bool,
+         onClose: @escaping () -> Void, onAdvance: @escaping (Bool) -> Void) {
         self.shot = shot
         self.index = index
         self.total = total
@@ -41,6 +42,7 @@ struct MiraCameraView: View {
         self.boardID = boardID
         self.store = store
         self.media = media
+        self.photoCopyFailed = photoCopyFailed
         self.onClose = onClose
         self.onAdvance = onAdvance
         let assigned = store.project(projectID)?.delivery?.plans[boardID]?.assignments[shot.id]
@@ -57,7 +59,7 @@ struct MiraCameraView: View {
             Color.black.ignoresSafeArea()
             if showPhotos, let clip = storedClip {
                 MiraCameraPhotosView(
-                    clip: clip, media: media, store: store, projectID: projectID, capture: coach.capture,
+                    clip: clip, media: media, store: store, projectID: projectID,
                     header: header, recovering: isRecoveringPhoto, onDone: advance
                 )
             } else {
@@ -77,6 +79,9 @@ struct MiraCameraView: View {
                     filming
                 }
             }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if photoCopyFailed && !showPhotos { MiraCameraPhotosNotice() }
         }
         .foregroundStyle(.white)
         .preferredColorScheme(.dark)
@@ -425,9 +430,23 @@ struct MiraCameraView: View {
         }
     }
 
-    private func advance() {
+    private func advance(photoCopyFailed: Bool) {
         UINotificationFeedbackGenerator().notificationOccurred(.success)
-        onAdvance()
+        onAdvance(photoCopyFailed)
+    }
+}
+
+struct MiraCameraPhotosNotice: View {
+    var body: some View {
+        Text("Saved in Mira. Not saved to Photos.")
+            .font(.callout)
+            .foregroundStyle(.primary)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity)
+            .background(Color(uiColor: .systemBackground))
+            .accessibilityIdentifier("mira.camera.photosNotice")
     }
 }
 
@@ -436,10 +455,9 @@ private struct MiraCameraPhotosView<Header: View>: View {
     let media: MiraReelMedia
     let store: MiraStore
     let projectID: UUID
-    let capture: MiraCameraCapture
     let header: Header
     let recovering: Bool
-    let onDone: () -> Void
+    let onDone: (Bool) -> Void
     @State private var busy = false
     @State private var copyFailed = false
     @State private var finishing = false
@@ -449,8 +467,9 @@ private struct MiraCameraPhotosView<Header: View>: View {
         VStack(spacing: 16) {
             header
             Spacer()
-            if busy || (!recovering && !copyFailed && !finishing) {
+            if busy || (!recovering && !finishing) {
                 ProgressView("Saving your clip").font(.title2)
+                    .accessibilityIdentifier("mira.camera.savingPhotos")
             } else {
                 Text("Your clip is in Mira.").font(.title.bold())
                 Text(message).font(.title3).multilineTextAlignment(.center)
@@ -458,7 +477,7 @@ private struct MiraCameraPhotosView<Header: View>: View {
                 Button("Continue") { finish() }
                     .buttonStyle(MiraPrimaryStyle()).accessibilityIdentifier("mira.camera.continue")
                 if !finishing {
-                    Button(copyFailed ? "Try Photos again" : "Save a copy in Photos") { saveCopy() }
+                    Button("Save a copy in Photos") { saveCopy() }
                         .frame(minHeight: 44).accessibilityIdentifier("mira.camera.retryPhotos")
                 }
             }
@@ -467,14 +486,13 @@ private struct MiraCameraPhotosView<Header: View>: View {
         .padding(24)
         .onAppear {
             visible = true
-            if !recovering && !busy && !finishing && !copyFailed { saveCopy() }
+            if !recovering && !finishing { saveCopy() }
         }
         .onDisappear { visible = false }
     }
 
     private var message: String {
         if finishing { return "Tap Continue to save your place." }
-        if copyFailed { return "Photos could not save a copy." }
         return "Check Photos first. If your clip is missing, you can save a copy."
     }
 
@@ -482,12 +500,9 @@ private struct MiraCameraPhotosView<Header: View>: View {
         guard !busy, !finishing, store.project(projectID)?.delivery?.pendingCameraPhoto?.clipID == clip.id else { return }
         busy = true
         Task {
-            if await capture.saveToPhotos(media.url(for: clip)) {
-                await finishSaving()
-            } else {
-                copyFailed = true
-                busy = false
-            }
+            await MiraCameraCapture.waitUntilClosed()
+            copyFailed = !(await MiraCameraCapture.saveToPhotos(media.url(for: clip)))
+            await finishSaving()
         }
     }
 
@@ -500,7 +515,7 @@ private struct MiraCameraPhotosView<Header: View>: View {
     private func finishSaving() async {
         finishing = true
         if await store.finishCameraPhoto(projectID: projectID, clipID: clip.id), visible {
-            onDone()
+            onDone(copyFailed)
         }
         busy = false
     }

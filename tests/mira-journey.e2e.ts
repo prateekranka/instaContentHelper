@@ -2434,7 +2434,7 @@ test('E5 What worked asks before sharing a post and declining leaves Home withou
 
 const cameraControl = (screen: Screen, id: string) => screen.getByTestId(`mira.camera.${id}`);
 
-type CameraMode = 'video' | 'denied' | 'photos-denied';
+type CameraMode = 'video' | 'denied' | 'photos-denied' | 'photos-pending';
 
 async function launchCamera(app: App, screen: Screen, device: Device, mode: CameraMode) {
   await launchMira(app, screen, device, false, ['-MCO_QA_CAMERA', mode]);
@@ -2618,16 +2618,52 @@ test('Camera keeps a short take in review for another try', { tags: ['@camera'] 
   await expect(record).toBeVisible();
 });
 
-test('Camera keeps one copy per shot when Photos fails and she continues or retries after restart', { tags: ['@camera'] }, async ({ app, screen, device }) => {
+test('Camera opens the next shot when Photos add access is denied and keeps the take', { tags: ['@camera'], video: 'on' }, async ({ app, screen, device }) => {
   await openSampleCamera(app, screen, device, 'photos-denied');
   const keep = cameraControl(screen, 'keep');
   await expect(keep).toBeVisible({ timeout: 45_000 });
+  await expect(keep).toHaveCount(1);
   await keep.tap();
+  await expect(cameraControl(screen, 'shot')).toHaveText('Shot 2 of 3');
+  const notice = cameraControl(screen, 'photosNotice');
+  await expect(notice).toHaveCount(1);
+  await expect(notice).toHaveText('Saved in Mira. Not saved to Photos.');
+  await expect(cameraControl(screen, 'record')).toBeEnabled();
+  await expect(cameraControl(screen, 'retryPhotos')).toHaveCount(0);
+  await app.screenshot('camera-photos-denied-next-shot');
+
+  await launchCamera(app, screen, device, 'photos-denied');
+  const shot = cameraControl(screen, 'shot');
+  for (const number of [2, 3]) {
+    await expect(shot).toHaveText(`Shot ${number} of 3`);
+    const record = cameraControl(screen, 'record');
+    await expect(record).toHaveCount(1);
+    await record.tap();
+    await expect(keep).toBeVisible({ timeout: 50_000 });
+    await keep.tap();
+  }
+  await expect(shot).toHaveCount(0);
+  await expect(notice).toHaveCount(1);
+  await expect(notice).toHaveText('Saved in Mira. Not saved to Photos.');
+  await expect(screen.getByText('3 clips filmed', { exact: true })).toBeVisible();
+  await app.screenshot('camera-photos-denied-delivery');
+  for (const number of [1, 2, 3]) {
+    await expectDeliveryClip(screen, number, `Shot ${number} · Mira`);
+  }
+});
+
+test('Camera keeps one copy per shot when a Photos write is interrupted and she continues or retries', { tags: ['@camera'] }, async ({ app, screen, device }) => {
+  await openSampleCamera(app, screen, device, 'photos-pending');
+  const keep = cameraControl(screen, 'keep');
+  const saving = cameraControl(screen, 'savingPhotos');
   const retry = cameraControl(screen, 'retryPhotos');
   const next = cameraControl(screen, 'continue');
-  await expect(retry).toHaveCount(1);
-  await expect(next).toHaveCount(1);
-  await launchCamera(app, screen, device, 'photos-denied');
+  const record = cameraControl(screen, 'record');
+  await expect(keep).toBeVisible({ timeout: 45_000 });
+  await keep.tap();
+  await expect(saving).toBeVisible();
+
+  await launchCamera(app, screen, device, 'photos-pending');
   await expect(cameraControl(screen, 'shot')).toHaveText('Shot 1 of 3');
   await expect(keep).toHaveCount(0);
   await expect(retry).toHaveCount(1);
@@ -2635,12 +2671,12 @@ test('Camera keeps one copy per shot when Photos fails and she continues or retr
   await app.screenshot('camera-photos-retry-after-relaunch');
   await next.tap();
   await expect(cameraControl(screen, 'shot')).toHaveText('Shot 2 of 3');
-  const record = cameraControl(screen, 'record');
   await expect(record).toHaveCount(1);
   await record.tap();
   await expect(keep).toBeVisible({ timeout: 50_000 });
   await keep.tap();
-  await expect(retry).toBeVisible();
+  await expect(saving).toBeVisible();
+
   await launchCamera(app, screen, device, 'video');
   await expect(cameraControl(screen, 'shot')).toHaveText('Shot 2 of 3');
   await expect(retry).toHaveCount(1);

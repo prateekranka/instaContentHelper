@@ -62,13 +62,20 @@ final class MiraCameraCapture {
 
     static var showsCamera: Bool {
         #if targetEnvironment(simulator)
-        Self.fixtureChoice == "video" || Self.fixtureChoice == "denied" || Self.fixtureChoice == "photos-denied"
+        Self.usesVideoFixture || Self.fixtureChoice == "denied"
         #else
         true
         #endif
     }
 
-    var isFixture: Bool { Self.fixtureChoice == "video" || Self.fixtureChoice == "photos-denied" }
+    var isFixture: Bool { Self.usesVideoFixture }
+
+    private nonisolated static var usesVideoFixture: Bool {
+        switch fixtureChoice {
+        case "video", "photos-denied", "photos-pending": true
+        default: false
+        }
+    }
 
     func activateTipAudio() -> Bool {
         let audio = AVAudioSession.sharedInstance()
@@ -82,7 +89,7 @@ final class MiraCameraCapture {
         }
     }
 
-    private static var fixtureChoice: String? {
+    private nonisolated static var fixtureChoice: String? {
         #if DEBUG && targetEnvironment(simulator)
         DebugLaunchConfiguration.value(for: "MCO_QA_CAMERA")
         #else
@@ -215,12 +222,26 @@ final class MiraCameraCapture {
         try await pipeline.stopRecording()
     }
 
-    func saveToPhotos(_ url: URL) async -> Bool {
-        if isFixture { return Self.fixtureChoice != "photos-denied" }
-        let access = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+    static func waitUntilClosed() async {
+        await closingSession?.value
+    }
+
+    @concurrent nonisolated static func saveToPhotos(_ url: URL) async -> Bool {
+        let access: PHAuthorizationStatus
+        if usesVideoFixture {
+            if fixtureChoice == "photos-pending" {
+                try? await Task.sleep(for: .seconds(120))
+            }
+            access = fixtureChoice == "photos-denied" ? .denied : .authorized
+        } else {
+            access = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        }
         guard access == .authorized || access == .limited else { return false }
+        guard FileManager.default.isReadableFile(atPath: url.path) else { return false }
+        if usesVideoFixture { return true }
+
         do {
-            try await PHPhotoLibrary.shared().performChanges {
+            try await PHPhotoLibrary.shared().performChanges { @Sendable in
                 PHAssetCreationRequest.forAsset().addResource(with: .video, fileURL: url, options: nil)
             }
             return true

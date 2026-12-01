@@ -186,12 +186,13 @@ struct MiraShootingView: View {
     var tab: MiraMainTab
     var media: MiraReelMedia
     var onAsk: (UUID) -> Void
-    var onDone: () -> Void
+    var onDone: (Bool) -> Void
     var onWords: () -> Void
     @State private var openedCamera = false
     @State private var showingCamera = false
     @State private var cameraIndex = 0
     @State private var recoveredClip: MiraClip?
+    @State private var photoCopyFailed = false
     @State private var cameraFinished = false
 
     var body: some View {
@@ -251,7 +252,7 @@ struct MiraShootingView: View {
                         .footnote
                     ).foregroundStyle(.secondary)
                 if project.stage == .complete {
-                    Button(step.nextAction.title, action: onDone).buttonStyle(MiraPrimaryStyle())
+                    Button(step.nextAction.title) { onDone(photoCopyFailed) }.buttonStyle(MiraPrimaryStyle())
                         .accessibilityIdentifier("mira.filming.finish")
                 }
             } else {
@@ -275,7 +276,7 @@ struct MiraShootingView: View {
                     MiraCameraView(
                         shot: shot, index: cameraIndex, total: board.shots.count, language: store.document.profile.language,
                         projectID: projectID, boardID: board.id, store: store, media: media,
-                        recoveredClip: recoveredClip,
+                        recoveredClip: recoveredClip, photoCopyFailed: photoCopyFailed,
                         onClose: { showingCamera = false }, onAdvance: advanceCamera
                     )
                     .id([board.id, shot.id])
@@ -302,7 +303,8 @@ struct MiraShootingView: View {
         showingCamera = true
     }
 
-    private func advanceCamera() {
+    private func advanceCamera(photoCopyFailed: Bool) {
+        self.photoCopyFailed = photoCopyFailed
         recoveredClip = nil
         guard let project = store.project(projectID) else {
             showingCamera = false
@@ -319,7 +321,7 @@ struct MiraShootingView: View {
     private func cameraDismissed() {
         if cameraFinished {
             cameraFinished = false
-            onDone()
+            onDone(photoCopyFailed)
         }
     }
 
