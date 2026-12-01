@@ -248,20 +248,20 @@ struct MiraInstagramResultsPrompt {
 }
 
 enum MiraSheet: Identifiable {
-    case profile
     case compareIdeas(UUID)
     case instagramResults(MiraInstagramResultsPrompt)
     case ask(UUID, MiraOperation, UUID?, note: String = "")
     case askToday(UUID, UUID, note: String = "")
     case todayScript(UUID, UUID)
     case adjustIdea(UUID, UUID)
-    case dealDraft(String)
+    case dealBrief
+    case reelLibrary(MiraMainTab)
+    case renameReel(UUID, String)
     case deal(UUID)
     case brief(UUID)
     case manualIdea(UUID)
     var id: String {
         switch self {
-        case .profile: "profile"
         case .compareIdeas(let id): "compare-ideas-\(id)"
         case .instagramResults: "instagram-results"
         case .ask(let id, let operation, let target, _):
@@ -269,7 +269,9 @@ enum MiraSheet: Identifiable {
         case .askToday(let id, let card, _): "ask-today-\(id)-\(card)"
         case .todayScript(let id, let card): "today-script-\(id)-\(card)"
         case .adjustIdea(let id, let idea): "adjust-\(id)-\(idea)"
-        case .dealDraft: "deal-draft"
+        case .dealBrief: "deal-brief"
+        case .reelLibrary: "reel-library"
+        case .renameReel(let id, _): "rename-reel-\(id)"
         case .deal(let id): "deal-\(id)"
         case .brief(let id): "brief-\(id)"
         case .manualIdea(let id): "idea-\(id)"

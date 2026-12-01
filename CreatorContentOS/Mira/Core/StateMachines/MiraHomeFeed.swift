@@ -23,7 +23,7 @@ struct MiraContinueReel: Identifiable, Equatable {
 }
 
 enum MiraHomeFeedEvent {
-    case workChanged([MiraProject], resume: UUID?, deals: [MiraDeal])
+    case workChanged([MiraProject], deals: [MiraDeal])
 }
 
 enum MiraHomeFeed {
@@ -33,7 +33,7 @@ enum MiraHomeFeed {
 
     func handle(_ event: MiraHomeFeedEvent) -> Self {
         switch event {
-        case .workChanged(let projects, let resume, let deals):
+        case .workChanged(let projects, let deals):
             let openDeals = deals.filter { $0.tracker.paidAt == nil }.sorted {
                 if $0.terms.deadline == $1.terms.deadline { return $0.confirmedAt > $1.confirmedAt }
                 if $0.terms.deadline.isEmpty { return false }
@@ -53,9 +53,6 @@ enum MiraHomeFeed {
                     progress: progress, deliveryAction: action)
             }
             guard !openReels.isEmpty else { return openDeals.isEmpty ? .empty : .deals(openDeals) }
-            if let reel = openReels.first(where: { $0.id == resume }) {
-                return .continuing([reel] + openReels.filter { $0.id != reel.id }, openDeals)
-            }
             return .continuing(openReels, openDeals)
         }
     }

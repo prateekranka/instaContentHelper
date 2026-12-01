@@ -208,7 +208,6 @@ struct MiraProfileView: View {
     @Environment(AppState.self) private var appState
     @Environment(AppServices.self) private var services
     @Environment(MiraProblemReports.self) private var problemReports
-    @Environment(\.dismiss) private var dismiss
     var body: some View {
         MiraPage {
             MiraHistoryRows(surface: .profile)
@@ -305,12 +304,9 @@ struct MiraProfileView: View {
                 Divider()
                 problemReportsRow
             }
-        }.miraBottomAction {
-            Button("Done") {
-                store.save()
-                dismiss()
-            }.buttonStyle(MiraPrimaryStyle())
-        }.navigationTitle("Profile")
+        }
+        .toolbarVisibility(.hidden, for: .navigationBar)
+        .onDisappear { store.save() }
     }
 
     private var problemReportsRow: some View {
@@ -524,11 +520,13 @@ struct MiraConsentReviewView: View {
 }
 struct MiraConsentPresenter: ViewModifier {
     @Environment(AppServices.self) private var services
+    var isActive = true
+
     func body(content: Content) -> some View {
         content.sheet(
             isPresented: Binding(
-                get: { services.isAIConsentSheetPresented },
-                set: { services.setAIConsentSheetPresented($0) })
+                get: { isActive && services.isAIConsentSheetPresented },
+                set: { if isActive { services.setAIConsentSheetPresented($0) } })
         ) {
             NavigationStack { MiraConsentReviewView() }
         }
@@ -612,20 +610,30 @@ struct MiraAskBar: View {
     }
 }
 
-struct MiraDealDraftView: View {
-    @State var text: String
+struct MiraRenameReelView: View {
+    @State var title: String
     let onSave: (String) -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         MiraPage {
-            MiraField(title: "Original brand requirements", text: $text)
+            MiraTextInput(title: "Project name", text: $title)
         }.miraBottomAction {
-            let request = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            Button("Save as a Reel brief") { onSave(request) }
-                .buttonStyle(MiraPrimaryStyle()).disabled(request.isEmpty)
+            let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            Button("Save name") {
+                onSave(name)
+                dismiss()
+            }
+            .buttonStyle(MiraPrimaryStyle())
+            .disabled(name.isEmpty)
         }
-        .navigationTitle("Brand brief")
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+        .modifier(MiraInputScope())
+        .navigationTitle("Rename Reel")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel") { dismiss() }
+            }
+        }
     }
 }

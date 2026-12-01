@@ -8,6 +8,7 @@ enum MiraDealBriefEvent {
     case interrupted(String)
     case received(MiraDealBriefReply)
     case confirmed
+    case saveAsReel
 }
 
 enum MiraDealBriefState {
@@ -34,12 +35,11 @@ enum MiraDealBriefState {
 
     func handle(_ event: MiraDealBriefEvent) -> Self? {
         switch (self, event) {
-        case (.empty, .begin(let id, let text)):
-            return .editing(MiraDealBriefDraft(id: id, text: text))
-        case (.editing(let draft), .begin(let id, let text)) where draft.text.isEmpty && !text.isEmpty:
+        case (.empty, .begin(let id, let text)) where MiraDealBriefInput.hasText(text):
             return .editing(MiraDealBriefDraft(id: id, text: text))
         case (.editing(var draft), .edit(let text)), (.failed(var draft), .edit(let text)),
             (.reviewing(var draft), .edit(let text)):
+            guard MiraDealBriefInput.hasText(text) else { return .empty }
             draft.text = text
             draft.issue = nil
             draft.terms = nil
@@ -66,6 +66,8 @@ enum MiraDealBriefState {
                 ? "Mira has reached today's limit for reading briefs. Try again tomorrow."
                 : "Mira couldn't read this brief. Your text is still here."
             return .failed(draft)
+        case (.editing, .saveAsReel), (.failed, .saveAsReel):
+            return .empty
         case (.reviewing, .confirmed):
             return .empty
         default:

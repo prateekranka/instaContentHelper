@@ -71,8 +71,12 @@ struct MiraDealBriefInput: Codable, Equatable, Sendable {
         briefText = text
     }
 
+    static func hasText(_ text: String) -> Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     static func canRead(_ text: String) -> Bool {
-        text.utf16.count <= 12_000 && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        text.utf16.count <= 12_000 && hasText(text)
     }
 }
 

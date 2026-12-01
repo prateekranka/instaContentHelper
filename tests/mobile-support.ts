@@ -18,8 +18,7 @@ export async function waitForMobileApp(screen: Screen) {
 
 export async function backOut(screen: Screen) {
   const back = screen.getByTestId('BackButton', { visible: true });
-  const profile = screen.getByRole('button', 'Profile', { exact: true, visible: true });
-  for (let step = 0; step < 5 && !await profile.isVisible() && await back.isVisible(); step += 1) {
+  for (let step = 0; step < 5 && await back.isVisible(); step += 1) {
     try {
       await back.tap({ timeout: 3_000 });
     } catch (error) {
@@ -27,7 +26,7 @@ export async function backOut(screen: Screen) {
         error.code === 'LOCATOR_NOT_FOUND'
         || (error.code === 'ENGINE_FAILURE' && /no usable bounds/i.test(error.message))
       );
-      if (lostBackButton && !await back.isVisible() && await profile.isVisible()) return;
+      if (lostBackButton && !await back.isVisible()) return;
       throw error;
     }
   }
@@ -62,7 +61,9 @@ export async function dialogByText(screen: Screen, name: string | RegExp) {
   if (await alert.count()) return alert;
   if (await dialog.count()) return dialog;
   if (await alertWithTitle.count()) return alertWithTitle;
-  return screen.getByRole('dialog').filter({ has: title });
+  const dialogWithTitle = screen.getByRole('dialog').filter({ has: title });
+  if (await dialogWithTitle.count()) return dialogWithTitle;
+  return screen.getByRole('group', name, { exact: true }).filter({ has: title });
 }
 
 export async function tapMenuItem(screen: Screen, name: string | RegExp) {
@@ -140,6 +141,14 @@ function sameBox(first: Box, second: Box) {
     && first.width === second.width && first.height === second.height;
 }
 
+export async function mobileScrollViews(screen: Screen) {
+  const collections = screen.getByRole('collection-view', { visible: true });
+  if (await collections.count()) return collections;
+  const tables = screen.getByRole('table', { visible: true });
+  if (await tables.count()) return tables;
+  return screen.getByRole('scroll-view', { visible: true });
+}
+
 // Scroll through the actual app scroll view. A screen-wide synthesized scroll
 // can land on the fixed command bar when Dynamic Type makes that bar tall.
 export async function scrollToControl(
@@ -149,9 +158,9 @@ export async function scrollToControl(
   bottom?: number,
   scrollOptions?: ScrollOptions,
 ) {
-  const containingScrollView = screen.getByRole('scroll-view', { visible: true }).filter({ has: locator }).first();
-  const scrollView = await containingScrollView.count() === 1
-    ? containingScrollView : screen.getByRole('scroll-view', { visible: true }).first();
+  const scrollViews = await mobileScrollViews(screen);
+  const containingScrollView = scrollViews.filter({ has: locator }).first();
+  const scrollView = await containingScrollView.count() === 1 ? containingScrollView : scrollViews.first();
   let lastDirection: 'up' | 'down' = direction === 'up' ? 'up' : 'down';
   const initialBox = await controlBox(locator);
   if (!await scrollView.count()) {

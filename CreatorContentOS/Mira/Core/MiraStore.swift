@@ -3,7 +3,7 @@ import Observation
 
 struct AIConsentRequired: LocalizedError {
     var errorDescription: String? {
-        "Allow AI to write ideas first. You can also allow this later in Profile → Review AI data permission."
+        "Allow AI to write ideas first\nYou can also allow this later in Profile → Review AI data permission"
     }
 }
 
@@ -59,13 +59,23 @@ final class MiraStore {
         return true
     }
 
-    func load() async {
+    func load(fixture: MiraDocument? = nil) async {
         guard transitionLibrary(.open) else { return }
         do {
             document = try await repository.load()
+            #if DEBUG
+            if document == MiraDocument(), let fixture {
+                try await repository.save(fixture)
+                document = try await repository.load()
+            }
+            #endif
             sendBrandDocument(.read(document.brandDoc))
             location = MiraLocationState(document: document)
             transitionLibrary(.opened)
+            if let draft = document.dealBriefDraft, !MiraDealBriefInput.hasText(draft.text) {
+                document.dealBriefDraft = nil
+                save()
+            }
         } catch MiraError.newerVersion {
             transitionLibrary(.openFailed(.newerVersion))
         } catch let failure as MiraLibraryOpenFailure {
@@ -126,10 +136,10 @@ final class MiraStore {
         return true
     }
 
-    func navigate(_ event: MiraLocationEvent) {
+    func navigate(_ event: MiraLocationEvent, persist: Bool = true) {
         switch event {
         case .selectTab(let tab) where tab == location.tab: return
-        case .setPath(let tab, let path) where path == location.path(tab): return
+        case .setPath(let tab, let path) where path == location.presentedPath(tab): return
         default: break
         }
         location = location.handle(event)
@@ -137,7 +147,7 @@ final class MiraStore {
             let screen = current.screen(in: project, remembering: location.rememberedScreen(project.id))
             location = location.handle(.remember(project.id, screen, makeCurrent: true))
         }
-        save()
+        if persist { save() }
         if case .words(let id) = location.current { advanceWordsIfVisible(id) }
     }
 
@@ -155,7 +165,7 @@ final class MiraStore {
     }
 
     var homeFeed: MiraHomeFeed {
-        MiraHomeFeed.empty.handle(.workChanged(document.projects, resume: location.lastProject, deals: deals))
+        MiraHomeFeed.empty.handle(.workChanged(document.projects, deals: deals))
     }
 
     func continueReel(_ id: UUID) {
@@ -331,11 +341,16 @@ final class MiraStore {
             $0.updatedAt = Date()
         }
     }
-    func toggleArchive(_ id: UUID) {
-        update(id) {
-            $0.archived.toggle()
-            $0.updatedAt = Date()
+    @discardableResult
+    func setArchived(_ ids: [UUID], to archived: Bool) -> [UUID] {
+        let selected = Set(ids)
+        let indices = document.projects.indices.filter {
+            selected.contains(document.projects[$0].id) && document.projects[$0].archived != archived
         }
+        guard !indices.isEmpty else { return [] }
+        for index in indices { document.projects[index].archived = archived }
+        save()
+        return indices.map { document.projects[$0].id }
     }
     func chooseIdea(_ id: UUID, ideaID: UUID) {
         guard let idea = project(id)?.ideas.first(where: { $0.id == ideaID }) else { return }
@@ -401,8 +416,8 @@ final class MiraStore {
             return false
         }
     }
-    func newProject(briefText: String = "") -> UUID {
-        var project = MiraProject()
+    func newProject(briefText: String = "", id: UUID = UUID()) -> UUID {
+        var project = MiraProject(id: id)
         if let brief = project.briefState.handle(.textChanged(briefText)), !briefText.isEmpty {
             project.brief = brief.record
         }
@@ -422,17 +437,21 @@ final class MiraStore {
         save()
         return project.id
     }
-    func delete(_ id: UUID) {
-        if let project = project(id) {
+    func delete(_ ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        for project in document.projects where ids.contains(project.id) {
             for job in [project.job].compactMap({ $0 }) + (project.todayCards ?? []).map(\.job) {
                 generationTasks[job.id]?.cancel()
                 requestStates[job.id] = nil
                 waitingStarts[job.id] = nil
             }
+            reelJoins[project.id] = nil
+            editingDrafts[project.id] = nil
+            wordsStates[project.id] = nil
+            navigate(.remove(project.id), persist: false)
         }
-        document.projects.removeAll { $0.id == id }
-        wordsStates[id] = nil
-        navigate(.remove(id))
+        document.projects.removeAll { ids.contains($0.id) }
+        save()
     }
     func setConstraint<T>(_ path: WritableKeyPath<MiraConstraints, T>, to value: T, in id: UUID) {
         guard let project = project(id) else { return }
@@ -899,10 +918,20 @@ final class MiraStore {
         await generationTasks[job.id]?.value
         guard currentJob(id, cardID: cardID, matching: job.id) != nil else { return }
         do {
-            var result = try await service.cancel(job).job
+            if let owner = job.creatorID, owner != service.creatorID { throw MiraError.anotherAccount }
+            var result: MiraJob
+            if job.creatorID == nil, service.creatorID != nil {
+                result = try await service.status(job).job
+                try validateReply(result, for: job)
+                if result.state == .working { result = try await service.cancel(job).job }
+            } else {
+                result = try await service.cancel(job).job
+            }
             try validateReply(result, for: job)
-            result.creatorID = job.creatorID
+            result.creatorID = job.creatorID ?? service.creatorID
             finishStop(id, cardID: cardID, pending: job, result: result)
+        } catch MiraError.notFound where job.creatorID == nil && service.creatorID != nil {
+            needsReconnect(id, cardID: cardID, job: job, message: MiraError.unknownAccount.localizedDescription)
         } catch MiraError.notFound {
             stopped(id, cardID: cardID, job: job)
         } catch MiraError.anotherAccount {
@@ -1257,14 +1286,18 @@ extension MiraStore {
     }
 
     @discardableResult
-    func beginDealBrief(id: UUID = UUID(), text: String = "") -> Bool {
+    func beginDealBrief(id: UUID = UUID(), text: String) -> Bool {
         guard transitionDealBrief(.begin(id, text)) else { return false }
         save(immediate: false)
         return true
     }
 
     func editDealBrief(_ text: String) {
-        if transitionDealBrief(.edit(text)) { save(immediate: false) }
+        if dealBriefState.record == nil {
+            beginDealBrief(text: text)
+        } else if transitionDealBrief(.edit(text)) {
+            save(immediate: document.dealBriefDraft == nil)
+        }
     }
 
     @discardableResult
@@ -1319,6 +1352,12 @@ extension MiraStore {
             }
             save()
         }
+    }
+
+    func saveBriefAsReel() -> UUID? {
+        guard let draft = dealBriefState.record, project(draft.id) == nil,
+            transitionDealBrief(.saveAsReel) else { return nil }
+        return newProject(briefText: draft.text.trimmingCharacters(in: .whitespacesAndNewlines), id: draft.id)
     }
 
     func confirmDeal() -> UUID? {
@@ -1534,7 +1573,7 @@ extension MiraStore {
         return .ready(recipe)
     }
 
-    private func isRenderingReel(_ id: UUID) -> Bool {
+    func isRenderingReel(_ id: UUID) -> Bool {
         if case .rendering = reelJoins[id] { return true }
         return false
     }

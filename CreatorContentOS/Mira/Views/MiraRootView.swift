@@ -29,19 +29,6 @@ struct MiraRootView: View {
         .sheet(item: $sheet) { value in
             NavigationStack {
                 switch value {
-                case .profile:
-                    MiraProfileView(
-                        store: store,
-                        onStepByStep: {
-                            sheet = nil
-                            let id = store.newProject()
-                            stepByStepProject = id
-                            open(id, tab: .myBrand)
-                        },
-                        onDemo: {
-                            sheet = nil
-                            open(store.addDemo(), tab: .home)
-                        })
                 case .compareIdeas(let id):
                     MiraTodayHome(
                         store: store, request: $legacyRequest, blockedConsent: nil,
@@ -91,12 +78,25 @@ struct MiraRootView: View {
                         }.navigationTitle("Script")
                             .toolbar { Button("Close") { sheet = nil } }
                     }
-                case .dealDraft(let text):
-                    MiraDealDraftView(text: text) { request in
-                        let id = store.newProject(briefText: request)
-                        open(id, tab: .myBrand)
+                case .dealBrief:
+                    MiraDealBriefView(store: store, needsConsent: dealConsentNeeded, onRead: readDealBrief,
+                                      onReviewConsent: { services.setAIConsentSheetPresented(true) },
+                                      onConfirm: confirmDeal, onSaveAsReel: saveBriefAsReel)
+                    .environment(\.miraTabBarClearance, 0)
+                case .reelLibrary(let tab):
+                    MiraReelLibraryView(store: store, onOpen: { id in
                         sheet = nil
-                    }
+                        if tab == .home && store.homeFeed.contains(id) {
+                            store.continueReel(id)
+                        } else {
+                            open(id, tab: tab)
+                        }
+                    }, onDelete: delete, inProgressOnly: tab == .home, onRename: tab == .myBrand ? { project in
+                        sheet = .renameReel(project.id, project.title)
+                    } : nil)
+                    .environment(\.miraTabBarClearance, 0)
+                case .renameReel(let id, let title):
+                    MiraRenameReelView(title: title) { store.rename(id, to: $0) }
                 case .deal(let id):
                     MiraDealDetailView(store: store, id: id)
                         .toolbar { Button("Close") { sheet = nil } }
@@ -106,12 +106,13 @@ struct MiraRootView: View {
             }
             .tint(MiraTheme.accent)
             .preferredColorScheme(colorSchemePreference)
+            .modifier(MiraConsentPresenter(isActive: isReadingDealBrief))
         }
-        .modifier(MiraConsentPresenter())
+        .modifier(MiraConsentPresenter(isActive: !isReadingDealBrief))
         .alert(
             "Mira",
             isPresented: Binding(
-                get: { store.library.alert != nil }, set: { if !$0 { store.dismissError() } })
+                get: { showsLibraryAlert }, set: { if !$0 { store.dismissError() } })
         ) {
             Button("OK") { store.dismissError() }
         } message: {
@@ -181,38 +182,39 @@ struct MiraRootView: View {
                         .environment(\.miraTabBarClearance, 0)
                 }
             }.tabItem { Label("Home", systemImage: "house") }.tag(MiraMainTab.home)
-            NavigationStack {
-                MiraDealsView(
-                    store: store, sharedBriefWaiting: sharedBriefWaiting,
-                    needsConsent: services.isLiveSupabaseRuntime && services.aiConsent != .allowed
-                        && (dealNeedsAIConsent || store.dealBriefState.record?.job != nil),
-                    onRead: readDealBrief, onReviewConsent: { services.setAIConsentSheetPresented(true) },
-                    onConfirm: confirmDeal, onOpen: { sheet = .deal($0) })
-                .navigationTitle("Deals").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .topBarTrailing) { profileButton } }
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    askBar("Paste a brand brief", identifier: "mira.ask.deals", send: { sheet = .dealDraft($0) })
-                }
-                .modifier(MiraInputScope())
-            }.tabItem { Label("Deals", systemImage: "briefcase") }.tag(MiraMainTab.deals)
             NavigationStack(path: tabPath(.myBrand)) {
                 MiraMyBrandView(
-                    store: store, onProfile: { sheet = .profile }, onBrief: { sheet = .brief($0) },
-                    onOpen: { open($0, tab: .myBrand) }, onDelete: delete,
+                    store: store, dealsFocus: store.location.dealsFocus, deals: dealsSection,
+                    onProfile: { store.navigate(.selectTab(.profile)) }, onBrief: { sheet = .brief($0) },
+                    onAllReels: { sheet = .reelLibrary(.myBrand) },
                     onStartBrand: { beginE2(.interview) }, onGenerateBrand: { beginE2(.brandDoc) })
-                .navigationDestination(for: MiraRoute.self) { destination($0, tab: .myBrand) }
-                .toolbar { ToolbarItem(placement: .topBarTrailing) { profileButton } }
+                .toolbarVisibility(.hidden, for: .navigationBar)
+                .navigationDestination(for: MiraRoute.self) { route in
+                    destination(route, tab: .myBrand)
+                        .toolbarVisibility(.hidden, for: .tabBar)
+                        .environment(\.miraTabBarClearance, 0)
+                }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     askBar("Ask Mira for a Reel idea", identifier: "mira.ask.brand", send: { startFromAsk($0) })
                 }
                 .modifier(MiraInputScope())
             }.tabItem { Label("My Brand", systemImage: "person.crop.rectangle") }.tag(MiraMainTab.myBrand)
+            NavigationStack {
+                MiraProfileView(
+                    store: store,
+                    onStepByStep: {
+                        let id = store.newProject()
+                        stepByStepProject = id
+                        open(id, tab: .myBrand)
+                    },
+                    onDemo: { open(store.addDemo(), tab: .home) })
+            }.tabItem { Label("Profile", systemImage: "person.crop.circle") }.tag(MiraMainTab.profile)
         }
         .environment(\.miraTabBarClearance, 64)
     }
 
     private func tabPath(_ tab: MiraMainTab) -> Binding<[MiraRoute]> {
-        Binding(get: { store.location.path(tab) }, set: { store.navigate(.setPath(tab, $0)) })
+        Binding(get: { store.location.presentedPath(tab) }, set: { store.navigate(.setPath(tab, $0)) })
     }
 
     private func askBar(
@@ -240,18 +242,33 @@ struct MiraRootView: View {
         makeToday(text)
     }
 
-    @ViewBuilder private var profileButton: some View {
-        let button = Button {
-            sheet = .profile
-        } label: {
-            Label("Profile", systemImage: "person.crop.circle")
-        }
-        if DebugLaunchFlags.forceFixtureUI, DebugLaunchConfiguration.fixtureSession != nil {
-            button.accessibilityIdentifier("mira.fixture.profile")
-        } else {
-            button
+    private var showsLibraryAlert: Bool {
+        switch sheet {
+        case .dealBrief, .reelLibrary: false
+        default: store.library.alert != nil
         }
     }
+
+    private var isReadingDealBrief: Bool {
+        if case .dealBrief = sheet { return true }
+        return false
+    }
+
+    private var dealConsentNeeded: Bool {
+        services.isLiveSupabaseRuntime && services.aiConsent != .allowed
+            && (dealNeedsAIConsent || store.dealBriefState.record?.job != nil)
+    }
+
+    private var dealsSection: some View {
+        MiraDealsView(store: store, sharedBriefWaiting: sharedBriefWaiting,
+                      onEditBrief: openDealBrief,
+                      onOpen: { sheet = .deal($0) })
+    }
+
+    private func openDealBrief() {
+        sheet = .dealBrief
+    }
+
     private var home: some View {
         MiraTodayHome(
             store: store, request: $todayRequest,
@@ -259,20 +276,22 @@ struct MiraRootView: View {
             onMake: { makeToday(todayRequest) },
             onReviewAIConsent: { services.setAIConsentSheetPresented(true) },
             onContinue: { store.continueReel($0) },
-            onOpenDeal: { openHomeDeal($0) },
+            onOpenDeal: openHomeDeal,
+            onAllReels: { sheet = .reelLibrary(.home) },
+            onDelete: delete,
             onMakePick: { store.makePick() },
             onAnother: { beginE2(.pick("")) },
             checkingInstagram: e2EntryTask != nil,
             showsTodayForm: showsTodayForm,
-            insights: MiraHomeInsightsCards(state: store.homeInsightsState, scope: homeLoad.scope,
-                                            canPick: canPickFromHome, onPost: { usePostPattern($0) }),
+            howYoureDoing: MiraHomeProgressCard(state: store.homeInsightsState, scope: homeLoad.scope),
+            whatWorked: MiraHomeWhatWorkedCards(state: store.homeInsightsState, scope: homeLoad.scope,
+                                               canPick: canPickFromHome, onPost: usePostPattern),
             dailyNote: homeLoad.allowsNote ? MiraDailyNoteCard(
                 state: store.dailyNoteState, scope: homeLoad.scope, work: store.dailyNoteWork,
                 allowsInstagram: allowsHomeInstagram, canPick: canPickFromHome, onAction: { openNoteAction($0) }) : nil
         )
         .task(id: homeLoad) { await loadHomeInsights() }
-        .navigationTitle("Home").navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { profileButton } }
+        .toolbarVisibility(.hidden, for: .navigationBar)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !showsTodayForm {
                 askBar(homePrompt, identifier: "mira.ask.home",
@@ -357,7 +376,7 @@ struct MiraRootView: View {
     }
 
     private func openHomeDeal(_ id: UUID) {
-        store.navigate(.selectTab(.deals))
+        store.navigate(.openDeals)
         sheet = .deal(id)
     }
 
@@ -391,7 +410,17 @@ struct MiraRootView: View {
     }
 
     private func loadLibrary() async {
+        #if DEBUG
+        let fixture: MiraDocument? = if DebugLaunchFlags.forceFixtureUI, DebugLaunchConfiguration.fixtureSession != nil,
+            let seed = DebugLaunchConfiguration.value(for: "MCO_QA_TF1_SEED"), ["library", "legacy-deals", "legacy-request"].contains(seed) {
+            MiraDocument.tf1Fixture(seed)
+        } else {
+            nil
+        }
+        await store.load(fixture: fixture)
+        #else
         await store.load()
+        #endif
         await checkSharedBriefs(openDeals: true)
     }
 
@@ -403,7 +432,8 @@ struct MiraRootView: View {
         defer { checkingSharedBriefs = false }
         do {
             var items = try MiraSharedBriefInbox.pending(matching: DebugLaunchFlags.forceFixtureUI ? fixtureText : nil)
-            let imported = Set(store.deals.map(\.id) + [store.dealBriefState.record?.id].compactMap { $0 })
+            let imported = Set(store.deals.map(\.id) + store.document.projects.map(\.id)
+                               + [store.dealBriefState.record?.id].compactMap { $0 })
             let duplicates = items.filter { imported.contains($0.id) }
             if !duplicates.isEmpty, await store.flush() {
                 for item in duplicates { try MiraSharedBriefInbox.markImported(item.id) }
@@ -413,16 +443,17 @@ struct MiraRootView: View {
                 sharedBriefWaiting = false
                 return
             }
-            if openDeals { store.navigate(.selectTab(.deals)) }
+            if openDeals { store.navigate(.openDeals) }
             guard store.beginDealBrief(id: next.id, text: next.text) else {
                 sharedBriefWaiting = true
                 return
             }
             sharedBriefWaiting = items.count > 1
+            if openDeals, sheet == nil { sheet = .dealBrief }
             if await store.flush() { try MiraSharedBriefInbox.markImported(next.id) }
         } catch {
-            if store.location.tab == .deals {
-                store.reportError("Could not open shared briefs. You can still paste a brief in Deals.")
+            if store.location.tab == .myBrand {
+                store.reportError("Could not open shared briefs\nYou can still paste a brief in Deals")
             }
         }
     }
@@ -475,7 +506,7 @@ struct MiraRootView: View {
             }
             let reconnecting = store.dealBriefState.record?.job != nil
             guard let generation = try service(nil, requiresConsent: !reconnecting) as? any MiraDealBriefService else {
-                throw MiraError.invalid("Mira could not open the brief reader. Your text is still here.")
+                throw MiraError.invalid("Mira could not open the brief reader\nYour text is still here")
             }
             store.readDealBrief(using: generation)
         } catch is AIConsentRequired {
@@ -483,6 +514,13 @@ struct MiraRootView: View {
         } catch {
             store.reportError(error.localizedDescription)
         }
+    }
+
+    private func saveBriefAsReel() {
+        guard let id = store.saveBriefAsReel() else { return }
+        open(id, tab: .myBrand)
+        sheet = nil
+        Task { await checkSharedBriefs(openDeals: false) }
     }
 
     private func confirmDeal() {
@@ -650,6 +688,14 @@ struct MiraRootView: View {
                 onReconnect: reconnect, onCancel: cancel)
                 .task(id: store.project(id)?.storyboard?.id) { watchPictures(id) }
                 .toolbar {
+                    if let project = store.project(id) {
+                        ToolbarItem(placement: .principal) {
+                            Button("Your Reel") { sheet = .renameReel(id, project.title) }
+                                .font(.headline)
+                                .accessibilityHint("Rename this Reel")
+                                .accessibilityIdentifier("mira.reel.rename")
+                        }
+                    }
                     if stepByStepProject == id, let project = store.project(id),
                         project.ideas.isEmpty, project.todayCards == nil, project.job == nil {
                         ToolbarItem(placement: .topBarTrailing) {
@@ -816,82 +862,103 @@ struct MiraRootView: View {
             Task { await store.cancel(id, service: value) }
         } catch { store.reportError(error.localizedDescription) }
     }
-    private func delete(_ id: UUID) {
-        guard store.project(id)?.hasWorkingCards != true else {
-            store.reportError("Stop the saved idea requests before deleting this project.")
-            return
-        }
-        if !store.requestState(store.project(id)?.job).pending {
-            store.delete(id)
-            return
-        }
-        do {
-            let value = try service(id, requiresConsent: false)
-            Task {
-                await store.cancel(id, service: value)
-                if !store.requestState(store.project(id)?.job).pending {
-                    store.delete(id)
-                } else {
-                    store.reportError("Cancellation could not be confirmed. The project is kept so you can reconnect its saved request.")
+    private func delete(_ ids: [UUID]) async {
+        var candidates: [UUID] = []
+        for id in ids {
+            guard let project = store.project(id) else { continue }
+            if let issue = deletionBlocker(project) {
+                store.reportError(issue)
+                continue
+            }
+            let cards = (project.todayCards ?? []).filter { store.requestState($0.job).pending }
+            let hasPendingRequest = store.requestState(project.job).pending
+            if hasPendingRequest || !cards.isEmpty {
+                do {
+                    let generation = try service(id, requiresConsent: false)
+                    if hasPendingRequest { await store.cancel(id, service: generation) }
+                    for card in cards { await store.cancelCard(id, cardID: card.id, service: generation) }
+                } catch {
+                    store.reportError(error.localizedDescription)
+                    continue
                 }
             }
-        } catch { store.reportError(error.localizedDescription) }
+            candidates.append(id)
+        }
+        var confirmed = Set<UUID>()
+        for id in candidates {
+            guard let current = store.project(id) else { continue }
+            if let issue = deletionBlocker(current) {
+                store.reportError(issue)
+            } else if store.requestState(current.job).pending
+                        || (current.todayCards ?? []).contains(where: { store.requestState($0.job).pending }) {
+                store.reportError("Mira could not confirm the request stopped\nYour Reel is still here")
+            } else {
+                confirmed.insert(id)
+            }
+        }
+        store.delete(confirmed)
+    }
+
+    private func deletionBlocker(_ project: MiraProject) -> String? {
+        if store.isImportingClips(project.id) || store.isRenderingReel(project.id) {
+            return "Mira is still saving your video\nTry again when it finishes"
+        }
+        return canDeleteDuringDelivery(project) ? nil
+            : "Mira needs to finish checking this Reel or writing its brand note\nYour Reel is still here"
+    }
+
+    private func canDeleteDuringDelivery(_ project: MiraProject) -> Bool {
+        guard !store.isUpdatingDelivery(project.id) else { return false }
+        if case .interrupted = MiraDeliveryBriefState(review: project.delivery?.briefReview, running: false) {
+            return false
+        }
+        if case .interrupted = store.tellBrandState(for: project) { return false }
+        return true
     }
 }
 
 typealias MiraGenerateAction = (UUID, MiraOperation, String, UUID?, MiraLanguage?) -> Void
 
-struct MiraMyBrandView: View {
+struct MiraMyBrandView<Deals: View>: View {
     var store: MiraStore
+    var dealsFocus: UUID?
+    var deals: Deals
     var onProfile: () -> Void
     var onBrief: (UUID) -> Void
-    var onOpen: (UUID) -> Void
-    var onDelete: (UUID) -> Void
+    var onAllReels: () -> Void
     var onStartBrand: () -> Void
     var onGenerateBrand: () -> Void
-    @State private var showReels = false
-    @State private var archived = false
-    @State private var deletion: UUID?
-    @State private var renaming: UUID?
-    @State private var newName = ""
+    @State private var showsDealsDuringBrandEditing = false
+
     var body: some View {
-        MiraBrandView(store: store, onStart: onStartBrand, onGenerate: onGenerateBrand) {
-            librarySections
-        }.navigationTitle("My Brand").navigationBarTitleDisplayMode(.inline)
-            .sheet(isPresented: Binding(
-                get: { renaming != nil }, set: { if !$0 { renaming = nil } }
-            )) {
-                NavigationStack {
+        ScrollViewReader { proxy in
+            Group {
+                if showsDealsDuringBrandEditing && !canShowLibrary {
                     MiraPage {
-                        MiraTextInput(title: "Project name", text: $newName)
-                    }.miraBottomAction {
-                        Button("Save name") {
-                            let title = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-                            if let id = renaming, !title.isEmpty { store.rename(id, to: title) }
-                            renaming = nil
-                        }.buttonStyle(MiraPrimaryStyle())
-                            .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        deals
+                        Button("Back to brand doc") { showsDealsDuringBrandEditing = false }
                     }
-                    .modifier(MiraInputScope())
-                    .navigationTitle("Rename project").navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("Cancel") { renaming = nil }
-                        }
+                } else {
+                    MiraBrandView(store: store, onStart: onStartBrand, onGenerate: onGenerateBrand) {
+                        librarySections
                     }
                 }
             }
-            .confirmationDialog(
-                "Delete this project and its saved revisions?",
-                isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }),
-                titleVisibility: .visible
-            ) {
-                Button("Delete project", role: .destructive) {
-                    if let id = deletion { onDelete(id) }
-                    deletion = nil
+            .onChange(of: dealsFocus, initial: true) { _, focus in
+                showsDealsDuringBrandEditing = focus != nil && !canShowLibrary
+                if focus != nil && !showsDealsDuringBrandEditing {
+                    proxy.scrollTo("mira.brand.deals", anchor: .top)
                 }
             }
+        }
     }
+
+    private var canShowLibrary: Bool {
+        guard case .idle = store.brandInterview else { return false }
+        if case .reviewing = store.brandDocumentState { return false }
+        return true
+    }
+
     @ViewBuilder private var librarySections: some View {
         let profile = store.document.profile
         DisclosureGroup("Creator profile") {
@@ -910,17 +977,15 @@ struct MiraMyBrandView: View {
             let briefs = store.document.projects.filter { !$0.brief.original.isEmpty }
                 .sorted { $0.updatedAt > $1.updatedAt }
             if briefs.isEmpty {
-                Text("No saved brand briefs.")
+                Text("No saved brand briefs")
             }
             ForEach(briefs) { project in
                 Button(project.title) { onBrief(project.id) }
                     .padding(.vertical, 6)
             }
         }.font(.headline)
-        DisclosureGroup("All Reels", isExpanded: $showReels) {
-            VStack(alignment: .leading, spacing: 18) { reels }
-                .padding(.vertical, 12)
-        }.font(.headline)
+        deals
+        Button("All Reels", action: onAllReels).font(.headline)
     }
 
     @ViewBuilder private func profileDetail(_ label: String, _ value: String) -> some View {
@@ -928,47 +993,7 @@ struct MiraMyBrandView: View {
             LabeledContent(label, value: value).font(.body)
         }
     }
-
-    @ViewBuilder private var reels: some View {
-        Toggle("Show archived projects", isOn: $archived)
-        let projects = store.document.projects.filter { $0.archived == archived }.sorted {
-            $0.updatedAt > $1.updatedAt
-        }
-        if projects.isEmpty {
-            Text(
-                archived
-                    ? "No archived projects." : "Your projects will be here. Start an idea from Home."
-            ).foregroundStyle(.secondary)
-        }
-        ForEach(projects) { project in
-            VStack(alignment: .leading, spacing: 12) {
-                Button {
-                    onOpen(project.id)
-                } label: {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(project.title).font(.headline)
-                        Text("\(project.stage.title) · \(project.nextAction)").font(.callout)
-                    }
-                }
-                if project.isDemo { Text("Demo example").font(.caption) }
-                HStack(spacing: 12) {
-                    Button("Rename") {
-                        newName = project.title
-                        renaming = project.id
-                    }
-                    Button(archived ? "Unarchive" : "Archive") {
-                        store.toggleArchive(project.id)
-                    }
-                    Spacer()
-                    Button("Delete", role: .destructive) { deletion = project.id }
-                }.buttonStyle(.bordered)
-            }
-            Divider()
-        }
-    }
-
 }
-
 
 struct MiraChipFlow: Layout {
     var spacing: CGFloat = 8
@@ -1022,17 +1047,22 @@ struct MiraTodayHome: View {
     let onReviewAIConsent: () -> Void
     let onContinue: (UUID) -> Void
     var onOpenDeal: (UUID) -> Void = { _ in }
+    var onAllReels: () -> Void = {}
+    var onDelete: @MainActor ([UUID]) async -> Void = { _ in }
     var onMakePick: () -> Void = {}
     var onAnother: () -> Void = {}
     var checkingInstagram = false
     var showsTodayForm = false
     var legacyEntry = false
-    var insights: MiraHomeInsightsCards?
+    var howYoureDoing: MiraHomeProgressCard?
+    var whatWorked: MiraHomeWhatWorkedCards?
     var dailyNote: MiraDailyNoteCard?
     @Environment(MiraDependencies.self) private var dependencies
     @Environment(\.scenePhase) private var scenePhase
     @State private var speech: (any MiraSpeechInputService)?
     @State private var spokenBase = ""
+    @State private var reelActions = MiraReelActionState()
+    @Environment(\.miraTabBarClearance) private var tabBarClearance
     private static let places: [(id: String, label: String, phrase: String)] = [
         ("gym", "Gym", "at the gym"), ("home", "Home", "at home"), ("outside", "Outside", "outside"),
     ]
@@ -1041,13 +1071,15 @@ struct MiraTodayHome: View {
     ]
 
     var body: some View {
-        MiraPage {
+        Group {
             if legacyEntry {
-                MiraSectionTitle(text: "What can you film today?")
-                ideaRequest
-                MiraInlineAction { makeButton }
+                MiraPage {
+                    MiraSectionTitle(text: "What can you film today?")
+                    ideaRequest
+                    MiraInlineAction { makeButton }
+                }
             } else {
-                homeContent
+                homeList
             }
         }.miraBottomAction(whileEditing: true) {
             if legacyEntry {
@@ -1074,59 +1106,94 @@ struct MiraTodayHome: View {
         }
     }
 
-    @ViewBuilder private var homeContent: some View {
-        if store.pickState != .idle {
-            MiraHomePickCard(state: store.pickState, onMake: onMakePick, onAnother: onAnother)
-                .disabled(checkingInstagram)
+    private var homeList: some View {
+        List {
+            if let howYoureDoing { homeRow { howYoureDoing } }
+            if let dailyNote { homeRow { dailyNote } }
+            if store.pickState != .idle {
+                homeRow {
+                    MiraHomePickCard(state: store.pickState, onMake: onMakePick, onAnother: onAnother)
+                        .disabled(checkingInstagram)
+                }
+            } else if showsTodayForm {
+                homeRow { todayForm }
+            }
+            homeRow { consentRecovery }
+            workRows
+            homeRow { MiraHistoryRows(surface: .home) }
+            if let whatWorked { homeRow { whatWorked } }
         }
-        if store.pickState == .idle { dailyNote }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .contentMargins(.bottom, tabBarClearance, for: .scrollContent)
+        .background(MiraTheme.paper)
+        .foregroundStyle(MiraTheme.ink)
+        .miraReelActionFeedback(store: store, actions: reelActions, onDelete: onDelete)
+    }
+
+    private var todayForm: some View {
+        MiraFeedCard {
+            MiraSectionTitle(text: "Nothing planned today\nWant an idea?")
+                .accessibilityIdentifier("mira.home.idea")
+            ideaRequest
+            MiraInlineAction { makeButton }
+        }
+    }
+
+    @ViewBuilder private var workRows: some View {
         switch store.homeFeed {
         case .empty:
-            if showsTodayForm {
-                Text("Nothing planned today.").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                MiraFeedCard {
-                    MiraSectionTitle(text: "Nothing planned today. Want an idea?")
-                    ideaRequest
-                    MiraInlineAction { makeButton }
-                }.accessibilityIdentifier("mira.home.idea")
-            }
+            EmptyView()
         case .deals(let deals):
-            if store.pickState == .idle {
-                Text(deals.count == 1 ? "You have one open deal." : "You have \(deals.count) open deals.")
-                    .font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                dealCards(deals)
-            }
-        case .continuing(let reels, _) where store.pickState != .idle:
-            ForEach(reels) { reel in
-                continueButton(reel, title: "Continue \(reel.title)").frame(minHeight: 44)
-            }
+            dealCards(deals)
         case .continuing(let reels, let deals):
-            Text(reels.count == 1 ? "You have one Reel in progress." : "You have \(reels.count) Reels in progress.")
-                .font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-            ForEach(reels) { reel in
-                MiraFeedCard {
-                    Text("Continue").font(.subheadline).foregroundStyle(MiraTheme.secondaryInk)
-                    MiraSectionTitle(text: reel.title)
-                    ProgressView(value: Double(reel.completedSteps), total: Double(MiraTaskStep.total))
-                        .accessibilityLabel("Reel progress")
-                        .accessibilityValue("\(reel.completedSteps) of \(MiraTaskStep.total) steps complete")
-                    continueButton(reel, title: reel.nextAction.title).buttonStyle(MiraPrimaryStyle())
+            homeRow {
+                Text("In progress").font(.headline).accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("mira.home.inProgress")
+            }
+            ForEach(reels.prefix(3)) { reel in
+                homeRow { continueCard(reel) }
+                    .miraReelActions(id: reel.id, archived: false, store: store, actions: reelActions)
+            }
+            if reels.count > 3 {
+                homeRow {
+                    Button("See all \(reels.count) Reels", action: onAllReels)
+                        .buttonStyle(.bordered)
+                        .controlSize(.large)
+                        .accessibilityIdentifier("mira.home.seeAll")
                 }
             }
             dealCards(deals)
         }
-        consentRecovery
-        MiraHistoryRows(surface: .home)
-        if store.pickState == .idle { insights }
     }
 
-    private func continueButton(_ reel: MiraContinueReel, title: String) -> some View {
-        Button(title) { onContinue(reel.id) }.accessibilityIdentifier("mira.today.continue")
+    private func homeRow<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        content()
+            .frame(maxWidth: 680, alignment: .leading)
+            .listRowInsets(EdgeInsets(top: 10, leading: 24, bottom: 10, trailing: 24))
+            .listRowSeparator(.hidden)
+            .listRowBackground(MiraTheme.paper)
     }
 
-    private func dealCards(_ deals: [MiraDeal]) -> some View {
-        ForEach(deals) { deal in
-            MiraDealSummary(deal: deal) { onOpenDeal(deal.id) }
+    private func continueCard(_ reel: MiraContinueReel) -> some View {
+        let action = store.pickState == .idle ? reel.nextAction.title : "Continue \(reel.title)"
+        return MiraFeedCard {
+            MiraSectionTitle(text: reel.title)
+            ProgressView(value: Double(reel.completedSteps), total: Double(MiraTaskStep.total))
+                .accessibilityLabel("Reel progress")
+                .accessibilityValue("\(reel.completedSteps) of \(MiraTaskStep.total) steps complete")
+            Button(action) { if !reelActions.isDeleting { onContinue(reel.id) } }
+                .buttonStyle(MiraPrimaryStyle())
+                .accessibilityIdentifier("mira.today.continue")
+        }
+    }
+
+    @ViewBuilder private func dealCards(_ deals: [MiraDeal]) -> some View {
+        if !deals.isEmpty {
+            homeRow { Text("Open deals").font(.headline).accessibilityAddTraits(.isHeader) }
+            ForEach(deals) { deal in
+                homeRow { MiraDealSummary(deal: deal) { onOpenDeal(deal.id) } }
+            }
         }
     }
 
@@ -1165,7 +1232,7 @@ struct MiraTodayHome: View {
     @ViewBuilder private var consentRecovery: some View {
         if let blockedConsent, blockedConsent == .declined || blockedConsent == .outOfDate {
             VStack(alignment: .leading, spacing: 8) {
-                Text(blockedConsent == .outOfDate ? "Review AI permission again to write ideas." : "Allow AI to write ideas first.")
+                Text(blockedConsent == .outOfDate ? "Review AI permission again to write ideas" : "Allow AI to write ideas first")
                     .accessibilityIdentifier("mira.today.aiPermissionNeeded")
                 Button(blockedConsent.nextAction.title, action: onReviewAIConsent)
                     .buttonStyle(.bordered).controlSize(.large)

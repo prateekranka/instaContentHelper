@@ -28,7 +28,9 @@ enum DebugLaunchConfiguration {
         "MCO_QA_GHOST_REDUCE_MOTION",
         "MCO_QA_FIXTURE_CREATOR",
         "MCO_QA_INSTAGRAM_RESULTS",
-        "MCO_QA_SESSION"
+        "MCO_QA_SESSION",
+        "MCO_QA_SHARE_BRIEF",
+        "MCO_QA_TF1_SEED"
     ]
 
     static func value(

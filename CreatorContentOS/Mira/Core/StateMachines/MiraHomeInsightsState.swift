@@ -1,13 +1,14 @@
 import Foundation
 
 struct MiraInsightPost: Codable, Hashable, Sendable {
-    enum Action {
-        case usePostPattern
+    enum PostType: String, Codable, Hashable, Sendable {
+        case reel, carousel, photo
 
-        var title: String { "Make one like this" }
+        var label: String { rawValue.capitalized }
     }
 
     let caption: String
+    var postType: PostType?
     var views: Int?
     var reach: Int?
     var likes: Int?
@@ -23,7 +24,12 @@ struct MiraInsightPost: Codable, Hashable, Sendable {
         }
     }
 
-    var nextAction: Action { .usePostPattern }
+    var actionTitle: String {
+        switch postType {
+        case .carousel, .photo: "Make a Reel like this"
+        case .reel, nil: "Make one like this"
+        }
+    }
 
     var pattern: String {
         let line = caption.split(whereSeparator: \.isWhitespace).joined(separator: " ")

@@ -277,7 +277,7 @@ struct MiraPosition: Codable, Equatable, Sendable {
     var screen = "project"
     var shotIndex = 0
 }
-enum MiraTab: String, Codable, Hashable, Sendable { case today, projects }
+enum MiraTab: String, Codable, Hashable, Sendable { case today, projects, deals }
 enum MiraProjectScreen: String, Codable, CaseIterable, Sendable {
     case ideas, script, shots, shooting, todayCards, words
 }
