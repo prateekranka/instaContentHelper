@@ -363,3 +363,30 @@ struct MiraFixtureGenerationService: MiraGenerationService {
         return MiraJobResponse(job: result)
     }
 }
+
+#if DEBUG
+extension MiraDocument {
+    static func tf1Fixture(restoringDeals: Bool) -> Self {
+        var document = Self()
+        document.deals = MiraDeliveryFixture.sampleDocument(singleShot: true).deals
+        document.projects = (1...5).map { index in
+            let title = "Sample Reel \(index)"
+            let idea = MiraIdea(title: title, hook: "Start here", visual: "Set the scene",
+                                fit: "", filmingMinutes: 10, setup: "")
+            var project = MiraProject()
+            project.id = UUID(uuidString: "0F1F1000-0000-4000-8000-00000000000\(index)") ?? project.id
+            project.title = title
+            project.ideas = [idea]
+            project.selectedIdeaID = idea.id
+            project.updatedAt = Date(timeIntervalSince1970: TimeInterval(100 - index))
+            project.isDemo = true
+            return project
+        }
+        if restoringDeals, let last = document.projects.last {
+            document.navigation = MiraNavigation(tab: .deals, projects: [.project(last.id)])
+            document.position = MiraPosition(projectID: last.id)
+        }
+        return document
+    }
+}
+#endif

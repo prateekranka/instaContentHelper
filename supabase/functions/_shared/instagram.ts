@@ -32,6 +32,7 @@ export type AccountSnapshot = {
 
 type PostInsight = {
   caption: string;
+  postType?: "reel" | "carousel" | "photo";
   likes?: number;
   comments?: number;
   saves?: number;
@@ -376,10 +377,12 @@ async function fetchRecentSaves(igUserID: string, accessToken: string): Promise<
 
 async function fetchLatestPosts(igUserID: string, accessToken: string): Promise<PostInsight[] | undefined> {
   const url = new URL(`${GRAPH}/${igUserID}/media`);
-  url.searchParams.set("fields", "caption,like_count,comments_count,insights.metric(saved)");
+  const baseFields = "caption,like_count,comments_count";
+  const typedFields = `${baseFields},media_type,media_product_type`;
+  url.searchParams.set("fields", `${typedFields},insights.metric(saved)`);
   url.searchParams.set("limit", "10");
   url.searchParams.set("access_token", accessToken);
-  const rows = await fetchMediaRows(url, "caption,like_count,comments_count");
+  const rows = await fetchMediaRows(url, [typedFields, `${baseFields},insights.metric(saved)`, baseFields]);
   if (!rows) return undefined;
   const topPosts: PostInsight[] = [];
   for (const media of rows.slice(0, 10)) {
@@ -389,7 +392,7 @@ async function fetchLatestPosts(igUserID: string, accessToken: string): Promise<
     const likes = validCount(media.like_count) ? media.like_count : undefined;
     const comments = validCount(media.comments_count) ? media.comments_count : undefined;
     if (caption && (saves !== undefined || likes !== undefined || comments !== undefined)) {
-      topPosts.push({ caption, likes, comments, saves });
+      topPosts.push({ caption, postType: classifyPost(media), likes, comments, saves });
     }
   }
   topPosts.sort((a, b) => (b.saves ?? -1) - (a.saves ?? -1) ||
@@ -399,15 +402,25 @@ async function fetchLatestPosts(igUserID: string, accessToken: string): Promise<
 
 type MediaRow = {
   caption?: string;
+  media_type?: string;
+  media_product_type?: string;
   like_count?: number;
   comments_count?: number;
   insights?: { data?: Array<{ values?: Array<{ value?: number }> }> };
 };
 
-async function fetchMediaRows(url: URL, fallbackFields?: string): Promise<MediaRow[] | null> {
+function classifyPost(media: MediaRow): PostInsight["postType"] {
+  if (media.media_product_type === "REELS") return "reel";
+  if (media.media_type === "CAROUSEL_ALBUM") return "carousel";
+  if (media.media_type === "IMAGE") return "photo";
+  return undefined;
+}
+
+async function fetchMediaRows(url: URL, fallbackFields: string[] = []): Promise<MediaRow[] | null> {
   let res = await fetch(url);
-  if (res.status === 400 && fallbackFields) {
-    url.searchParams.set("fields", fallbackFields);
+  for (const fields of fallbackFields) {
+    if (res.status !== 400) break;
+    url.searchParams.set("fields", fields);
     res = await fetch(url);
   }
   if (!res.ok) return null;

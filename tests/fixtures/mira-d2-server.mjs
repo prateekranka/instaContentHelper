@@ -76,6 +76,13 @@ const e5Snapshots = [
   ] },
 ];
 
+const tf1PostTypes = [
+  { caption: 'A mango bowl in one minute', postType: 'reel', saves: 11, likes: 38 },
+  { caption: 'Four stretches for the morning', postType: 'carousel', saves: 9, likes: 21 },
+  { caption: 'Coffee after the walk', postType: 'photo', saves: 7, likes: 12 },
+  { caption: 'My walk before breakfast', saves: 4, comments: 0 },
+];
+
 function dailyNote(body, response) {
   if (body.action === 'start') {
     e5.starts.push(body.id);
@@ -344,6 +351,11 @@ async function handle(request, response) {
     if (e5.insights === 'legacy') {
       return json(response, { state: 'ready', source: 'api', metrics: [
         { id: 'followers', label: 'Followers', value: '1,212', delta: '+12 this week' },
+      ] });
+    }
+    if (e5.insights === 'post-types') {
+      return json(response, { state: 'ready', source: 'api', snapshots: [
+        e5Snapshots[0], { ...e5Snapshots[1], topPosts: tf1PostTypes },
       ] });
     }
     return json(response, { state: 'ready', source: 'api', snapshots: e5Snapshots });

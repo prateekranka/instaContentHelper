@@ -1,10 +1,8 @@
 import SwiftUI
 
-struct MiraHomeInsightsCards: View {
+struct MiraHomeProgressCard: View {
     let state: MiraHomeInsightsState
     let scope: MiraDailyNoteScope?
-    let canPick: Bool
-    let onPost: (MiraInsightPost) -> Void
 
     var body: some View {
         MiraFeedCard {
@@ -27,16 +25,32 @@ struct MiraHomeInsightsCards: View {
                 Text("Not enough data yet")
             }
         }
+    }
+}
+
+struct MiraHomeWhatWorkedCards: View {
+    let state: MiraHomeInsightsState
+    let scope: MiraDailyNoteScope?
+    let canPick: Bool
+    let onPost: (MiraInsightPost) -> Void
+
+    var body: some View {
         if case .ready(let owner, let data) = state, owner == scope, !data.posts.isEmpty {
             MiraSectionTitle(text: "What worked")
             ForEach(data.posts.indices, id: \.self) { index in
                 let post = data.posts[index]
                 MiraFeedCard {
+                    if let postType = post.postType {
+                        Text(postType.label)
+                            .font(.caption)
+                            .foregroundStyle(MiraTheme.secondaryInk)
+                            .accessibilityIdentifier("mira.home.whatWorked.type.\(index)")
+                    }
                     Text(post.caption).font(.headline)
                     ForEach(post.counts, id: \.label) { metric in
                         LabeledContent(metric.label, value: metric.value.formatted())
                     }
-                    Button(post.nextAction.title) { onPost(post) }
+                    Button(post.actionTitle) { onPost(post) }
                         .buttonStyle(MiraPrimaryStyle())
                         .disabled(!canPick)
                         .accessibilityIdentifier("mira.home.whatWorked.action.\(index)")

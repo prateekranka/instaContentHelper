@@ -36,7 +36,7 @@ enum MiraLocation: Equatable {
 }
 
 enum MiraMainTab: Hashable, CaseIterable {
-    case home, deals, myBrand
+    case home, myBrand, profile
 }
 
 struct MiraLocationHistory {
@@ -44,10 +44,12 @@ struct MiraLocationHistory {
     var paths: [MiraMainTab: [MiraLocation]] = [:]
     var screens: [MiraMainTab: [UUID: MiraProjectScreen]] = [:]
     var lastProject: UUID?
+    var dealsFocus: UUID?
 }
 
 enum MiraLocationEvent {
     case selectTab(MiraMainTab)
+    case openDeals
     case setPath(MiraMainTab, [MiraRoute])
     case open(MiraMainTab, [MiraRoute], remembering: MiraProjectScreen? = nil)
     case push(MiraLocation)
@@ -58,7 +60,7 @@ enum MiraLocationEvent {
 }
 
 enum MiraLocationState {
-    case home(MiraLocationHistory), deals(MiraLocationHistory), myBrand(MiraLocationHistory)
+    case home(MiraLocationHistory), myBrand(MiraLocationHistory), profile(MiraLocationHistory)
 
     init(document: MiraDocument) {
         let saved = document.restoredNavigation()
@@ -70,7 +72,9 @@ enum MiraLocationState {
             project.lastScreen.map { (project.id, $0) }
         }, uniquingKeysWith: { first, _ in first })
         var history = MiraLocationHistory(
-            savedTab: saved.tab, paths: paths, screens: [.myBrand: projects], lastProject: document.position.projectID)
+            savedTab: saved.tab == .deals ? .projects : saved.tab, paths: paths,
+            screens: [.myBrand: projects], lastProject: document.position.projectID,
+            dealsFocus: saved.tab == .deals ? UUID() : nil)
         for route in paths[.home, default: []] {
             if let project = document.projects.first(where: { $0.id == route.projectID }) {
                 let previous = history.screens[.home]?[project.id]
@@ -90,25 +94,31 @@ enum MiraLocationState {
     var tab: MiraMainTab {
         switch self {
         case .home: .home
-        case .deals: .deals
         case .myBrand: .myBrand
+        case .profile: .profile
         }
     }
 
     private var history: MiraLocationHistory {
         switch self {
-        case .home(let history), .deals(let history), .myBrand(let history): history
+        case .home(let history), .myBrand(let history), .profile(let history): history
         }
     }
 
     var savedTab: MiraTab { history.savedTab }
-    var current: MiraLocation? { history.paths[tab]?.last }
+    var current: MiraLocation? { showsDeals ? nil : history.paths[tab]?.last }
+    var dealsFocus: UUID? { history.dealsFocus }
+    private var showsDeals: Bool { tab == .myBrand && dealsFocus != nil }
     var lastProject: UUID? { history.lastProject }
     func rememberedScreen(_ id: UUID, in tab: MiraMainTab? = nil) -> MiraProjectScreen? {
         history.screens[tab ?? self.tab]?[id]
     }
 
     func path(_ tab: MiraMainTab) -> [MiraRoute] { history.paths[tab, default: []].map(\.route) }
+
+    func presentedPath(_ tab: MiraMainTab) -> [MiraRoute] {
+        tab == .myBrand && dealsFocus != nil ? [] : path(tab)
+    }
 
     var nextAction: MiraNextAction? {
         switch current {
@@ -126,9 +136,14 @@ enum MiraLocationState {
         switch event {
         case .selectTab(let tab):
             selected = tab
+        case .openDeals:
+            selected = .myBrand
+            history.dealsFocus = UUID()
         case .setPath(let tab, let path):
+            if tab == .myBrand { history.dealsFocus = nil }
             history.paths[tab] = path.map(MiraLocation.init)
         case .open(let tab, let path, let screen):
+            if tab == .myBrand { history.dealsFocus = nil }
             history.paths[tab] = path.map(MiraLocation.init)
             if let screen, let id = path.last?.projectID {
                 history.screens[tab, default: [:]][id] = screen
@@ -162,11 +177,11 @@ enum MiraLocationState {
         case .home:
             history.savedTab = .today
             return .home(history)
-        case .deals:
-            return .deals(history)
         case .myBrand:
             history.savedTab = .projects
             return .myBrand(history)
+        case .profile:
+            return .profile(history)
         }
     }
 }

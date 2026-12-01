@@ -3,10 +3,10 @@ import { expect, type App, type Locator, type Screen } from 'e2e';
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { e3Brief, e3Deliverables } from './fixtures/mira-deal-brief';
-import { answerBrandInterview, openLegacyIdeas, openPickedShotList, miraTabControl } from './mira-e2-support';
+import { answerBrandInterview, openLegacyIdeas, openPickedShotList, miraTabControl, miraReelRows, openMiraReelsList, switchMiraTab as tab } from './mira-e2-support';
 import {
-  backOut, closeKeyboard, dialogByText, dismissPopover, expectFieldValue, fieldValue,
-  scrollToControl, swipeMobileControl, tapMenuItem, tapVisibleControl, waitForMobileApp, waitForMobileApp,
+  backOut, closeKeyboard, dialogByText, dismissPopover, expectFieldValue, fieldValue, mobileScrollViews,
+  scrollToControl, swipeMobileControl, tapMenuItem, tapVisibleControl, waitForMobileApp,
 } from './mobile-support';
 import { launchArguments as e5LaunchArguments, passiveLaunchArguments as launchArguments } from '../e2e.mira.config';
 
@@ -87,16 +87,10 @@ async function launch(app: App, screen: Screen, device: Device) {
   await waitForNavigation(screen);
 }
 
-async function tab(screen: Screen, name: string) {
-  const tabs = screen.getByRole('tablist', 'Tab Bar', { exact: true });
-  if (!await tabs.isVisible()) await backOut(screen);
-  await (await miraTabControl(screen, name)).tap();
-}
-
 async function root(screen: Screen, name: string) {
   await tab(screen, name);
   await backOut(screen);
-  await expect(button(screen, 'Profile')).toBeVisible();
+  await expect(await miraTabControl(screen, 'Profile')).toBeVisible();
 }
 
 async function menu(screen: Screen, name: string) {
@@ -106,11 +100,8 @@ async function menu(screen: Screen, name: string) {
 
 async function openProject(screen: Screen, title: string) {
   await root(screen, 'My Brand');
-  const archived = screen.getByText('Show archived projects', { exact: true });
-  if (!await archived.count()) await tapVisibleControl(screen, screen.getByText('All Reels', { exact: true }).first());
-  const row = screen.getByRole('button', { visible: true }).filter({ hasText: title }).first();
-  if (await row.count()) await tapVisibleControl(screen, row);
-  else await tapVisibleControl(screen, screen.getByText(title, { exact: true }).first());
+  await openMiraReelsList(screen);
+  await tapVisibleControl(screen, miraReelRows(screen).filter({ hasText: title }));
 }
 
 function todayTitle() {
@@ -142,7 +133,8 @@ async function waitForOutput(screen: Screen, output: Locator, message: string, l
 
 async function todayKeyboard(app: App, screen: Screen, device: Device) {
   const field = screen.getByRole('textbox', 'What can you film today?', { exact: true });
-  const ideaCard = screen.getByRole('scroll-view').filter({ has: field });
+  await scrollToControl(screen, field, 'either');
+  const ideaCard = (await mobileScrollViews(screen)).filter({ has: field }).first();
   const restingMake = ideaCard.getByRole('button', "Make today's Reel", { exact: true });
   const pinnedMake = screen.getByTestId('mira.today.make');
   await expect(field).toHaveCount(1);
@@ -199,7 +191,7 @@ test('1 Today keyboard only keeps the request and the Make button reachable', { 
   const verification = await dialogByText(screen, /Apple.Account Verification/);
   if (await verification.isVisible()) await verification.getByRole('button', 'Not Now', { exact: true }).tap();
   await tab(screen, 'Home');
-  await expect(screen.getByTestId('mira.fixture.profile')).toBeVisible();
+  await expect(await miraTabControl(screen, 'Profile')).toBeVisible();
   await todayKeyboard(app, screen, device);
 });
 
@@ -214,7 +206,7 @@ test('E1 live Home makes ideas and opens Words and the one-page shot list', {
   let started = prior?.at ? Date.parse(prior.at) : Date.now();
   if (!prior) {
     await checkHomeInsights(app, screen);
-    const idea = screen.getByText('Nothing planned today. Want an idea?', { exact: true });
+    const idea = screen.getByText('Nothing planned today Want an idea?', { exact: true });
     if (await idea.count()) {
       await fit(screen, idea, 'up');
       await root(screen, 'Home');
@@ -381,11 +373,11 @@ test('3 S1 B1–B3 gate the shot list, open filming and Continue', { tags: ['@ho
   await launch(app, screen, device);
   const currentShot = text(screen, /^Shot \d+ of \d+$/);
   if (await screen.getByTestId('mira.delivery.showCaption').isVisible()) await back(screen).tap();
-  const resume = screen.getByTestId('mira.today.continue');
+  const homeCard = screen.getByRole('listitem').filter({ has: screen.getByText(title, { exact: true }) });
+  const resume = homeCard.getByTestId('mira.today.continue');
   if (!await currentShot.isVisible()) {
     await root(screen, 'Home');
     await fit(screen, resume);
-    expect(await resume.textContent()).toContain(title);
     await tapVisibleControl(screen, resume);
   }
   if (await approve(screen).count()) {
@@ -399,13 +391,16 @@ test('3 S1 B1–B3 gate the shot list, open filming and Continue', { tags: ['@ho
     && !await button(screen, 'Plan options').count()) await selectShots(screen);
   await menu(screen, 'Plan options');
   await button(screen, 'Undo last content change').tap();
-  await tab(screen, 'Home');
-  await expect(screen.getByTestId('mira.approveFirst.message')).toBeVisible();
+  await root(screen, 'Home');
+  await tapVisibleControl(screen, resume);
+  await expect(approve(screen)).toBeVisible();
   await expect(button(screen, 'Mark filmed')).not.toBeVisible();
   await expect(text(screen, /^Shot \d+ of \d+$/)).not.toBeVisible();
   await app.screenshot('b2-filming-closed');
 
-  await tab(screen, 'My Brand');
+  await openProject(screen, title);
+  if (await approve(screen).isVisible()) await back(screen).tap();
+  await selectShots(screen);
   const shotGate = screen.getByTestId('mira.shots.approve');
   await fit(screen, shotGate, 'up');
   await expect(filming).not.toBeVisible();
@@ -414,7 +409,6 @@ test('3 S1 B1–B3 gate the shot list, open filming and Continue', { tags: ['@ho
   await fit(screen, approve(screen));
   await root(screen, 'Home');
   await fit(screen, resume);
-  expect(await resume.textContent()).toContain(title);
   await expect(text(screen, 'Approve your words')).toBeVisible();
   await expect(text(screen, 'Start filming')).not.toBeVisible();
   await app.screenshot('b3-continue-approval');
@@ -423,7 +417,6 @@ test('3 S1 B1–B3 gate the shot list, open filming and Continue', { tags: ['@ho
   await expect(text(screen, /^Shot \d+ of \d+$/)).toBeVisible();
   await root(screen, 'Home');
   await fit(screen, resume);
-  expect(await resume.textContent()).toContain(title);
   await expect(text(screen, 'Continue filming')).toBeVisible();
   await app.screenshot('b3-continue-filming');
 });
@@ -487,7 +480,7 @@ test('4 Make it simpler returns one live revision', { tags: ['@home', '@reel', '
 
 async function startStepByStep(screen: Screen) {
   await root(screen, 'My Brand');
-  await button(screen, 'Profile').tap();
+  await tab(screen, 'Profile');
   await tapVisibleControl(screen, screen.getByTestId('mira.profile.stepByStep'));
   await expect(text(screen, 'Choosing an idea')).toBeVisible();
 }
@@ -577,23 +570,28 @@ test('5 Projects Plan step by step makes a live filming plan', { tags: ['@brand'
   const lastDetail = screen.getByText('More filming details', { exact: true }).last();
   await fit(screen, lastDetail);
   const detailBox = await lastDetail.boundingBox();
-  const tabBar = screen.getByRole('tablist', 'Tab Bar', { exact: true });
-  const tabBox = await tabBar.boundingBox();
-  expect(detailBox!.y + detailBox!.height).toBeLessThanOrEqual(tabBox!.y - 8);
+  const viewport = (await mobileScrollViews(screen)).first();
+  const viewportBox = await viewport.boundingBox();
+  expect(detailBox.y + detailBox.height).toBeLessThanOrEqual(viewportBox.y + viewportBox.height);
+  await expect(screen.getByRole('tablist', 'Tab Bar', { exact: true, visible: true })).toHaveCount(0);
   await app.screenshot('step-by-step-first-shot-after-relaunch');
   await fit(screen, projectName, 'up');
   await expectFieldValue(projectName, title);
 });
 
-test('Keyboard Profile closes with Done without editing the saved name', { tags: ['@consent', '@phone-smoke', '@phone-only'] }, async ({ app, screen, device }) => {
+test('Profile can leave the keyboard and switch tabs without editing the saved name', { tags: ['@consent', '@phone-smoke', '@phone-only'] }, async ({ app, screen, device }) => {
   await launch(app, screen, device);
   await root(screen, 'Home');
-  await button(screen, 'Profile').tap();
+  await tab(screen, 'Profile');
   const field = screen.getByRole('textbox', 'Your name', { exact: true });
   await fit(screen, field);
   const value = await fieldValue(field);
   await field.tap();
   await closeWithDone(app, screen, field, value, 'profile-name-keyboard');
+  await tab(screen, 'Home');
+  await tab(screen, 'Profile');
+  await scrollToControl(screen, field, 'either');
+  await expectFieldValue(field, value);
 });
 
 test('Keyboard manual idea closes with Done and keeps the title', { tags: ['@brand', '@reel', '@phone-only'] }, async ({ app, screen, device }) => {
@@ -611,7 +609,7 @@ test('Keyboard manual idea closes with Done and keeps the title', { tags: ['@bra
 test('6 Profile changes Look from Dark to Light and shows Problem reports', { tags: ['@consent', '@phone-only'] }, async ({ app, screen, device }) => {
   await launch(app, screen, device);
   await root(screen, 'Home');
-  await button(screen, 'Profile').tap();
+  await tab(screen, 'Profile');
   const look = screen.getByTestId('mira.profile.look');
   await expect(look).toBeVisible();
   for (const appearance of ['Dark', 'Light']) {
@@ -627,15 +625,13 @@ test('6 Profile changes Look from Dark to Light and shows Problem reports', { ta
 });
 
 
-test('S2 saved live plan scrolls the final shot above the tab bar', { tags: ['@brand', '@shots', '@reel', '@phone-only'] }, async ({ app, screen, device }) => {
+test('S2 saved live plan scrolls the final shot fully into view', { tags: ['@brand', '@shots', '@reel', '@phone-only'] }, async ({ app, screen, device }) => {
   const title = recorded().findLast(entry => entry.action === 'selected step-by-step project')?.title;
   test.skip(!title, 'The live step-by-step project is required.');
   await launch(app, screen, device);
   await root(screen, 'My Brand');
-  const allReels = screen.getByText('All Reels', { exact: true }).first();
-  if (!await screen.getByText('Show archived projects', { exact: true }).count()) await tapVisibleControl(screen, allReels);
-  const savedPlan = screen.getByRole('button').filter({ hasText: title! })
-    .filter({ hasText: /Start filming|Continue filming/ }).first();
+  await openMiraReelsList(screen);
+  const savedPlan = miraReelRows(screen).filter({ hasText: title! });
   await tapVisibleControl(screen, savedPlan);
   if (await text(screen, /^Shot \d+ of \d+$/).isVisible()) await back(screen).tap();
   await selectShots(screen);
@@ -646,8 +642,8 @@ test('S2 saved live plan scrolls the final shot above the tab bar', { tags: ['@b
   await fit(screen, screen.getByText(`Shot ${shotCount}`, { exact: true }));
 
   const list = screen.getByRole('scroll-view', { visible: true }).first();
-  const tabs = await screen.getByRole('tablist', 'Tab Bar', { exact: true }).boundingBox();
-  expect(tabs).not.toBeNull();
+  const listBox = await list.boundingBox();
+  await expect(screen.getByRole('tablist', 'Tab Bar', { exact: true, visible: true })).toHaveCount(0);
   const swipe = () => swipeMobileControl(list, 'down');
   for (let step = 0; step < 4; step += 1) await swipe();
   const detail = screen.getByText('More filming details', { exact: true, visible: true }).last();
@@ -659,8 +655,8 @@ test('S2 saved live plan scrolls the final shot above the tab bar', { tags: ['@b
   const settledBottom = await bottom();
   await swipe();
   await expect.poll(bottom).toBeCloseTo(settledBottom, 0);
-  expect(settledBottom).toBeLessThanOrEqual(tabs!.y - 8);
-  await app.screenshot('final-shot-above-tab-bar');
+  expect(settledBottom).toBeLessThanOrEqual(listBox.y + listBox.height);
+  await app.screenshot('final-shot-fully-visible');
 
   await launch(app, screen, device);
   const start = button(screen, /^(Start|Continue) filming$/);
@@ -675,17 +671,18 @@ test('S2 saved live plan scrolls the final shot above the tab bar', { tags: ['@b
   const footer = text(screen, 'Mira does not record or analyse footage. Filmed is progress you report yourself.');
   await fit(screen, footer);
   const footerBox = await footer.boundingBox();
-  const filmingTabs = await screen.getByRole('tablist', 'Tab Bar', { exact: true }).boundingBox();
-  expect(footerBox!.y + footerBox!.height).toBeLessThanOrEqual(filmingTabs!.y - 8);
+  const filmingListBox = await (await mobileScrollViews(screen)).first().boundingBox();
+  expect(footerBox.y + footerBox.height).toBeLessThanOrEqual(filmingListBox.y + filmingListBox.height);
+  await expect(screen.getByRole('tablist', 'Tab Bar', { exact: true, visible: true })).toHaveCount(0);
   await app.screenshot('filming-bottom-after-relaunch');
 });
 
-test('S2 Projects list scrolls its final row above the tab bar', { tags: ['@brand', '@reel', '@phone-only'] }, async ({ app, screen, device }) => {
+test('S2 All Reels scrolls its final row fully into view', { tags: ['@brand', '@reel', '@phone-only'] }, async ({ app, screen, device }) => {
   await launch(app, screen, device);
   await root(screen, 'My Brand');
-  const list = screen.getByRole('scroll-view', { visible: true }).first();
-  const tabs = await screen.getByRole('tablist', 'Tab Bar', { exact: true }).boundingBox();
-  expect(tabs).not.toBeNull();
+  await openMiraReelsList(screen);
+  const list = (await mobileScrollViews(screen)).first();
+  const listBox = await list.boundingBox();
   const swipe = () => swipeMobileControl(list, 'down');
   const lastDelete = screen.getByRole('button', 'Delete', { exact: true, visible: true }).last();
   const rowPosition = async () => {
@@ -696,8 +693,8 @@ test('S2 Projects list scrolls its final row above the tab bar', { tags: ['@bran
   const settledPosition = await rowPosition();
   await swipe();
   await expect.poll(rowPosition).toBeCloseTo(settledPosition, 0);
-  expect(settledPosition).toBeLessThanOrEqual(tabs!.y - 8);
-  await app.screenshot('projects-final-row-above-tab-bar');
+  expect(settledPosition).toBeLessThanOrEqual(listBox.y + listBox.height);
+  await app.screenshot('all-reels-final-row');
 });
 
 test('Astra live smoke opens filming from approved Today words within three requests', { tags: ['@home', '@words', '@shots', '@reel', '@phone-only'] }, async ({ app, screen, device }) => {
@@ -838,30 +835,34 @@ test('E3 live brief reads, confirms and opens the deal from Home', {
 }, async ({ app, screen, device }) => {
   test.skip(process.env.MIRA_E2E_E3_LIVE !== '1', 'Enable only after the Keep checks and signed install.');
   await launch(app, screen, device);
-  await root(screen, 'Deals');
+  const draft = screen.getByRole('textbox', 'Brand brief', { exact: true });
+  if (!await draft.count()) await root(screen, 'My Brand');
 
   const review = button(screen, 'Looks right');
-  if (!await review.count() && !await e3DealLink(screen).count()) {
-    const reconnect = button(screen, 'Reconnect');
-    if (await reconnect.count()) {
-      expect(recorded().some(entry => entry.action === 'dealBrief')).toBe(true);
-      await tapVisibleControl(screen, reconnect);
-    } else {
-      const paste = button(screen, 'Paste a brief');
-      if (await paste.count()) await tapVisibleControl(screen, paste);
-      const draft = screen.getByRole('textbox', 'Brand brief', { exact: true });
-      const current = (await draft.inputValue()) ?? '';
-      expect(current === '' || current === e3Brief).toBe(true);
-      if (current !== e3Brief) {
-        await device.setClipboard(e3Brief);
-        await tapVisibleControl(screen, screen.getByTestId('mira.deals.paste'));
-      }
-      await expectFieldValue(draft, e3Brief);
-      await app.screenshot('e3-live-pasted');
-      const read = screen.getByRole('button', 'Read this brief', { exact: true, visible: true });
-      await e3Request('dealBrief', () => tapVisibleControl(screen, read));
+  if (!await e3DealLink(screen).count()) {
+    if (!await draft.count()) {
+      const editor = button(screen, /^(Read a brief with Mira|Continue brief)$/);
+      await tapVisibleControl(screen, editor);
     }
-    await expect(review).toBeAttached({ timeout });
+    if (!await review.count()) {
+      const reconnect = button(screen, 'Reconnect');
+      if (await reconnect.count()) {
+        expect(recorded().some(entry => entry.action === 'dealBrief')).toBe(true);
+        await tapVisibleControl(screen, reconnect);
+      } else {
+        const current = (await draft.inputValue()) ?? '';
+        expect(current === '' || current === e3Brief).toBe(true);
+        if (current !== e3Brief) {
+          await device.setClipboard(e3Brief);
+          await tapVisibleControl(screen, screen.getByTestId('mira.deals.paste'));
+        }
+        await expectFieldValue(draft, e3Brief);
+        await app.screenshot('e3-live-pasted');
+        const read = screen.getByRole('button', 'Read this brief', { exact: true, visible: true });
+        await e3Request('dealBrief', () => tapVisibleControl(screen, read));
+      }
+      await expect(review).toBeAttached({ timeout });
+    }
   }
   if (await review.count()) {
     await expect(screen.getByText('₹25,000 + GST', { exact: true })).toBeAttached();
@@ -1056,7 +1057,7 @@ test('Smoke Keep preserves AI permission and the connected Instagram account', {
   if (await verification.count()) await verification.getByRole('button', 'Not Now', { exact: true }).tap();
   await waitForNavigation(screen);
   await root(screen, 'Home');
-  await button(screen, 'Profile').tap();
+  await tab(screen, 'Profile');
   const status = screen.getByText(/^(Allowed|Not decided yet|Not allowed yet|Review needed|Connect account)$/);
   await scrollToControl(screen, status);
   await expect(screen.getByText('Allowed', { exact: true, visible: true })).toHaveCount(1);
@@ -1083,15 +1084,11 @@ test('Smoke opens and cancels the share sheet for a saved Reel', {
 }, async ({ app, screen, device }) => {
   await launch(app, screen, device);
   await root(screen, 'My Brand');
-  const archived = screen.getByText('Show archived projects', { exact: true });
-  if (!await archived.count()) {
-    const library = button(screen, 'All Reels');
-    await expect(library).toHaveCount(1);
-    await tapVisibleControl(screen, library);
-  }
+  await openMiraReelsList(screen);
   const title = process.env.MIRA_E2E_PHONE_REEL?.trim();
-  const plans = button(screen, /, (Planning shots · Make your shot list|Ready to film · Review your filming plan)$/);
-  const reel = title ? screen.getByRole('button').filter({ has: screen.getByText(title, { exact: true }) }) : plans.first();
+  const rows = miraReelRows(screen);
+  const plans = rows.filter({ hasText: /Planning shots · Make your shot list|Ready to film · Review your filming plan/ });
+  const reel = title ? rows.filter({ hasText: title }) : plans.first();
   await scrollToControl(screen, reel);
   await expect(reel).toHaveCount(1);
   await expect(reel).toBeVisible();
@@ -1126,7 +1123,7 @@ test('Smoke opens and cancels Photos and joins sample clips in the E4 fixture', 
     launchArguments: ['-AppleLanguages', '(en)', '-AppleLocale', 'en_US', '-MCO_APPEARANCE', 'light',
       '-MCO_FORCE_FIXTURE_UI', '1', '-MCO_QA_SESSION', session!, '-MCO_QA_E4', '1'],
   });
-  await expect(screen.getByTestId('mira.fixture.profile')).toBeVisible({ timeout: 45_000 });
+  await expect(await miraTabControl(screen, 'Profile')).toBeVisible({ timeout: 45_000 });
   await tapVisibleControl(screen, screen.getByTestId('mira.today.continue'));
   const add = screen.getByTestId('mira.delivery.add');
   await tapVisibleControl(screen, add);

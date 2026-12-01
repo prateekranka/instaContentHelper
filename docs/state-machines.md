@@ -256,25 +256,33 @@ stateDiagram-v2
     [*] --> savedTab
     state savedTab <<choice>>
     savedTab --> home: saved Today
-    savedTab --> myBrand: saved Projects
-    home --> myBrand: select or open My Brand
-    myBrand --> home: select or open Home
-    home --> deals: select Deals
-    myBrand --> deals: select Deals
-    deals --> home: select or open Home
-    deals --> myBrand: select or open My Brand
+    savedTab --> myBrand: saved Projects or legacy Deals
+    home --> myBrand: select My Brand or open Deals
+    myBrand --> home: select Home
+    home --> profile: select Profile
+    myBrand --> profile: select Profile
+    profile --> home: select Home
+    profile --> myBrand: select My Brand or open Deals
 ```
 
-All tabs accept `selectTab`, `open`, `setPath`, `push`, `showWords`, `showPlan`, `remember`, and `remove`.
-Only selection and open change the active tab. Each tab keeps its own remembered section for each Reel while the app runs.
-Show Plan opens the editor at Shots in the current tab. Show Words replaces trailing filming or Done destinations. Remove clears the Reel from all tab paths and section histories.
-Home and My Brand use the existing `today` and `projects` saved paths and tab values. Restore My Brand's per-Reel sections and read Home's saved routes first. Then apply the saved position to its Reel in the saved tab. This lets an editor route reopen at Shots even if Words is earlier in the path. A concrete destination such as filming still selects its own screen. The Reel keeps its approved words, filmed marks, and shot index. Deals restores the last selected saved tab on relaunch. [Navigation restore model](../specs/tla/MiraLocation.tla)
+Selecting or opening a tab changes the active tab
+Home and My Brand keep separate Reel paths and remembered sections
+Show Plan opens the Reel editor at Shots
+Show Words replaces trailing filming or Done destinations
+Remove clears the Reel from all saved paths and section histories
+
+Home and My Brand use the existing `today` and `projects` saved paths and tab values
+Profile keeps the last saved Reel tab and paths
+Legacy `deals` opens the Deals section of My Brand and keeps the saved Reel paths
+A shared brief or Home deal action opens the same section without discarding the saved My Brand path
+When a Reel path restores, Mira applies the saved section to that Reel
+A concrete destination such as filming still opens at its own screen
 
 | State | Allowed events | Next state | Next step |
 | --- | --- | --- | --- |
-| `home` | Select or open a tab. Update path or history. | Selected tab or `home` | Use the current destination |
-| `deals` | Select or open a tab. Update path or history. | Selected tab or `deals` | Share a brand brief to Mira |
-| `myBrand` | Select or open a tab. Update path or history. | Selected tab or `myBrand` | All Reels |
+| `home` | Select or open a tab, update path or history | Selected tab or `home` | Use the current destination |
+| `myBrand` | Select or open a tab, update path or history | Selected tab or `myBrand` | Open Deals or All Reels |
+| `profile` | Select Home or My Brand | Selected tab | Save profile changes on edit and on exit |
 
 ### `MiraLocation`
 
@@ -313,9 +321,12 @@ stateDiagram-v2
     workChanged --> continuing: unfinished Reels, with or without deals
 ```
 
-The store projects the feed from the library and the last opened Reel. It excludes archived and empty projects. A filmed Reel stays in Home until the creator confirms posting and, for a linked deal, confirms the brand note.
-The most recently opened unfinished Reel appears first. The other Reels use their last update time.
-Home includes confirmed, unpaid deals. Deals with dates appear in deadline order. Deals without dates follow them. The Deals tab keeps all confirmed deals. A pick in progress or ready appears on Home with these cards.
+The store reads the library and excludes archived and empty projects
+A filmed Reel stays in Home until the creator confirms posting and any linked brand note
+Home shows the three most recently updated unfinished Reels and offers the full list when there are more than three
+Confirmed, unpaid deals with dates use deadline order
+Deals without dates follow them
+My Brand keeps all confirmed deals
 
 | State | Allowed events | Next state | Next step |
 | --- | --- | --- | --- |

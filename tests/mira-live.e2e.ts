@@ -1,5 +1,6 @@
 import { test } from '@e2e-dev/mobile';
 import { expect } from 'e2e';
+import { switchMiraTab } from './mira-e2-support';
 import { scrollToControl, tapVisibleControl } from './mobile-support';
 
 test('One live Make today’s Reel request returns three cards', { tags: ['@home', '@d2', '@shots', '@phone-only'] }, async ({ app, screen, device }) => {
@@ -12,12 +13,7 @@ test('One live Make today’s Reel request returns three cards', { tags: ['@home
     test.skip('live: needs Bobby to sign in');
   }
 
-  const today = screen.getByRole('tablist', 'Tab Bar', { exact: true })
-    .getByRole('button', 'Today', { exact: true });
-  await today.tap();
-  const back = screen.getByTestId('BackButton');
-  for (let step = 0; step < 4 && await back.isVisible(); step += 1) await back.tap();
-  await screen.getByRole('button', 'Profile', { exact: true }).tap();
+  await switchMiraTab(screen, 'Profile');
 
   const account = screen.getByText(/^(Account connected|Connect account)$/);
   await scrollToControl(screen, account);
@@ -30,8 +26,9 @@ test('One live Make today’s Reel request returns three cards', { tags: ['@home
   }
 
   await app.screenshot('live-account-connected');
-  await screen.getByRole('button', 'Done', { exact: true }).tap();
+  await switchMiraTab(screen, 'Home');
   const make = screen.getByTestId('mira.today.make');
+  await scrollToControl(screen, make);
   await expect(make).toBeVisible();
   await app.screenshot('live-before-request');
   const deadline = Date.now() + 240_000;
@@ -39,7 +36,7 @@ test('One live Make today’s Reel request returns three cards', { tags: ['@home
   await app.screenshot('live-request-submitted');
 
   const permission = screen.getByText(
-    /^(AI (data )?permission|Use AI to write your ideas\?)$|^Allow AI to write ideas first\./,
+    /^(AI (data )?permission|Use AI to write your ideas\?)$|^Allow AI to write ideas first\b/,
     { visible: true },
   );
   const cardStates = screen.getByRole('button', /^Idea [1-3] of 3, /);

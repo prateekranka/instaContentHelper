@@ -3,60 +3,85 @@ import SwiftUI
 struct MiraDealsView: View {
     let store: MiraStore
     let sharedBriefWaiting: Bool
+    let onPaste: () -> Void
+    let onEditBrief: () -> Void
+    let onOpen: (UUID) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            MiraSectionTitle(text: "Deals")
+                .accessibilityIdentifier("mira.brand.deals")
+                .id("mira.brand.deals")
+            if sharedBriefWaiting {
+                Text("A shared brief is waiting\nFinish this brief to open the next one")
+                    .font(.subheadline).foregroundStyle(MiraTheme.secondaryInk)
+            }
+            if store.deals.isEmpty {
+                Text("Share a brand brief to Mira").font(.headline)
+                Text("Share text or a PDF to Mira, or paste the brief here")
+            }
+            Button("Paste a brand brief", action: onPaste)
+                .buttonStyle(MiraPrimaryStyle())
+                .accessibilityIdentifier("mira.deals.compose")
+            Button(store.dealBriefState.record == nil ? "Read a brief with Mira" : "Continue brief", action: onEditBrief)
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+            ForEach(store.deals) { deal in
+                MiraDealSummary(deal: deal) { onOpen(deal.id) }
+            }
+        }
+    }
+}
+
+struct MiraDealBriefView: View {
+    let store: MiraStore
     let needsConsent: Bool
     let onRead: () -> Void
     let onReviewConsent: () -> Void
     let onConfirm: () -> Void
-    let onOpen: (UUID) -> Void
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         MiraPage {
-            if sharedBriefWaiting {
-                Text("A shared brief is waiting. Finish this brief to open the next one.")
-                    .font(.subheadline).foregroundStyle(MiraTheme.secondaryInk)
-            }
             switch store.dealBriefState {
             case .empty:
-                if store.deals.isEmpty {
-                    MiraSectionTitle(text: "Share a brand brief to Mira")
-                    Text("Share text or a PDF to Mira, or paste the brief here.")
-                }
-                Button(store.dealBriefState.nextAction.title) { store.beginDealBrief() }
-                    .buttonStyle(MiraPrimaryStyle())
+                EmptyView()
             case .editing(let draft), .failed(let draft):
                 editor(draft)
             case .reading:
                 ProgressView("Reading your brief…")
             case .reconnect(let draft):
-                Text(draft.issue ?? "Reconnect to check this brief.")
+                Text(draft.issue ?? "Reconnect to check this brief")
                 Button(store.dealBriefState.nextAction.title, action: onRead)
                     .buttonStyle(MiraPrimaryStyle())
             case .reviewing:
-                if let card = store.proposedDeal {
-                    switch card {
-                    case .reviewing(let draft, let terms):
-                        Text("Check these details against your brief.")
-                        MiraDealTermsView(terms: terms, source: draft.text)
-                        Button(card.nextAction.title, action: onConfirm)
-                            .buttonStyle(MiraPrimaryStyle())
-                        Button("Edit brief") { store.editDealBrief(draft.text) }.buttonStyle(.bordered)
-                    case .saved:
-                        EmptyView()
-                    }
+                if case .reviewing(let draft, let terms) = store.proposedDeal {
+                    Text("Check these details against your brief")
+                    MiraDealTermsView(terms: terms, source: draft.text)
+                    Button(MiraDealCardState.reviewing(draft, terms).nextAction.title, action: onConfirm)
+                        .buttonStyle(MiraPrimaryStyle())
+                    Button("Edit brief") { store.editDealBrief(draft.text) }.buttonStyle(.bordered)
                 }
             }
             if needsConsent {
                 Button(MiraNextAction.reviewAIConsent.title, action: onReviewConsent)
                     .buttonStyle(.bordered)
             }
-            ForEach(store.deals) { deal in
-                MiraDealSummary(deal: deal) { onOpen(deal.id) }
-            }
         }.miraBottomAction(whileEditing: true) {
             switch store.dealBriefState {
             case .editing(let draft), .failed(let draft): readButton(draft)
             default: EmptyView()
             }
+        }
+        .navigationTitle("Brand brief")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+        .alert("Mira", isPresented: Binding(
+            get: { store.library.alert != nil }, set: { if !$0 { store.dismissError() } }
+        )) {
+            Button("OK") { store.dismissError() }
+        } message: {
+            Text(store.library.alert ?? "")
         }
     }
 
@@ -71,7 +96,7 @@ struct MiraDealsView: View {
             .labelStyle(.titleOnly)
             .accessibilityIdentifier("mira.deals.paste")
             if draft.text.utf16.count > 12_000 {
-                Text("Shorten the brief to 12,000 characters or fewer.")
+                Text("Shorten the brief to 12,000 characters or fewer")
             }
             if let issue = draft.issue { Text(issue) }
             MiraInlineAction { readButton(draft) }

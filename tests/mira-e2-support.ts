@@ -1,5 +1,5 @@
 import { expect, type App, type Locator, type Screen } from 'e2e';
-import { closeKeyboard, scrollToControl, tapVisibleControl } from './mobile-support';
+import { backOut, closeKeyboard, scrollToControl, tapVisibleControl } from './mobile-support';
 
 const questionLabels = [
   'What do you post about?',
@@ -83,7 +83,7 @@ export async function answerBrandInterview(
 }
 
 export async function openLegacyIdeas(screen: Screen) {
-  await screen.getByRole('button', 'Profile', { exact: true }).tap();
+  await switchMiraTab(screen, 'Profile');
   await tapVisibleControl(screen, screen.getByTestId('mira.profile.stepByStep'));
   await screen.getByTestId('mira.project.compareIdeas').tap();
   await expect(screen.getByTestId('mira.today.make')).toBeVisible();
@@ -109,4 +109,32 @@ export async function miraTabControl(screen: Screen, name: string) {
   const button = tabs.getByRole('button', name, { exact: true });
   await expect.poll(async () => await tab.count() + await button.count()).toBe(1);
   return await tab.count() === 1 ? tab : button;
+}
+
+export const miraReelRows = (screen: Screen) => screen.getByTestId(/^mira\.reels\.row\./);
+
+export async function openMiraReelsList(screen: Screen) {
+  const archived = screen.getByTestId('mira.reels.archived');
+  if (!await archived.count()) {
+    await tapVisibleControl(screen, screen.getByRole('button', 'All Reels', { exact: true }));
+  }
+  await expect(archived).toHaveCount(1);
+}
+
+async function closeMiraReelsList(screen: Screen) {
+  const archived = screen.getByTestId('mira.reels.archived');
+  if (!await archived.count()) return;
+  await screen.getByRole('button', 'Close', { exact: true, visible: true }).tap();
+  await expect(archived).not.toBeAttached();
+}
+
+export async function switchMiraTab(screen: Screen, name: string) {
+  await closeMiraReelsList(screen);
+  const tabs = screen.getByRole('tablist', 'Tab Bar', { exact: true, visible: true });
+  const back = screen.getByTestId('BackButton', { visible: true });
+  await expect.poll(async () => await tabs.isVisible() || await back.isVisible()).toBe(true);
+  if (!await tabs.isVisible()) await backOut(screen);
+  const tab = await miraTabControl(screen, name);
+  await expect(tab).toHaveCount(1);
+  await tab.tap();
 }

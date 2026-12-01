@@ -3,7 +3,7 @@ import Observation
 
 struct AIConsentRequired: LocalizedError {
     var errorDescription: String? {
-        "Allow AI to write ideas first. You can also allow this later in Profile → Review AI data permission."
+        "Allow AI to write ideas first\nYou can also allow this later in Profile → Review AI data permission"
     }
 }
 
@@ -59,10 +59,16 @@ final class MiraStore {
         return true
     }
 
-    func load() async {
+    func load(fixture: MiraDocument? = nil) async {
         guard transitionLibrary(.open) else { return }
         do {
             document = try await repository.load()
+            #if DEBUG
+            if document == MiraDocument(), let fixture {
+                try await repository.save(fixture)
+                document = try await repository.load()
+            }
+            #endif
             sendBrandDocument(.read(document.brandDoc))
             location = MiraLocationState(document: document)
             transitionLibrary(.opened)
@@ -129,7 +135,7 @@ final class MiraStore {
     func navigate(_ event: MiraLocationEvent) {
         switch event {
         case .selectTab(let tab) where tab == location.tab: return
-        case .setPath(let tab, let path) where path == location.path(tab): return
+        case .setPath(let tab, let path) where path == location.presentedPath(tab): return
         default: break
         }
         location = location.handle(event)
@@ -155,7 +161,7 @@ final class MiraStore {
     }
 
     var homeFeed: MiraHomeFeed {
-        MiraHomeFeed.empty.handle(.workChanged(document.projects, resume: location.lastProject, deals: deals))
+        MiraHomeFeed.empty.handle(.workChanged(document.projects, deals: deals))
     }
 
     func continueReel(_ id: UUID) {
@@ -331,11 +337,16 @@ final class MiraStore {
             $0.updatedAt = Date()
         }
     }
-    func toggleArchive(_ id: UUID) {
-        update(id) {
-            $0.archived.toggle()
-            $0.updatedAt = Date()
+    @discardableResult
+    func setArchived(_ ids: [UUID], to archived: Bool) -> [UUID] {
+        let selected = Set(ids)
+        let indices = document.projects.indices.filter {
+            selected.contains(document.projects[$0].id) && document.projects[$0].archived != archived
         }
+        guard !indices.isEmpty else { return [] }
+        for index in indices { document.projects[index].archived = archived }
+        save()
+        return indices.map { document.projects[$0].id }
     }
     func chooseIdea(_ id: UUID, ideaID: UUID) {
         guard let idea = project(id)?.ideas.first(where: { $0.id == ideaID }) else { return }

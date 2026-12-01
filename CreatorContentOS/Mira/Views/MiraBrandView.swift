@@ -207,3 +207,292 @@ private struct MiraBrandQuestion: View {
         }
     }
 }
+
+@Observable @MainActor
+final class MiraReelActionState {
+    struct ArchiveNotice: Identifiable {
+        let id = UUID()
+        let reels: [UUID]
+    }
+
+    var deletion: [UUID]?
+    var isDeleting = false
+    var notice: ArchiveNotice?
+
+    func requestDeletion(_ reels: [UUID]) {
+        guard !isDeleting, !reels.isEmpty else { return }
+        deletion = reels
+    }
+
+    func setArchived(_ reels: [UUID], to archived: Bool, store: MiraStore) {
+        guard !isDeleting else { return }
+        let changed = store.setArchived(reels, to: archived)
+        if archived, !changed.isEmpty {
+            notice = ArchiveNotice(reels: changed)
+        }
+    }
+
+    func undoArchive(store: MiraStore) {
+        guard !isDeleting, let notice else { return }
+        _ = store.setArchived(notice.reels, to: false)
+        self.notice = nil
+    }
+}
+
+extension View {
+    func miraReelActions(
+        id: UUID, archived: Bool, store: MiraStore, actions: MiraReelActionState
+    ) -> some View {
+        let archiveTitle = archived ? "Unarchive" : "Archive"
+        let archiveIcon = archived ? "tray.and.arrow.up" : "archivebox"
+        let changeArchive = { actions.setArchived([id], to: !archived, store: store) }
+        let requestDeletion = { actions.requestDeletion([id]) }
+        return self
+            .swipeActions(edge: .leading) {
+                Button(action: changeArchive) { Label(archiveTitle, systemImage: archiveIcon) }
+                    .tint(MiraTheme.secondaryInk)
+            }
+            .swipeActions(edge: .trailing) {
+                Button(action: requestDeletion) { Label("Delete", systemImage: "trash") }
+                    .tint(MiraTheme.ink)
+            }
+            .contextMenu {
+                Button(action: changeArchive) { Label(archiveTitle, systemImage: archiveIcon) }
+                Button(role: .destructive, action: requestDeletion) { Label("Delete", systemImage: "trash") }
+            }
+            .accessibilityAction(named: Text(archiveTitle), changeArchive)
+            .accessibilityAction(named: Text("Delete"), requestDeletion)
+    }
+
+    func miraReelActionFeedback(
+        store: MiraStore, actions: MiraReelActionState, onDelete: @escaping @MainActor ([UUID]) async -> Void
+    ) -> some View {
+        modifier(MiraReelActionFeedback(store: store, actions: actions, onDelete: onDelete))
+    }
+}
+
+private struct MiraReelActionFeedback: ViewModifier {
+    let store: MiraStore
+    let actions: MiraReelActionState
+    let onDelete: @MainActor ([UUID]) async -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .alert(
+                deletionTitle,
+                isPresented: Binding(get: { actions.deletion != nil }, set: { if !$0 { actions.deletion = nil } }),
+                presenting: actions.deletion
+            ) { ids in
+                Button("Delete", role: .destructive) {
+                    actions.deletion = nil
+                    actions.isDeleting = true
+                    Task {
+                        defer { actions.isDeleting = false }
+                        await onDelete(ids)
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text("You can't undo this")
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let notice = actions.notice {
+                    HStack(spacing: 16) {
+                        Text(notice.reels.count == 1 ? "Reel archived" : "\(notice.reels.count) Reels archived")
+                            .accessibilityAddTraits(.updatesFrequently)
+                        Spacer()
+                        Button("Undo") { actions.undoArchive(store: store) }
+                            .buttonStyle(.bordered)
+                            .controlSize(.large)
+                            .disabled(actions.isDeleting)
+                            .accessibilityIdentifier("mira.reels.undo")
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 8)
+                    .background(MiraTheme.surface)
+                }
+            }
+            .task(id: actions.notice?.id) {
+                guard let notice = actions.notice else { return }
+                do {
+                    try await Task.sleep(for: .seconds(6))
+                    if actions.notice?.id == notice.id { actions.notice = nil }
+                } catch {}
+            }
+    }
+
+    private var deletionTitle: String {
+        let count = actions.deletion?.count ?? 0
+        return count == 1 ? "Delete this Reel?" : "Delete these \(count) Reels?"
+    }
+}
+
+struct MiraReelLibraryView: View {
+    let store: MiraStore
+    let onOpen: (UUID) -> Void
+    let onDelete: @MainActor ([UUID]) async -> Void
+    var inProgressOnly = false
+    var onRename: ((MiraProject) -> Void)? = nil
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicType
+    @State private var actions = MiraReelActionState()
+    @State private var archived = false
+    @State private var selecting = false
+    @State private var selection: Set<UUID> = []
+
+    private var projects: [MiraProject] {
+        let eligible: Set<UUID>?
+        if inProgressOnly && !archived {
+            if case .continuing(let reels, _) = store.homeFeed { eligible = Set(reels.map(\.id)) }
+            else { eligible = [] }
+        } else {
+            eligible = nil
+        }
+        return store.document.projects.filter {
+            $0.archived == archived && (eligible?.contains($0.id) ?? true)
+        }.sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    var body: some View {
+        let projects = projects
+        let selected = projects.map(\.id).filter { selection.contains($0) }
+        List {
+            Toggle("Archived", isOn: $archived)
+                .accessibilityIdentifier("mira.reels.archived")
+            if projects.isEmpty {
+                Text(archived ? "No archived Reels" : "No Reels yet")
+                    .foregroundStyle(MiraTheme.secondaryInk)
+            }
+            ForEach(projects) { project in
+                if selecting {
+                    reelButton(project)
+                } else {
+                    VStack(alignment: .leading, spacing: 12) {
+                        reelButton(project)
+                        if let onRename {
+                            rowButtons(project, onRename: onRename)
+                        }
+                    }
+                    .miraReelActions(id: project.id, archived: project.archived, store: store, actions: actions)
+                }
+            }
+            .listRowBackground(MiraTheme.surface)
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(MiraTheme.paper)
+        .foregroundStyle(MiraTheme.ink)
+        .disabled(actions.isDeleting)
+        .navigationTitle("All Reels")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button(selecting ? "Cancel" : "Close") {
+                    if selecting { endSelection() } else { dismiss() }
+                }
+                .disabled(actions.isDeleting)
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Button(selecting ? "Done" : "Select") {
+                    if selecting { endSelection() } else { selecting = true }
+                }
+                .disabled(actions.isDeleting || (!selecting && projects.isEmpty))
+                .accessibilityIdentifier("mira.reels.select")
+            }
+        }
+        .onChange(of: archived) { selection.removeAll() }
+        .miraBottomAction {
+            if selecting { selectionActions(selected) }
+        }
+        .miraReelActionFeedback(store: store, actions: actions) { ids in
+            await onDelete(ids)
+            selection.formIntersection(store.document.projects.map(\.id))
+        }
+        .alert("Mira", isPresented: Binding(
+            get: { store.library.alert != nil }, set: { if !$0 { store.dismissError() } }
+        )) {
+            Button("OK") { store.dismissError() }
+        } message: {
+            Text(store.library.alert ?? "")
+        }
+        .interactiveDismissDisabled(actions.isDeleting)
+    }
+
+    private func reelButton(_ project: MiraProject) -> some View {
+        let isSelected = selecting && selection.contains(project.id)
+        return Button {
+            if selecting {
+                if isSelected { selection.remove(project.id) } else { selection.insert(project.id) }
+            } else {
+                onOpen(project.id)
+            }
+        } label: {
+            HStack(spacing: 12) {
+                if selecting {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.title2)
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(project.title).font(.headline)
+                    Text("\(project.stage.title) · \(project.nextAction)")
+                        .font(.callout).foregroundStyle(MiraTheme.secondaryInk)
+                    if project.isDemo { Text("Demo example").font(.caption) }
+                }
+                Spacer(minLength: 0)
+                if !selecting {
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(MiraTheme.secondaryInk)
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(minHeight: 52)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(project.title)
+        .accessibilityValue("\(project.stage.title) · \(project.nextAction)")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier("mira.reels.row.\(project.id.uuidString)")
+    }
+
+    private func rowButtons(_ project: MiraProject, onRename: @escaping (MiraProject) -> Void) -> some View {
+        let row = dynamicType.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return row {
+            Button("Rename") { onRename(project) }
+            Button(project.archived ? "Unarchive" : "Archive") {
+                actions.setArchived([project.id], to: !project.archived, store: store)
+            }
+            Button("Delete", role: .destructive) { actions.requestDeletion([project.id]) }
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.large)
+    }
+
+    private func selectionActions(_ ids: [UUID]) -> some View {
+        let layout = dynamicType.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 12))
+        let archiveTitle = archived ? "Unarchive" : "Archive"
+        return layout {
+            Button("\(archiveTitle) (\(ids.count))") {
+                actions.setArchived(ids, to: !archived, store: store)
+                selection.subtract(ids)
+            }
+            .buttonStyle(MiraPrimaryStyle())
+            .accessibilityIdentifier("mira.reels.archive")
+            Button("Delete (\(ids.count))", role: .destructive) { actions.requestDeletion(ids) }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .accessibilityIdentifier("mira.reels.delete")
+        }
+        .disabled(ids.isEmpty || actions.isDeleting)
+    }
+
+    private func endSelection() {
+        selecting = false
+        selection.removeAll()
+    }
+}
