@@ -94,8 +94,8 @@ struct MiraHistoryScope: ViewModifier {
                     await MiraHistoryWatcher.shared.watchNext(using: MiraHistoryService(session: session), language: language) {
                     continue
                 }
-                guard model.status?.isReading == true else { return }
-                try? await Task.sleep(for: .seconds(3))
+                let interval = model.status?.isReading == true ? 3 : 15
+                try? await Task.sleep(for: .seconds(interval))
             }
         case .declined, .outOfDate:
             while !Task.isCancelled {
