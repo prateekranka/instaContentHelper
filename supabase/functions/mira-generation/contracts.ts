@@ -57,6 +57,15 @@ export const frameTypeSchema = z.enum([
   "side",
   "closeUp",
 ]);
+export const framingGuideSchema = z.object({
+  id: id.optional(),
+  label: z.string().trim().min(1).max(40),
+  kind: z.enum(["subject", "prop", "horizon"]).optional(),
+  x: z.number().min(0).max(0.95),
+  y: z.number().min(0).max(0.95),
+  width: z.number().min(0.05).max(1),
+  height: z.number().min(0.05).max(1),
+}).strict();
 export const shotSchema = z.object({
   id,
   purpose: nonempty,
@@ -68,6 +77,8 @@ export const shotSchema = z.object({
   distance: z.string().trim().min(1).max(500),
   framing: z.string().trim().min(1).max(500),
   frameType: frameTypeSchema,
+  framingGuides: z.array(framingGuideSchema).max(5).optional(),
+  targetPitchDegrees: z.number().min(-90).max(90).optional(),
   action: nonempty,
   words: text,
   voiceover: z.boolean(),
@@ -78,6 +89,8 @@ const savedShotSchema = shotSchema.extend({
   distance: text.optional(),
   framing: text.optional(),
   frameType: frameTypeSchema.optional(),
+  framingGuides: z.array(framingGuideSchema).max(5).optional(),
+  targetPitchDegrees: z.number().min(-90).max(90).optional(),
 });
 export type MiraShot = z.infer<typeof savedShotSchema>;
 export const requirementSchema = z.object({

@@ -112,6 +112,31 @@ struct MiraFramingGuide: Codable, Equatable, Identifiable, Sendable {
     var width: Double
     var height: Double
 
+    init(id: UUID = UUID(), label: String, kind: Kind = .prop, x: Double, y: Double, width: Double, height: Double) {
+        self.id = id
+        self.label = label
+        self.kind = kind
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, label, kind, x, y, width, height
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        label = try values.decode(String.self, forKey: .label)
+        kind = try values.decodeIfPresent(Kind.self, forKey: .kind) ?? .prop
+        x = try values.decode(Double.self, forKey: .x)
+        y = try values.decode(Double.self, forKey: .y)
+        width = try values.decode(Double.self, forKey: .width)
+        height = try values.decode(Double.self, forKey: .height)
+    }
+
     var normalizedRect: CGRect {
         let clampedX = min(max(0, x), 0.95)
         let clampedY = min(max(0, y), 0.95)

@@ -178,6 +178,8 @@ struct MiraTextInput: View {
         Text(verbatim: text.isEmpty ? title : text)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 8)
+            .padding(.horizontal, 4)
             .foregroundStyle(Color(uiColor: .placeholderText))
             .opacity(text.isEmpty ? 1 : 0)
             .accessibilityHidden(true)

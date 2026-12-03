@@ -1,20 +1,142 @@
 import SwiftUI
 
+private enum MiraScriptEditorMode: String, CaseIterable {
+    case beats = "Beats"
+    case fullText = "Full text"
+}
+
+private struct MiraScriptBeat: Identifiable, Equatable {
+    let index: Int
+    let label: String
+    var text: String
+
+    var id: Int { index }
+
+    var estimatedSeconds: Int {
+        let count = text.split(whereSeparator: \.isWhitespace).count
+        guard count > 0 else { return 2 }
+        return min(max(2, Int((Double(count) / 2.4).rounded())), 20)
+    }
+
+    static func beats(from script: MiraScript) -> [MiraScriptBeat] {
+        let hook = script.hook.trimmingCharacters(in: .whitespacesAndNewlines)
+        let spoken = script.spoken.trimmingCharacters(in: .whitespacesAndNewlines)
+        var remainder = spoken
+        if !hook.isEmpty, spoken.lowercased().hasPrefix(hook.lowercased()) {
+            remainder = String(spoken.dropFirst(hook.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let bodySentences = splitSentences(remainder)
+        var result: [MiraScriptBeat] = []
+        if !hook.isEmpty {
+            result.append(MiraScriptBeat(index: 0, label: "Hook", text: hook))
+        }
+        if !bodySentences.isEmpty {
+            let grouped = groupIntoBeats(bodySentences, maxBeats: 3)
+            let labels: [String] = switch grouped.count {
+            case 1: ["Body"]
+            case 2: ["Setup", "Payoff"]
+            default: ["Setup", "Action", "Payoff"]
+            }
+            for (offset, text) in grouped.enumerated() {
+                result.append(MiraScriptBeat(index: result.count, label: labels[offset], text: text))
+            }
+        }
+        if result.isEmpty {
+            result.append(MiraScriptBeat(index: 0, label: "Hook", text: spoken))
+        }
+        return result
+    }
+
+    static func splitSentences(_ text: String) -> [String] {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        var parts: [String] = []
+        var current = ""
+        for ch in trimmed {
+            current.append(ch)
+            if ch == "." || ch == "!" || ch == "?" || ch == "।" || ch == "\n" {
+                let piece = current.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !piece.isEmpty { parts.append(piece) }
+                current = ""
+            }
+        }
+        let trailing = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trailing.isEmpty { parts.append(trailing) }
+        return parts
+    }
+
+    private static func groupIntoBeats(_ sentences: [String], maxBeats: Int) -> [String] {
+        guard sentences.count > maxBeats else { return sentences }
+        let chunkSize = Int(ceil(Double(sentences.count) / Double(maxBeats)))
+        return stride(from: 0, to: sentences.count, by: chunkSize).map {
+            sentences[$0..<min($0 + chunkSize, sentences.count)].joined(separator: " ")
+        }
+    }
+}
+
 struct MiraScriptView: View {
     var store: MiraStore
     var projectID: UUID
     var onGenerate: MiraGenerateAction
     var onAsk: () -> Void
+    @State private var editorMode: MiraScriptEditorMode = .beats
+    @State private var beatDrafts: [MiraScriptBeat] = []
+    @State private var lastSyncedScriptKey = ""
+
     var body: some View {
         if let project = store.project(projectID) {
             VStack(alignment: .leading, spacing: 24) {
                 MiraSectionTitle(text: "Words you can comfortably say")
                 if let script = project.script {
-                    Text("\(script.language) · About \(script.durationSeconds) seconds").font(
-                        .callout
-                    ).foregroundStyle(.secondary)
-                    MiraField(title: "Hook · spoken opening", text: field(\.hook))
-                    MiraField(title: "Spoken script", text: field(\.spoken))
+                    let activeBeats = beatDrafts.isEmpty ? MiraScriptBeat.beats(from: script) : beatDrafts
+                    let scriptKey = "\(script.hook)\u{1F}\(script.spoken)"
+                    HStack {
+                        Text("\(script.language) · About \(script.durationSeconds) seconds")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text("\(activeBeats.count) \(activeBeats.count == 1 ? "beat" : "beats")")
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(MiraTheme.secondaryInk)
+                    }
+                    Picker("Script view", selection: $editorMode) {
+                        ForEach(MiraScriptEditorMode.allCases, id: \.self) { mode in
+                            Text(mode.rawValue).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("mira.script.mode")
+
+                    if editorMode == .beats {
+                        VStack(alignment: .leading, spacing: 12) {
+                            ForEach(activeBeats) { beat in
+                                MiraFeedCard {
+                                    HStack {
+                                        Text(beat.label)
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(beat.index == 0 ? MiraTheme.paper : MiraTheme.ink)
+                                            .padding(.horizontal, 10).padding(.vertical, 4)
+                                            .background(beat.index == 0 ? MiraTheme.ink : MiraTheme.paper, in: Capsule())
+                                        Spacer()
+                                        Text("~\(beat.estimatedSeconds)s")
+                                            .font(.caption.weight(.semibold).monospacedDigit())
+                                            .foregroundStyle(MiraTheme.secondaryInk)
+                                    }
+                                    MiraTextInput(
+                                        title: beat.label,
+                                        text: beatBinding(at: beat.index, fallback: activeBeats, script: script),
+                                        axis: .vertical
+                                    )
+                                    .frame(minHeight: 48, alignment: .topLeading)
+                                    .accessibilityLabel("\(beat.label) beat")
+                                    .accessibilityIdentifier("mira.script.beat.\(beat.index)")
+                                }
+                            }
+                        }
+                    } else {
+                        MiraField(title: "Hook · spoken opening", text: field(\.hook))
+                        MiraField(title: "Spoken script", text: field(\.spoken))
+                    }
                     MiraField(title: "Caption", text: field(\.caption))
                     Picker("Script language", selection: field(\.language)) {
                         ForEach(MiraLanguage.allCases, id: \.self) { Text($0.rawValue).tag($0.rawValue) }
@@ -59,6 +181,16 @@ struct MiraScriptView: View {
                             }.padding(.vertical, 12)
                         }
                     }
+                    .onAppear { syncBeatsIfNeeded(script: script, key: scriptKey) }
+                    .onChange(of: scriptKey) { _, newKey in
+                        syncBeatsIfNeeded(script: script, key: newKey)
+                    }
+                    .onChange(of: editorMode) { _, newMode in
+                        if newMode == .beats {
+                            beatDrafts = MiraScriptBeat.beats(from: script)
+                            lastSyncedScriptKey = scriptKey
+                        }
+                    }
                 } else {
                     MiraInlineAction { mainAction(project) }
                     Button("Write it myself") {
@@ -68,6 +200,46 @@ struct MiraScriptView: View {
             }
         }
     }
+
+    private func syncBeatsIfNeeded(script: MiraScript, key: String) {
+        guard key != lastSyncedScriptKey || beatDrafts.isEmpty else { return }
+        beatDrafts = MiraScriptBeat.beats(from: script)
+        lastSyncedScriptKey = key
+    }
+
+    private func beatBinding(at index: Int, fallback: [MiraScriptBeat], script: MiraScript) -> Binding<String> {
+        Binding(
+            get: {
+                let source = beatDrafts.isEmpty ? fallback : beatDrafts
+                return source.indices.contains(index) ? source[index].text : ""
+            },
+            set: { newValue in
+                if beatDrafts.isEmpty { beatDrafts = fallback }
+                guard beatDrafts.indices.contains(index) else { return }
+                beatDrafts[index].text = newValue
+                let cleaned = beatDrafts
+                    .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                let newHook = index == 0
+                    ? newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                    : script.hook
+                let newSpoken = cleaned.joined(separator: " ")
+                let totalWords = newSpoken.split(whereSeparator: \.isWhitespace).count
+                let estimated = min(max(5, Int((Double(totalWords) / 2.4).rounded())), 90)
+                lastSyncedScriptKey = "\(newHook)\u{1F}\(newSpoken)"
+                if index == 0, newHook != script.hook {
+                    store.editScript(projectID, field: \.hook, value: newHook)
+                }
+                if newSpoken != script.spoken {
+                    store.editScript(projectID, field: \.spoken, value: newSpoken)
+                }
+                if estimated != script.durationSeconds {
+                    store.editScript(projectID, field: \.durationSeconds, value: estimated)
+                }
+            }
+        )
+    }
+
     @ViewBuilder func mainAction(_ project: MiraProject) -> some View {
         if let script = project.script {
             Button(project.storyboard == nil ? "Make shot list" : "Update shot list") {
@@ -114,15 +286,27 @@ struct MiraWordsView: View {
     }
 
     private func page(_ script: MiraScript, state: MiraWordsState, step: MiraTaskStep) -> some View {
+        let beats = MiraScriptBeat.beats(from: script)
         return MiraPage {
             MiraTaskHeading(step: step)
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Your opening line").font(.headline)
-                Text(script.hook).font(.title.bold())
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                Text("What you say").font(.headline)
-                Text(script.spoken).font(.title3)
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(beats) { beat in
+                    MiraFeedCard {
+                        HStack {
+                            Text(beat.label)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(beat.index == 0 ? MiraTheme.paper : MiraTheme.ink)
+                                .padding(.horizontal, 10).padding(.vertical, 4)
+                                .background(beat.index == 0 ? MiraTheme.ink : MiraTheme.paper, in: Capsule())
+                            Spacer()
+                            Text("~\(beat.estimatedSeconds)s")
+                                .font(.caption.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(MiraTheme.secondaryInk)
+                        }
+                        Text(beat.text)
+                            .font(beat.index == 0 ? .title3.bold() : .body)
+                    }
+                }
             }
             Text("About \(script.durationSeconds) seconds").font(.body).monospacedDigit()
                 .foregroundStyle(.secondary)
