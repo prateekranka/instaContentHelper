@@ -329,8 +329,13 @@ struct MiraReelMedia {
     ) -> [TimedOverlay] {
         var result: [TimedOverlay] = []
         let hookDuration = CMTimeMinimum(CMTime(seconds: 3, preferredTimescale: 600), totalDuration)
-        if let hook = makeOverlay(
-            recipe.hook, region: CGRect(x: 112, y: 1160, width: 856, height: 430),
+        let hookText = recipe.hook.trimmingCharacters(in: .whitespacesAndNewlines)
+        let repeatsOpeningText = (overlays + captions).contains { text, range in
+            range.start == .zero
+                && text.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(hookText) == .orderedSame
+        }
+        if !repeatsOpeningText, let hook = makeOverlay(
+            hookText, region: CGRect(x: 112, y: 1160, width: 856, height: 430),
             font: 82, range: CMTimeRange(start: .zero, duration: hookDuration)
         ) {
             result.append(hook)

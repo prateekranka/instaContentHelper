@@ -185,12 +185,6 @@ struct MiraScriptView: View {
                     .onChange(of: scriptKey) { _, newKey in
                         syncBeatsIfNeeded(script: script, key: newKey)
                     }
-                    .onChange(of: editorMode) { _, newMode in
-                        if newMode == .beats {
-                            beatDrafts = MiraScriptBeat.beats(from: script)
-                            lastSyncedScriptKey = scriptKey
-                        }
-                    }
                 } else {
                     MiraInlineAction { mainAction(project) }
                     Button("Write it myself") {

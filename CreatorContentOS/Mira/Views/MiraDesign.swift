@@ -332,29 +332,47 @@ struct MiraStudioStageBar: View {
     private static let stages = ["Idea", "Script", "Shots", "Shoot", "Edit"]
 
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            stageRow(Self.stages.indices)
+            VStack(alignment: .leading, spacing: 6) {
+                stageRow(0..<3)
+                stageRow(3..<Self.stages.count)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Self.stages.indices, id: \.self) { stage($0) }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Stage: \(Self.stages[min(max(0, activeIndex), Self.stages.count - 1)])")
+    }
+
+    private func stageRow(_ indices: Range<Int>) -> some View {
         HStack(spacing: 6) {
-            ForEach(Self.stages.indices, id: \.self) { index in
-                let isDone = index < activeIndex
-                let isCurrent = index == activeIndex
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(isDone || isCurrent ? MiraTheme.ink : MiraTheme.edge.opacity(0.45))
-                        .frame(width: isCurrent ? 7 : 5, height: isCurrent ? 7 : 5)
-                    Text(Self.stages[index])
-                        .font(.caption.weight(isCurrent ? .bold : .medium))
-                        .foregroundStyle(isCurrent ? MiraTheme.ink : (isDone ? MiraTheme.secondaryInk : MiraTheme.secondaryInk.opacity(0.75)))
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, isCurrent ? 8 : 4)
-                .padding(.vertical, 4)
-                .background(isCurrent ? MiraTheme.ink.opacity(0.09) : Color.clear, in: Capsule())
-                if index < Self.stages.count - 1 {
+            ForEach(indices, id: \.self) { index in
+                stage(index)
+                if index < indices.upperBound - 1 {
                     Spacer(minLength: 2)
                 }
             }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Stage: \(Self.stages[min(max(0, activeIndex), Self.stages.count - 1)])")
+    }
+
+    private func stage(_ index: Int) -> some View {
+        let isDone = index < activeIndex
+        let isCurrent = index == activeIndex
+        return HStack(spacing: 4) {
+            Circle()
+                .fill(isDone || isCurrent ? MiraTheme.ink : MiraTheme.edge.opacity(0.45))
+                .frame(width: isCurrent ? 7 : 5, height: isCurrent ? 7 : 5)
+            Text(Self.stages[index])
+                .font(.caption.weight(isCurrent ? .bold : .medium))
+                .foregroundStyle(isCurrent ? MiraTheme.ink : (isDone ? MiraTheme.secondaryInk : MiraTheme.secondaryInk.opacity(0.75)))
+                .fixedSize()
+        }
+        .padding(.horizontal, isCurrent ? 8 : 4)
+        .padding(.vertical, 4)
+        .background(isCurrent ? MiraTheme.ink.opacity(0.09) : Color.clear, in: Capsule())
     }
 }
 
