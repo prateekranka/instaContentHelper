@@ -25,6 +25,7 @@ struct MiraDeliveryView: View {
     @State private var phone = ""
     @State private var showWhatsAppFallback = false
     @State private var openingWhatsApp = false
+    @State private var autoAssembledBoardID: UUID?
 
     var body: some View {
         let currentProject = store.project(projectID)
@@ -93,9 +94,33 @@ struct MiraDeliveryView: View {
                 finishedPage(project, export: export, post: post)
             case .rendering:
                 MiraTaskHeading(step: .upload)
-                ProgressView("Joining your Reel…")
+                MiraHeroCard {
+                    HStack(spacing: 12) {
+                        ProgressView()
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Assembling your rough cut…").font(.headline)
+                            Text("Auto-trimming \(board.shots.count) shots and syncing beat captions.")
+                                .font(.subheadline)
+                                .foregroundStyle(MiraTheme.secondaryInk)
+                        }
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("mira.delivery.autoAssembling")
             case .needsClips, .ready, .failed:
+                let isJoinReady: Bool = if case .ready = join { true } else { false }
                 clipsPage(project, board: board, join: join)
+                    .task(id: "\(board.id.uuidString)-\(isJoinReady)") {
+                        guard isJoinReady,
+                              autoAssembledBoardID != board.id,
+                              project.currentReelExport == nil,
+                              project.deliveryRecipe() != nil,
+                              !store.isImportingClips(projectID),
+                              !store.isUpdatingDelivery(projectID),
+                              !store.isRenderingReel(projectID) else { return }
+                        autoAssembledBoardID = board.id
+                        store.joinReel(projectID) { recipe in try await media.render(recipe) }
+                    }
             }
         }
     }
@@ -226,15 +251,39 @@ struct MiraDeliveryView: View {
     }
 
     @ViewBuilder private func finishedPage(_ project: MiraProject, export: MiraReelExport, post: MiraReelPostState) -> some View {
+        let totalSeconds = export.recipe.cuts.reduce(0) { $0 + $1.seconds }
+        let syncedCount = export.recipe.cuts.filter { $0.syncedCaption != nil }.count
         MiraTaskHeading(step: .deliver)
-        Button(MiraNextAction.previewReel.title) { preview = export }
+        MiraHeroCard {
+            HStack {
+                Text("Rough cut ready")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(MiraTheme.paper)
+                    .padding(.horizontal, 10).padding(.vertical, 4)
+                    .background(MiraTheme.ink, in: Capsule())
+                Spacer()
+                Text("\(export.recipe.cuts.count) shots · \(totalSeconds)s")
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(MiraTheme.secondaryInk)
+            }
+            if syncedCount > 0 {
+                Label("Auto-trimmed with \(syncedCount) synced beat \(syncedCount == 1 ? "caption" : "captions")",
+                      systemImage: "captions.bubble")
+                    .font(.subheadline)
+                    .foregroundStyle(MiraTheme.secondaryInk)
+            }
+            Button(MiraNextAction.previewReel.title) { preview = export }
+                .buttonStyle(MiraPrimaryStyle())
+            Button(savedPhotoID == export.id ? "Saved to Photos" : "Save to Photos") {
+                saveToPhotos(export)
+            }
             .buttonStyle(.bordered)
-        Button(savedPhotoID == export.id ? "Saved to Photos" : "Save to Photos") {
-            saveToPhotos(export)
+            .controlSize(.large)
+            .frame(maxWidth: .infinity)
+            .disabled(savingPhotos || savedPhotoID == export.id)
+            .accessibilityIdentifier("mira.delivery.savePhotos")
         }
-        .buttonStyle(.bordered)
-        .disabled(savingPhotos || savedPhotoID == export.id)
-        .accessibilityIdentifier("mira.delivery.savePhotos")
+        .accessibilityIdentifier("mira.delivery.roughCutCard")
         caption(project.deliveryCaption)
         if let deal = store.deliveryDeal(for: project), !deal.terms.checklist.isEmpty {
             let brief = store.deliveryBriefState(for: project, deal: deal)
@@ -243,7 +292,7 @@ struct MiraDeliveryView: View {
         } else {
             shareSection(project, export: export, post: post)
         }
-        DisclosureGroup("Review clip matches") {
+        DisclosureGroup("Review clip matches & captions") {
             if let board = project.storyboard {
                 ForEach(Array(board.shots.enumerated()), id: \.element.id) { index, shot in
                     clipRow(shot, index: index, record: project.deliveryRecord, boardID: board.id)

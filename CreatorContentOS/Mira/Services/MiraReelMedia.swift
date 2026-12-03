@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreImage
 import CoreTransferable
 import Photos
 import PhotosUI
@@ -164,14 +165,25 @@ struct MiraReelMedia {
         return CMTimeRange(start: sourceRange.start + offset, duration: duration)
     }
 
+    private struct TimedCutTransform: Sendable {
+        let range: CMTimeRange
+        let transform: CGAffineTransform
+    }
+
+    private struct TimedOverlay: @unchecked Sendable {
+        let image: CIImage
+        let range: CMTimeRange
+    }
+
     @MainActor func render(_ recipe: MiraRenderRecipe) async throws -> MiraReelExport {
         let composition = AVMutableComposition()
         guard let video = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
         else { throw MiraError.invalid("Mira could not set up the Reel.") }
         var audio: AVMutableCompositionTrack?
         var cursor = CMTime.zero
-        var instructions: [AVMutableVideoCompositionInstruction] = []
+        var cutTransforms: [TimedCutTransform] = []
         var overlays: [(String, CMTimeRange)] = []
+        var captions: [(String, CMTimeRange)] = []
         for cut in recipe.cuts {
             let asset: AVAsset
             if cut.clip.photoTrim != nil {
@@ -204,15 +216,17 @@ struct MiraReelMedia {
                     }
                 }
             }
-            let instruction = AVMutableVideoCompositionInstruction()
-            instruction.timeRange = CMTimeRange(start: cursor, duration: duration)
-            let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: video)
+            let cutTimeRange = CMTimeRange(start: cursor, duration: duration)
             let transform = try await source.load(.preferredTransform)
             let size = try await source.load(.naturalSize)
-            layer.setTransform(Self.portraitTransform(transform, size: size), at: cursor)
-            instruction.layerInstructions = [layer]
-            instructions.append(instruction)
-            overlays.append((cut.text, instruction.timeRange))
+            cutTransforms.append(TimedCutTransform(
+                range: cutTimeRange,
+                transform: Self.coreImageTransform(transform, size: size)
+            ))
+            overlays.append((cut.text, cutTimeRange))
+            if let synced = cut.syncedCaption, !synced.isEmpty {
+                captions.append((synced, cutTimeRange))
+            }
             cursor = cursor + duration
         }
         guard cursor.seconds > 0 else { throw MiraError.invalid("Add a clip to every shot first.") }
@@ -229,14 +243,35 @@ struct MiraReelMedia {
                 }
             }
         }
-        let layout = AVMutableVideoComposition()
+        let timedOverlays = Self.buildOverlays(recipe, overlays: overlays, captions: captions, totalDuration: cursor)
+        let frameBounds = CGRect(origin: .zero, size: Self.frameSize)
+        let cutsSnapshot = cutTransforms
+        let layout: AVMutableVideoComposition = try await withCheckedThrowingContinuation { continuation in
+            AVMutableVideoComposition.videoComposition(with: composition) { request in
+                let time = request.compositionTime
+                let background = CIImage(color: .black).cropped(to: frameBounds)
+                var output = request.sourceImage
+                if let cut = cutsSnapshot.first(where: { $0.range.containsTime(time) }) ?? cutsSnapshot.last {
+                    output = output.transformed(by: cut.transform)
+                }
+                output = output.composited(over: background).cropped(to: frameBounds)
+                for overlay in timedOverlays where overlay.range.containsTime(time) {
+                    output = overlay.image.composited(over: output)
+                }
+                request.finish(with: output.cropped(to: frameBounds), context: nil)
+            } completionHandler: { layout, error in
+                guard let layout else {
+                    continuation.resume(throwing: error ?? MiraError.invalid("Mira could not prepare the Reel for export."))
+                    return
+                }
+                continuation.resume(returning: layout)
+            }
+        }
         layout.renderSize = Self.frameSize
         layout.frameDuration = CMTime(value: 1, timescale: 30)
         layout.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
         layout.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
         layout.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
-        layout.instructions = instructions
-        layout.animationTool = Self.animationTool(recipe, overlays: overlays, duration: cursor.seconds)
 
         let id = UUID()
         var output = directory.appendingPathComponent("\(id.uuidString).mp4")
@@ -283,51 +318,59 @@ struct MiraReelMedia {
             .concatenating(CGAffineTransform(translationX: x, y: y))
     }
 
-    @MainActor private static func animationTool(
-        _ recipe: MiraRenderRecipe, overlays: [(String, CMTimeRange)], duration: Double
-    ) -> AVVideoCompositionCoreAnimationTool {
-        let root = CALayer()
-        root.frame = CGRect(origin: .zero, size: frameSize)
-        let video = CALayer()
-        video.frame = root.bounds
-        root.addSublayer(video)
-        addText(recipe.hook, to: root, region: CGRect(x: 112, y: 1160, width: 856, height: 430),
-            font: 82, from: 0, until: min(3, duration), duration: duration)
-        for (text, range) in overlays {
-            addText(text, to: root, region: CGRect(x: 112, y: 670, width: 856, height: 340),
-                font: 60, from: range.start.seconds, until: range.end.seconds, duration: duration)
-        }
-        addText(recipe.extraText, to: root, region: CGRect(x: 90, y: 440, width: 780, height: 320),
-            font: 60, from: 0, until: duration, duration: duration)
-        return AVVideoCompositionCoreAnimationTool(postProcessingAsVideoLayer: video, in: root)
+    private static func coreImageTransform(_ orientation: CGAffineTransform, size: CGSize) -> CGAffineTransform {
+        let flipIn = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: size.height)
+        let portrait = portraitTransform(orientation, size: size)
+        let flipOut = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: frameSize.height)
+        return flipIn.concatenating(portrait).concatenating(flipOut)
     }
 
-    @MainActor private static func addText(
-        _ text: String, to root: CALayer, region: CGRect, font: CGFloat,
-        from start: Double, until end: Double, duration: Double
-    ) {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, end > start else { return }
-        let layer = CALayer()
-        layer.frame = region
-        layer.contents = textImage(text, size: region.size, font: font)
-        if start > 0 || end < duration {
-            let animation = CAKeyframeAnimation(keyPath: "opacity")
-            var times: [NSNumber] = [0]
-            var values = [start > 0 ? 0 : 1]
-            if start > 0 { times.append(NSNumber(value: start / duration)); values.append(1) }
-            if end < duration { times.append(NSNumber(value: end / duration)); values.append(0) }
-            times.append(1)
-            values.append(values.last ?? 0)
-            animation.values = values
-            animation.keyTimes = times
-            animation.calculationMode = .discrete
-            animation.beginTime = AVCoreAnimationBeginTimeAtZero
-            animation.duration = duration
-            animation.isRemovedOnCompletion = false
-            animation.fillMode = .both
-            layer.add(animation, forKey: "visible")
+    @MainActor private static func buildOverlays(
+        _ recipe: MiraRenderRecipe, overlays: [(String, CMTimeRange)],
+        captions: [(String, CMTimeRange)], totalDuration: CMTime
+    ) -> [TimedOverlay] {
+        var result: [TimedOverlay] = []
+        let hookDuration = CMTimeMinimum(CMTime(seconds: 3, preferredTimescale: 600), totalDuration)
+        if let hook = makeOverlay(
+            recipe.hook, region: CGRect(x: 112, y: 1160, width: 856, height: 430),
+            font: 82, range: CMTimeRange(start: .zero, duration: hookDuration)
+        ) {
+            result.append(hook)
         }
-        root.addSublayer(layer)
+        for (text, range) in overlays {
+            if let overlay = makeOverlay(
+                text, region: CGRect(x: 112, y: 670, width: 856, height: 340),
+                font: 60, range: range
+            ) {
+                result.append(overlay)
+            }
+        }
+        for (caption, range) in captions {
+            if let overlay = makeOverlay(
+                caption, region: CGRect(x: 90, y: 240, width: 900, height: 220),
+                font: 44, range: range
+            ) {
+                result.append(overlay)
+            }
+        }
+        if let extra = makeOverlay(
+            recipe.extraText, region: CGRect(x: 90, y: 440, width: 780, height: 320),
+            font: 60, range: CMTimeRange(start: .zero, duration: totalDuration)
+        ) {
+            result.append(extra)
+        }
+        return result
+    }
+
+    @MainActor private static func makeOverlay(
+        _ text: String, region: CGRect, font: CGFloat, range: CMTimeRange
+    ) -> TimedOverlay? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, range.duration.seconds > 0,
+              let cgImage = textImage(trimmed, size: region.size, font: font) else { return nil }
+        let image = CIImage(cgImage: cgImage)
+            .transformed(by: CGAffineTransform(translationX: region.minX, y: region.minY))
+        return TimedOverlay(image: image, range: range)
     }
 
     @MainActor private static func textImage(_ text: String, size: CGSize, font: CGFloat) -> CGImage? {
@@ -350,6 +393,7 @@ struct MiraReelMedia {
         } while height > size.height - 2 * vertical && fontSize >= 4
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
+        format.preferredRange = .standard
         return UIGraphicsImageRenderer(size: size, format: format).image { _ in
             let box = CGRect(x: 0, y: max(0, (size.height - height) / 2 - vertical),
                 width: size.width, height: min(size.height, height + 2 * vertical))

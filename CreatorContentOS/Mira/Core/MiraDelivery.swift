@@ -50,6 +50,7 @@ struct MiraRenderRecipe: Codable, Equatable, Sendable {
         let clip: MiraClip
         let seconds: Int
         let text: String
+        var syncedCaption: String? = nil
         var trimStart: Double? = nil
         var trimDuration: Double? = nil
         var muteOriginalAudio: Bool? = nil
@@ -61,7 +62,9 @@ struct MiraRenderRecipe: Codable, Equatable, Sendable {
     var voiceover: MiraVoiceoverClip? = nil
 
     var visibleText: String {
-        ([hook] + cuts.map(\.text) + [extraText]).filter { !$0.isEmpty }.joined(separator: "\n")
+        ([hook] + cuts.map(\.text) + cuts.compactMap(\.syncedCaption) + [extraText])
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
     }
 }
 
@@ -268,8 +271,12 @@ extension MiraProject {
         let cuts = board.shots.compactMap { shot -> MiraRenderRecipe.Cut? in
             guard let id = plan.assignments[shot.id], let clip = delivery?.clips.first(where: { $0.id == id }),
                 shot.editedSeconds > 0, clip.usableSeconds + 0.05 >= Double(shot.editedSeconds) else { return nil }
+            let spokenLine = shot.words.trimmingCharacters(in: .whitespacesAndNewlines)
+            let onScreen = shot.onScreenText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let synced = (!spokenLine.isEmpty && spokenLine.lowercased() != onScreen.lowercased()) ? spokenLine : nil
             return .init(
                 clip: clip, seconds: shot.editedSeconds, text: shot.onScreenText,
+                syncedCaption: synced,
                 trimStart: clip.photoTrim?.start, trimDuration: clip.photoTrim?.duration,
                 muteOriginalAudio: shot.voiceover && hasVoiceover ? true : nil)
         }
