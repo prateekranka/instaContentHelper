@@ -29,18 +29,33 @@ final class MiraCameraCoach {
     }
 
     let capture = MiraCameraCapture()
-    private(set) var stage: Stage = .opening
+    let framingGuides: [MiraFramingGuide]
+    private(set) var stage: Stage = .opening {
+        didSet { syncVoiceCommands() }
+    }
     private(set) var tip = ""
     private(set) var inFrame = false
+    private(set) var alignedGuideIDs: Set<UUID> = []
     private(set) var wordsIndex = 0
     private(set) var takes: [Take] = []
     private(set) var selectedID: UUID?
     private(set) var error: String?
     private(set) var helpOpen = false
     private(set) var canRetake = true
+    private(set) var lastVoiceCommand: String?
     var voiceOn = true
+    var handsFreeOn = false {
+        didSet { syncVoiceCommands() }
+    }
+    var onVoiceKeep: (() -> Void)?
+    var isListeningForCommands: Bool {
+        handsFreeOn && (voiceCommands.isListening || (stage == .recording && usesSpeech))
+    }
 
     @ObservationIgnored private let speaker = AVSpeechSynthesizer()
+    private let voiceCommands = MiraCameraVoiceCommandListener()
+    private var voiceCommandClearTask: Task<Void, Never>?
+    private var voiceLocale = "en-IN"
     private let clock = ContinuousClock()
     private static var draftOwners: [URL: UUID] = [:]
     private let ownerID = UUID()
@@ -76,6 +91,7 @@ final class MiraCameraCoach {
 
     init(shot: MiraShot, projectID: UUID, boardID: UUID, mediaDirectory: URL, assignedClipID: UUID?) {
         self.shot = shot
+        self.framingGuides = shot.resolvedFramingGuides
         drafts = MiraCameraDrafts(
             mediaDirectory: mediaDirectory, projectID: projectID, boardID: boardID,
             shotID: shot.id, assignedClipID: assignedClipID
@@ -120,15 +136,16 @@ final class MiraCameraCoach {
         stage = .opening
         let run = UUID()
         openingID = run
-        capture.onFraming = { [weak self] cue in self?.receive(cue) }
+        capture.onFraming = { [weak self] report in self?.receive(report) }
         capture.onWords = { [weak self] transcript in self?.receive(transcript) }
         capture.onSpeechUnavailable = { [weak self] in self?.startTimedWords() }
         capture.onInterruption = { [weak self] file in self?.interrupted(file) }
         let locale = (language == .english || (language == .hinglish && writingSystem == .romanised)) ? "en-IN" : "hi-IN"
+        voiceLocale = locale
         let preferredPosition: AVCaptureDevice.Position = shot.pictureType == .closeUp ? .back : .front
         let access = await capture.open(
-            framing: shot.pictureType, locale: locale,
-            needsSpeech: !words.isEmpty,
+            framing: shot.pictureType, guides: framingGuides, locale: locale,
+            needsSpeech: !words.isEmpty || handsFreeOn,
             position: preferredPosition
         )
         guard !closed, openingID == run, !Task.isCancelled else { return }
@@ -148,6 +165,8 @@ final class MiraCameraCoach {
         closed = true
         countdown?.cancel()
         recording?.cancel()
+        voiceCommandClearTask?.cancel()
+        voiceCommands.stop()
         speaker.stopSpeaking(at: .immediate)
         capture.close()
         if let activeFile { try? FileManager.default.removeItem(at: activeFile) }
@@ -167,14 +186,17 @@ final class MiraCameraCoach {
 
     func pause() {
         paused = true
+        voiceCommands.stop()
         speaker.stopSpeaking(at: .immediate)
         readySince = nil
         inFrame = false
+        alignedGuideIDs = []
         if case .countdown = stage { cancelCountdown() }
     }
 
     func resume() {
         paused = false
+        syncVoiceCommands()
     }
 
     func setHelp(_ shown: Bool) {
@@ -267,8 +289,51 @@ final class MiraCameraCoach {
         return true
     }
 
-    private func receive(_ cue: MiraCameraCue?) {
+    private func syncVoiceCommands() {
+        guard handsFreeOn, !closed, !paused, (stage == .preview || stage == .review) else {
+            voiceCommands.stop()
+            return
+        }
+        guard !voiceCommands.isListening else { return }
+        voiceCommands.start(locale: voiceLocale, isFixture: capture.isFixture) { [weak self] command in
+            self?.handleVoiceCommand(command)
+        }
+    }
+
+    func handleVoiceCommand(_ command: MiraCameraVoiceCommand) {
+        guard handsFreeOn, !closed, !paused else { return }
+        switch (stage, command) {
+        case (.preview, .record):
+            flashVoiceCommand(command)
+            recordTapped()
+        case (.recording, .stop):
+            flashVoiceCommand(command)
+            stopTapped()
+        case (.review, .retake):
+            flashVoiceCommand(command)
+            retry()
+        case (.review, .keep):
+            flashVoiceCommand(command)
+            onVoiceKeep?()
+        default:
+            break
+        }
+    }
+
+    private func flashVoiceCommand(_ command: MiraCameraVoiceCommand) {
+        lastVoiceCommand = command.displayLabel
+        voiceCommandClearTask?.cancel()
+        voiceCommandClearTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            self?.lastVoiceCommand = nil
+        }
+    }
+
+    private func receive(_ report: MiraCameraFrameReport) {
         guard !closed else { return }
+        let cue = report.cue
+        alignedGuideIDs = report.alignedGuideIDs
         let now = clock.now
         lastReadyFrame = cue == .ready ? now : nil
         if stage == .recording {
@@ -385,7 +450,12 @@ final class MiraCameraCoach {
     }
 
     private func receive(_ transcript: String) {
-        guard stage == .recording || stage == .starting, !expectedWords.isEmpty else { return }
+        guard stage == .recording || stage == .starting else { return }
+        if handsFreeOn, stage == .recording, MiraCameraVoiceCommand.parse(transcript) == .stop {
+            handleVoiceCommand(.stop)
+            return
+        }
+        guard !expectedWords.isEmpty else { return }
         let heard = transcript.split(whereSeparator: \.isWhitespace)
             .map { Self.normalized(String($0)) }.filter { !$0.isEmpty }
         var matched = 0

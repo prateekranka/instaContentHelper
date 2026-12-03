@@ -220,6 +220,7 @@ struct MiraShot: Codable, Equatable, Identifiable, Sendable {
         let ignored: Set<String> = [
             "none", "no props", "nothing", "n/a", "na", "phone", "tripod", "phone only",
             "just your phone", "camera", "ring light", "window light",
+            "shelf", "stable shelf", "a stable shelf", "phone stand", "stand", "prop up",
         ]
         let normalized = raw
             .replacingOccurrences(of: " and ", with: ",", options: .caseInsensitive)

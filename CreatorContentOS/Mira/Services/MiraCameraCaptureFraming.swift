@@ -98,22 +98,37 @@ struct MiraCameraLandmarks: Codable, Sendable {
     let wrists: [CGPoint]
 }
 
+struct MiraCameraFrameReport: Equatable, Sendable {
+    let cue: MiraCameraCue?
+    let alignedGuideIDs: Set<UUID>
+
+    static let empty = MiraCameraFrameReport(cue: nil, alignedGuideIDs: [])
+}
+
 final class MiraCameraFramingAnalysis {
     private let framing: MiraFrameType
+    private let guides: [MiraFramingGuide]
     private let faceRequest = VNDetectFaceRectanglesRequest()
     private let bodyRequest = VNDetectHumanBodyPoseRequest()
+    private let saliencyRequest = VNGenerateAttentionBasedSaliencyImageRequest()
     var previewSize: CGSize = .zero
 
-    init(framing: MiraFrameType) {
+    init(framing: MiraFrameType, guides: [MiraFramingGuide] = []) {
         self.framing = framing
+        self.guides = guides
     }
 
     func cue(for buffer: CVPixelBuffer) -> MiraCameraCue? {
+        report(for: buffer).cue
+    }
+
+    func report(for buffer: CVPixelBuffer) -> MiraCameraFrameReport {
         let size = CGSize(width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
         let handler = VNImageRequestHandler(cvPixelBuffer: buffer, orientation: .up)
-        guard framing != .closeUp, previewSize.width > 0, previewSize.height > 0,
-            let landmarks = try? detectLandmarks(in: handler) else { return nil }
-        return cue(for: landmarks, imageSize: size)
+        guard previewSize.width > 0, previewSize.height > 0 else { return .empty }
+        let landmarks = try? detectLandmarks(in: handler)
+        let salientBoxes = detectSalientRegions(in: handler)
+        return report(for: landmarks, imageSize: size, salientBoxes: salientBoxes)
     }
 
     func detectLandmarks(in handler: VNImageRequestHandler) throws -> MiraCameraLandmarks {
@@ -135,9 +150,24 @@ final class MiraCameraFramingAnalysis {
         )
     }
 
-    func cue(for landmarks: MiraCameraLandmarks, imageSize: CGSize) -> MiraCameraCue? {
-        guard framing != .closeUp, previewSize.width > 0, previewSize.height > 0 else { return nil }
+    private func detectSalientRegions(in handler: VNImageRequestHandler) -> [CGRect] {
+        guard guides.contains(where: { $0.kind == .prop }) else { return [] }
+        do {
+            try handler.perform([saliencyRequest])
+            return saliencyRequest.results?.first?.salientObjects?.map(\.boundingBox) ?? []
+        } catch {
+            return []
+        }
+    }
 
+    func cue(for landmarks: MiraCameraLandmarks, imageSize: CGSize) -> MiraCameraCue? {
+        report(for: landmarks, imageSize: imageSize).cue
+    }
+
+    func report(
+        for landmarks: MiraCameraLandmarks?, imageSize: CGSize, salientBoxes: [CGRect] = []
+    ) -> MiraCameraFrameReport {
+        guard previewSize.width > 0, previewSize.height > 0 else { return .empty }
         let scale = max(previewSize.width / imageSize.width, previewSize.height / imageSize.height)
         let fill = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
         let width = fill.width / previewSize.width
@@ -147,17 +177,51 @@ final class MiraCameraFramingAnalysis {
             CGPoint(x: (point.x - 0.5) * width + 0.5, y: (0.5 - point.y) * height + 0.5)
         }
 
-        let box = landmarks.face
-        var bounds = CGRect.null
-        if let box {
-            let topLeft = displayed(CGPoint(x: box.minX, y: box.maxY))
-            bounds = CGRect(x: topLeft.x, y: topLeft.y, width: box.width * width, height: box.height * height)
+        func displayedRect(_ visionRect: CGRect) -> CGRect {
+            let topLeft = displayed(CGPoint(x: visionRect.minX, y: visionRect.maxY))
+            return CGRect(x: topLeft.x, y: topLeft.y, width: visionRect.width * width, height: visionRect.height * height)
         }
+
+        var subjectBounds = CGRect.null
+        var displayedWrists: [CGPoint] = []
+        var computedCue: MiraCameraCue?
+
+        if let landmarks {
+            displayedWrists = landmarks.wrists.map(displayed)
+            if let box = landmarks.face {
+                subjectBounds = displayedRect(box)
+            }
+            if framing != .closeUp {
+                computedCue = evaluateCue(
+                    landmarks: landmarks, displayed: displayed, bounds: &subjectBounds
+                )
+            } else {
+                for point in landmarks.shoulders.map(displayed) + displayedWrists {
+                    subjectBounds = subjectBounds.union(CGRect(x: point.x - 0.03, y: point.y - 0.03, width: 0.06, height: 0.06))
+                }
+            }
+        }
+
+        let displayedSalient = salientBoxes.map(displayedRect)
+        let aligned = evaluateAlignedGuides(
+            cue: computedCue,
+            subjectBounds: subjectBounds,
+            wrists: displayedWrists,
+            salientRects: displayedSalient
+        )
+        return MiraCameraFrameReport(cue: computedCue, alignedGuideIDs: aligned)
+    }
+
+    private func evaluateCue(
+        landmarks: MiraCameraLandmarks,
+        displayed: (CGPoint) -> CGPoint,
+        bounds: inout CGRect
+    ) -> MiraCameraCue {
         if framing == .face {
-            guard box != nil else { return .findFrame }
+            guard landmarks.face != nil else { return .findFrame }
             return compare(bounds, minimumHeight: 0.13)
         }
-        guard landmarks.hasPose else { return box != nil ? .stepBack : .findFrame }
+        guard landmarks.hasPose else { return landmarks.face != nil ? .stepBack : .findFrame }
 
         let shoulders = landmarks.shoulders.map(displayed)
         guard shoulders.count == 2 || (framing == .side && !shoulders.isEmpty) else { return .stepBack }
@@ -199,6 +263,46 @@ final class MiraCameraFramingAnalysis {
             return .turnSide
         }
         return cue
+    }
+
+    private func evaluateAlignedGuides(
+        cue: MiraCameraCue?,
+        subjectBounds: CGRect,
+        wrists: [CGPoint],
+        salientRects: [CGRect]
+    ) -> Set<UUID> {
+        guard !guides.isEmpty else { return [] }
+        var aligned: Set<UUID> = []
+        for guide in guides {
+            let target = guide.normalizedRect
+            switch guide.kind {
+            case .subject:
+                if cue == .ready || overlaps(subjectBounds, target: target, minCoverage: 0.22) {
+                    aligned.insert(guide.id)
+                }
+            case .prop:
+                let expanded = target.insetBy(dx: -0.04, dy: -0.04)
+                let wristHit = wrists.contains { expanded.contains($0) }
+                let salientHit = salientRects.contains { overlaps($0, target: target, minCoverage: 0.18) }
+                let subjectOverlap = !subjectBounds.isNull && overlaps(subjectBounds, target: target, minCoverage: 0.18)
+                if wristHit || salientHit || subjectOverlap {
+                    aligned.insert(guide.id)
+                }
+            case .horizon:
+                if cue == .ready {
+                    aligned.insert(guide.id)
+                }
+            }
+        }
+        return aligned
+    }
+
+    private func overlaps(_ candidate: CGRect, target: CGRect, minCoverage: CGFloat) -> Bool {
+        guard !candidate.isNull, !candidate.isEmpty, !target.isEmpty else { return false }
+        let intersection = candidate.intersection(target)
+        guard !intersection.isNull else { return false }
+        let coverage = (intersection.width * intersection.height) / (target.width * target.height)
+        return coverage >= minCoverage || target.contains(CGPoint(x: candidate.midX, y: candidate.midY))
     }
 
     private func association(_ pose: VNHumanBodyPoseObservation, face: CGRect?) -> Float {

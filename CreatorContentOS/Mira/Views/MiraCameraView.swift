@@ -3,6 +3,7 @@ import SwiftUI
 
 enum MiraCameraPreferences {
     static let voiceKey = "mira.camera.voice"
+    static let handsFreeKey = "mira.camera.handsFree"
     static var defaults: UserDefaults {
         DebugLaunchConfiguration.fixtureSession == nil ? .standard : DebugLaunchConfiguration.fixtureDefaults
     }
@@ -24,6 +25,7 @@ struct MiraCameraView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(MiraCameraPreferences.voiceKey, store: MiraCameraPreferences.defaults) private var voiceOn = true
+    @AppStorage(MiraCameraPreferences.handsFreeKey, store: MiraCameraPreferences.defaults) private var handsFreeOn = false
     @State private var coach: MiraCameraCoach
     @State private var storedClip: MiraClip?
     @State private var showPhotos = false
@@ -35,6 +37,7 @@ struct MiraCameraView: View {
     @State private var previousFrame: UIImage?
     @State private var tilt = MiraCameraTiltMonitor()
     @State private var wasAngleAligned = false
+    @State private var alignedGuideCount = 0
 
     init(shot: MiraShot, index: Int, total: Int, language: MiraLanguage, projectID: UUID, boardID: UUID,
          store: MiraStore, media: MiraReelMedia, photoCopyFailed: Bool,
@@ -98,15 +101,24 @@ struct MiraCameraView: View {
             tilt.start()
             async let lastFrame: Void = loadPreviousLastFrame()
             coach.voiceOn = voiceOn
+            coach.handsFreeOn = handsFreeOn
+            coach.onVoiceKeep = { keep() }
             await coach.open(language: language, writingSystem: store.document.profile.writingSystem)
             _ = await lastFrame
         }
         .onChange(of: voiceOn) { _, value in coach.voiceOn = value }
+        .onChange(of: handsFreeOn) { _, value in coach.handsFreeOn = value }
         .onChange(of: isAngleAligned) { _, aligned in
             if aligned && !wasAngleAligned && coach.stage == .preview {
                 UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
             }
             wasAngleAligned = aligned
+        }
+        .onChange(of: coach.alignedGuideIDs.count) { _, count in
+            if count > alignedGuideCount && coach.stage == .preview {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            }
+            alignedGuideCount = count
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
@@ -251,6 +263,10 @@ struct MiraCameraView: View {
                 if coach.stage == .preview {
                     angleLockBadge
                     directorOverlayBar
+                    guideAlignmentBadge
+                }
+                if handsFreeOn && (coach.stage == .preview || coach.stage == .recording) {
+                    handsFreeStatusBadge
                 }
                 if let displayedTip {
                     promptText(displayedTip)
@@ -376,8 +392,65 @@ struct MiraCameraView: View {
                     .accessibilityAddTraits(showMatchCut ? .isSelected : [])
                     .accessibilityIdentifier("mira.camera.matchCut")
                 }
+                Button {
+                    handsFreeOn.toggle()
+                } label: {
+                    Label("Hands-free", systemImage: handsFreeOn ? "mic.fill" : "mic")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(handsFreeOn ? .black : .white)
+                        .padding(.horizontal, 12).frame(minHeight: 36)
+                        .background(handsFreeOn ? .white : .black.opacity(0.68), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(handsFreeOn ? .isSelected : [])
+                .accessibilityIdentifier("mira.camera.handsFree")
             }
         }
+    }
+
+    @ViewBuilder private var guideAlignmentBadge: some View {
+        let total = coach.framingGuides.count
+        if overlayMode == .blueprint && total > 0 {
+            let locked = coach.alignedGuideIDs.count
+            let allLocked = locked >= total
+            HStack(spacing: 6) {
+                Image(systemName: allLocked ? "checkmark.circle.fill" : "viewfinder")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(locked > 0 ? .green : .white.opacity(0.85))
+                    .accessibilityHidden(true)
+                Text(locked > 0 ? "\(locked)/\(total) \(total == 1 ? "guide" : "guides") locked" : "Line up \(total == 1 ? "guide" : "guides")")
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(locked > 0 ? .green : .white)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 5)
+            .background(.black.opacity(0.72), in: Capsule())
+            .overlay(Capsule().strokeBorder(locked > 0 ? Color.green.opacity(0.8) : .white.opacity(0.22), lineWidth: 1))
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("mira.camera.boxAlignment")
+        }
+    }
+
+    private var handsFreeStatusBadge: some View {
+        let hint: String = switch coach.stage {
+        case .recording: "Say \"Stop\" to finish"
+        case .review: "Say \"Keep\" or \"Retake\""
+        default: "Say \"Record\" to start"
+        }
+        let message = coach.lastVoiceCommand.map { "Heard \"\($0)\"" } ?? "Hands-free · \(hint)"
+        return HStack(spacing: 6) {
+            Image(systemName: coach.isListeningForCommands ? "waveform" : "mic.fill")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.green)
+                .accessibilityHidden(true)
+            Text(message)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 5)
+        .background(.black.opacity(0.76), in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.green.opacity(0.65), lineWidth: 1))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("mira.camera.handsFreeStatus")
     }
 
     private func guide(in size: CGSize) -> some View {
@@ -385,7 +458,7 @@ struct MiraCameraView: View {
         let width = rect.width * size.width
         let height = rect.height * size.height
         let color: Color = coach.inFrame ? .green : .white
-        let propGuides = shot.resolvedFramingGuides
+        let propGuides = coach.framingGuides
         return ZStack {
             Group {
                 if shot.pictureType == .face {
@@ -403,17 +476,28 @@ struct MiraCameraView: View {
                 let box = item.normalizedRect
                 let boxW = box.width * size.width
                 let boxH = box.height * size.height
+                let aligned = coach.alignedGuideIDs.contains(item.id)
                 ZStack(alignment: .topLeading) {
+                    if aligned {
+                        RoundedRectangle(cornerRadius: 10)
+                            .fill(Color.green.opacity(0.14))
+                    }
                     MiraCornerBrackets()
-                        .stroke(Color.white.opacity(0.92), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                        .stroke(aligned ? Color.green : Color.white.opacity(0.92), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
                     RoundedRectangle(cornerRadius: 10)
-                        .strokeBorder(Color.white.opacity(0.45), style: StrokeStyle(lineWidth: 1.25, dash: [6, 5]))
-                    Text(item.label)
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(.black)
-                        .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(.white.opacity(0.92), in: Capsule())
-                        .offset(x: 6, y: -12)
+                        .strokeBorder(aligned ? Color.green.opacity(0.8) : Color.white.opacity(0.45), style: StrokeStyle(lineWidth: 1.25, dash: aligned ? [] : [6, 5]))
+                    HStack(spacing: 4) {
+                        if aligned {
+                            Image(systemName: "checkmark")
+                                .font(.caption2.weight(.bold))
+                        }
+                        Text(item.label)
+                            .font(.caption2.weight(.bold))
+                    }
+                    .foregroundStyle(aligned ? .white : .black)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(aligned ? Color.green : Color.white.opacity(0.92), in: Capsule())
+                    .offset(x: 6, y: -12)
                 }
                 .shadow(color: .black.opacity(0.85), radius: 2)
                 .frame(width: boxW, height: boxH)
@@ -524,6 +608,9 @@ struct MiraCameraView: View {
     private func review(_ take: MiraCameraCoach.Take) -> some View {
         VStack(spacing: 12) {
             header
+            if handsFreeOn {
+                handsFreeStatusBadge
+            }
             ScrollView {
                 VStack(spacing: 12) {
                     MiraCameraTakePreview(url: take.url)

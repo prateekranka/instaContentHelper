@@ -25,7 +25,7 @@ final class MiraCameraCapturePipeline: NSObject, @unchecked Sendable {
     private let audioOutput = AVCaptureAudioDataOutput()
     private let movieOutput = AVCaptureMovieFileOutput()
     private let framing: MiraCameraFramingAnalysis
-    private let onFraming: @Sendable (MiraCameraCue?) -> Void
+    private let onFraming: @Sendable (MiraCameraFrameReport) -> Void
     private let onWords: @Sendable (String) -> Void
     private let onSpeechUnavailable: @Sendable () -> Void
     private let onInterruption: @Sendable () -> Void
@@ -48,12 +48,13 @@ final class MiraCameraCapturePipeline: NSObject, @unchecked Sendable {
 
     init(
         framing: MiraFrameType,
-        onFraming: @escaping @Sendable (MiraCameraCue?) -> Void,
+        guides: [MiraFramingGuide] = [],
+        onFraming: @escaping @Sendable (MiraCameraFrameReport) -> Void,
         onWords: @escaping @Sendable (String) -> Void,
         onSpeechUnavailable: @escaping @Sendable () -> Void,
         onInterruption: @escaping @Sendable () -> Void
     ) {
-        self.framing = MiraCameraFramingAnalysis(framing: framing)
+        self.framing = MiraCameraFramingAnalysis(framing: framing, guides: guides)
         self.onFraming = onFraming
         self.onWords = onWords
         self.onSpeechUnavailable = onSpeechUnavailable
@@ -108,10 +109,10 @@ final class MiraCameraCapturePipeline: NSObject, @unchecked Sendable {
     }
 
     #if DEBUG && targetEnvironment(simulator)
-    func inspectFixture(_ landmarks: MiraCameraLandmarks, imageSize: CGSize) async -> MiraCameraCue? {
+    func inspectFixture(_ landmarks: MiraCameraLandmarks, imageSize: CGSize) async -> MiraCameraFrameReport {
         await withCheckedContinuation { continuation in
             videoQueue.async { [self] in
-                continuation.resume(returning: framing.cue(for: landmarks, imageSize: imageSize))
+                continuation.resume(returning: framing.report(for: landmarks, imageSize: imageSize))
             }
         }
     }
@@ -310,7 +311,7 @@ extension MiraCameraCapturePipeline: AVCaptureVideoDataOutputSampleBufferDelegat
             let now = ContinuousClock.now
             guard lastFrame.duration(to: now) >= .milliseconds(240), let buffer = sampleBuffer.imageBuffer else { return }
             lastFrame = now
-            onFraming(framing.cue(for: buffer))
+            onFraming(framing.report(for: buffer))
         } else {
             request?.appendAudioSampleBuffer(sampleBuffer)
         }

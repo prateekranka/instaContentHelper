@@ -39,7 +39,7 @@ final class MiraCameraCaptureFixture {
         return Self(asset: asset, duration: duration, landmarks: landmarks, pipeline: pipeline)
     }
 
-    func play(_ frame: @escaping (CGImage, MiraCameraCue?) -> Void) {
+    func play(_ frame: @escaping (CGImage, MiraCameraFrameReport) -> Void) {
         preview?.cancel()
         preview = Task { [weak self] in
             let start = ContinuousClock.now
@@ -52,9 +52,9 @@ final class MiraCameraCaptureFixture {
                     let result = try await generator.image(at: time)
                     let sample = min(landmarks.count - 1, max(0, Int((result.actualTime.seconds * 4).rounded())))
                     let size = CGSize(width: result.image.width, height: result.image.height)
-                    let cue = await pipeline.inspectFixture(landmarks[sample], imageSize: size)
+                    let report = await pipeline.inspectFixture(landmarks[sample], imageSize: size)
                     guard !Task.isCancelled else { return }
-                    frame(result.image, cue)
+                    frame(result.image, report)
                     try await Task.sleep(for: .milliseconds(250))
                 } catch { return }
             }

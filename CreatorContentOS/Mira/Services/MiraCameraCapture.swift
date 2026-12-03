@@ -48,7 +48,7 @@ final class MiraCameraCapture {
             && AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) != nil
         #endif
     }
-    var onFraming: ((MiraCameraCue?) -> Void)?
+    var onFraming: ((MiraCameraFrameReport) -> Void)?
     var onWords: ((String) -> Void)?
     var onSpeechUnavailable: (() -> Void)?
     var onInterruption: ((URL?) -> Void)?
@@ -107,7 +107,7 @@ final class MiraCameraCapture {
         #endif
     }
 
-    func open(framing: MiraFrameType, locale: String = "en-US", needsSpeech: Bool = true, position: AVCaptureDevice.Position = .front) async -> MiraCameraAccess {
+    func open(framing: MiraFrameType, guides: [MiraFramingGuide] = [], locale: String = "en-US", needsSpeech: Bool = true, position: AVCaptureDevice.Position = .front) async -> MiraCameraAccess {
         close()
         let id = UUID()
         openAttempt = id
@@ -117,10 +117,11 @@ final class MiraCameraCapture {
 
         let worker = MiraCameraCapturePipeline(
             framing: framing,
-            onFraming: { [weak self] cue in
+            guides: guides,
+            onFraming: { [weak self] report in
                 Task { @MainActor [weak self] in
                     guard self?.openAttempt == id else { return }
-                    self?.onFraming?(cue)
+                    self?.onFraming?(report)
                 }
             },
             onWords: { [weak self] words in
@@ -189,9 +190,9 @@ final class MiraCameraCapture {
 
     func resetFraming() {
         #if DEBUG && targetEnvironment(simulator)
-        fixture?.play { [weak self] image, cue in
+        fixture?.play { [weak self] image, report in
             self?.fixtureFrame = UIImage(cgImage: image)
-            self?.onFraming?(cue)
+            self?.onFraming?(report)
         }
         if isFixture { return }
         #endif
@@ -384,6 +385,140 @@ final class MiraCameraCapture {
         }
         microphoneActive = false
         tipAudioActive = false
+    }
+
+    nonisolated private static func speechAllowed() async -> Bool {
+        switch SFSpeechRecognizer.authorizationStatus() {
+        case .authorized: true
+        case .notDetermined:
+            await withCheckedContinuation { continuation in
+                SFSpeechRecognizer.requestAuthorization { @Sendable state in
+                    continuation.resume(returning: state == .authorized)
+                }
+            }
+        default: false
+        }
+    }
+}
+
+enum MiraCameraVoiceCommand: String, Equatable, Sendable {
+    case record, stop, keep, retake
+
+    var displayLabel: String {
+        switch self {
+        case .record: "Record"
+        case .stop: "Stop"
+        case .keep: "Keep"
+        case .retake: "Retake"
+        }
+    }
+
+    static func parse(_ transcript: String) -> Self? {
+        let words = transcript
+            .lowercased()
+            .split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+            .map(String.init)
+        guard let last = words.last else { return nil }
+        let lastTwo = words.count >= 2 ? "\(words[words.count - 2]) \(last)" : last
+        switch lastTwo {
+        case "start recording", "begin recording", "mira record": return .record
+        case "stop recording", "mira stop": return .stop
+        case "try again", "shoot again", "mira retake": return .retake
+        case "next shot", "save clip", "mira keep": return .keep
+        default: break
+        }
+        switch last {
+        case "record", "action", "shoot": return .record
+        case "stop", "cut": return .stop
+        case "retake", "retry": return .retake
+        case "keep", "save": return .keep
+        default: return nil
+        }
+    }
+}
+
+@MainActor @Observable
+final class MiraCameraVoiceCommandListener {
+    private(set) var isListening = false
+    private let engine = AVAudioEngine()
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var recognition: SFSpeechRecognitionTask?
+    private var tapInstalled = false
+    private var attemptID: UUID?
+    private var onCommand: ((MiraCameraVoiceCommand) -> Void)?
+
+    func start(locale: String, isFixture: Bool, onCommand: @escaping (MiraCameraVoiceCommand) -> Void) {
+        stop()
+        let id = UUID()
+        attemptID = id
+        self.onCommand = onCommand
+        #if DEBUG && targetEnvironment(simulator)
+        if isFixture {
+            isListening = true
+            return
+        }
+        #endif
+        Task { @MainActor [weak self] in
+            guard let self, self.attemptID == id else { return }
+            let speechOK = await Self.speechAllowed()
+            guard self.attemptID == id, speechOK else { return }
+            let micOK = await AVAudioApplication.requestRecordPermission()
+            guard self.attemptID == id, micOK else { return }
+            self.beginAudioCapture(locale: locale, id: id)
+        }
+    }
+
+    func stop() {
+        attemptID = nil
+        onCommand = nil
+        isListening = false
+        engine.stop()
+        if tapInstalled {
+            engine.inputNode.removeTap(onBus: 0)
+            tapInstalled = false
+        }
+        request?.endAudio()
+        recognition?.cancel()
+        request = nil
+        recognition = nil
+    }
+
+    private func beginAudioCapture(locale: String, id: UUID) {
+        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: locale)),
+              recognizer.isAvailable, recognizer.supportsOnDeviceRecognition else { return }
+        do {
+            let audio = AVAudioSession.sharedInstance()
+            try audio.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .duckOthers])
+            try audio.setActive(true)
+            let req = SFSpeechAudioBufferRecognitionRequest()
+            req.requiresOnDeviceRecognition = true
+            req.shouldReportPartialResults = true
+            request = req
+            let input = engine.inputNode
+            let format = input.outputFormat(forBus: 0)
+            input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+                req.append(buffer)
+            }
+            tapInstalled = true
+            recognition = recognizer.recognitionTask(with: req) { [weak self] result, error in
+                let text = result?.bestTranscription.formattedString
+                let ended = error != nil || result?.isFinal == true
+                Task { @MainActor [weak self] in
+                    guard let self, self.attemptID == id else { return }
+                    if let text, let command = MiraCameraVoiceCommand.parse(text) {
+                        self.onCommand?(command)
+                    }
+                    if ended {
+                        self.stop()
+                    }
+                }
+            }
+            engine.prepare()
+            try engine.start()
+            isListening = true
+        } catch {
+            stop()
+        }
     }
 
     nonisolated private static func speechAllowed() async -> Bool {
