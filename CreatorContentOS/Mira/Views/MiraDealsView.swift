@@ -34,12 +34,34 @@ struct MiraDealBriefView: View {
     let needsConsent: Bool
     let onRead: () -> Void
     let onReviewConsent: () -> Void
-    let onConfirm: () -> Void
+    let onConfirm: () -> UUID?
     let onSaveAsReel: () -> Void
+    var onClose: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var blankText = ""
+    @State private var confirmedDealID: UUID?
 
     var body: some View {
+        Group {
+            if let confirmedDealID {
+                MiraDealDetailView(store: store, id: confirmedDealID) {
+                    onClose?()
+                    dismiss()
+                }
+            } else {
+                briefContent
+            }
+        }
+        .alert("Mira", isPresented: Binding(
+            get: { store.library.alert != nil }, set: { if !$0 { store.dismissError() } }
+        )) {
+            Button("OK") { store.dismissError() }
+        } message: {
+            Text(store.library.alert ?? "")
+        }
+    }
+
+    private var briefContent: some View {
         MiraPage {
             switch store.dealBriefState {
             case .empty, .editing, .failed:
@@ -54,8 +76,10 @@ struct MiraDealBriefView: View {
                 if case .reviewing(let draft, let terms) = store.proposedDeal {
                     Text("Check these details against your brief")
                     MiraDealTermsView(terms: terms, source: draft.text)
-                    Button(MiraDealCardState.reviewing(draft, terms).nextAction.title, action: onConfirm)
-                        .buttonStyle(MiraPrimaryStyle())
+                    Button(MiraDealCardState.reviewing(draft, terms).nextAction.title) {
+                        confirmedDealID = onConfirm()
+                    }
+                    .buttonStyle(MiraPrimaryStyle())
                     Button("Edit brief") { store.editDealBrief(draft.text) }.buttonStyle(.bordered)
                 }
             }
@@ -75,16 +99,10 @@ struct MiraDealBriefView: View {
             ToolbarItem(placement: .cancellationAction) {
                 Button(store.dealBriefState.record == nil ? "Cancel" : "Close") {
                     if store.dealBriefState.record != nil { store.save() }
+                    onClose?()
                     dismiss()
                 }
             }
-        }
-        .alert("Mira", isPresented: Binding(
-            get: { store.library.alert != nil }, set: { if !$0 { store.dismissError() } }
-        )) {
-            Button("OK") { store.dismissError() }
-        } message: {
-            Text(store.library.alert ?? "")
         }
     }
 
@@ -192,10 +210,28 @@ private struct MiraDealTermsView: View {
 struct MiraDealDetailView: View {
     let store: MiraStore
     let id: UUID
+    var onClose: (() -> Void)? = nil
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        if let deal = store.deals.first(where: { $0.id == id }) {
-            content(deal)
+        Group {
+            if let deal = store.deals.first(where: { $0.id == id }) {
+                content(deal)
+            } else {
+                MiraPage {
+                    Text("This deal is no longer available.")
+                }
+                .navigationTitle("Deal")
+                .navigationBarTitleDisplayMode(.inline)
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Close") {
+                    onClose?()
+                    dismiss()
+                }
+            }
         }
     }
 

@@ -170,6 +170,7 @@ struct MiraTextInput: View {
                 .submitLabel(.done)
                 .focused(focus, equals: id)
                 .onSubmit { focus.wrappedValue = nil }
+                .accessibilityLabel(title)
         }
     }
 
@@ -307,22 +308,79 @@ struct MiraFeedCard<Content: View>: View {
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(MiraTheme.surface, in: RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(MiraTheme.edge, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(MiraTheme.edge.opacity(0.65), lineWidth: 1))
+    }
+}
+
+struct MiraHeroCard<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) { content }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(MiraTheme.surface, in: RoundedRectangle(cornerRadius: 20))
+            .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(MiraTheme.ink.opacity(0.28), lineWidth: 1.5))
+            .shadow(color: .black.opacity(0.06), radius: 10, y: 4)
+    }
+}
+
+struct MiraStudioStageBar: View {
+    let activeIndex: Int
+    private static let stages = ["Idea", "Script", "Shots", "Shoot", "Edit"]
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(Self.stages.indices, id: \.self) { index in
+                let isDone = index < activeIndex
+                let isCurrent = index == activeIndex
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(isDone || isCurrent ? MiraTheme.ink : MiraTheme.edge.opacity(0.45))
+                        .frame(width: isCurrent ? 7 : 5, height: isCurrent ? 7 : 5)
+                    Text(Self.stages[index])
+                        .font(.caption.weight(isCurrent ? .bold : .medium))
+                        .foregroundStyle(isCurrent ? MiraTheme.ink : (isDone ? MiraTheme.secondaryInk : MiraTheme.secondaryInk.opacity(0.75)))
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, isCurrent ? 8 : 4)
+                .padding(.vertical, 4)
+                .background(isCurrent ? MiraTheme.ink.opacity(0.09) : Color.clear, in: Capsule())
+                if index < Self.stages.count - 1 {
+                    Spacer(minLength: 2)
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Stage: \(Self.stages[min(max(0, activeIndex), Self.stages.count - 1)])")
     }
 }
 
 struct MiraTaskHeading: View {
     let step: MiraTaskStep
 
+    private var stageIndex: Int {
+        switch step {
+        case .idea: 0
+        case .words: 1
+        case .shotList: 2
+        case .shoot: 3
+        case .upload, .deliver: 4
+        }
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text("\(step.number) / \(MiraTaskStep.total)")
-                .font(.subheadline.monospacedDigit())
-                .foregroundStyle(MiraTheme.secondaryInk)
-                .accessibilityIdentifier("mira.task.step")
-            Text(step.title)
-                .font(.title2.bold())
-                .accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: 8) {
+            MiraStudioStageBar(activeIndex: stageIndex)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(step.number) / \(MiraTaskStep.total)")
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(MiraTheme.secondaryInk)
+                    .accessibilityIdentifier("mira.task.step")
+                Text(step.title)
+                    .font(.title2.bold())
+                    .accessibilityAddTraits(.isHeader)
+            }
         }
     }
 }

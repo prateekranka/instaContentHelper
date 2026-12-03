@@ -255,7 +255,7 @@ test('E1 tabs show the Home request and My Brand keeps archived Reels reachable'
   const compose = screen.getByTestId('mira.deals.compose');
   const brandBar = screen.getByTestId('mira.ask.brand');
   await expect(brandBar).toHaveCount(1);
-  await expect(brandBar).toHaveAccessibleName('Ask Mira for a Reel idea');
+  await expect(brandBar).toHaveAccessibleName('Start a Reel from your brand…');
   await bottomAboveTabs(app, screen, compose, 'mira.ask.brand', 'e1-my-brand-deals-clearance');
   await expect(compose).toHaveAccessibleName('Paste a brand brief');
   await tap(screen, compose);

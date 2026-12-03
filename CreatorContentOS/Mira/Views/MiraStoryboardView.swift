@@ -1,7 +1,19 @@
 import SwiftUI
 
+struct MiraPictureUnavailableAction: Sendable {
+    private let handler: @MainActor @Sendable (UUID, UUID, UUID, URL) -> Void
+
+    init(_ handler: @escaping @MainActor @Sendable (UUID, UUID, UUID, URL) -> Void = { _, _, _, _ in }) {
+        self.handler = handler
+    }
+
+    @MainActor func callAsFunction(_ projectID: UUID, _ boardID: UUID, _ shotID: UUID, _ url: URL) {
+        handler(projectID, boardID, shotID, url)
+    }
+}
+
 extension EnvironmentValues {
-    @Entry var miraPictureUnavailable: (UUID, UUID, UUID, URL) -> Void = { _, _, _, _ in }
+    @Entry var miraPictureUnavailable = MiraPictureUnavailableAction()
 }
 
 struct MiraStoryboardView: View {
@@ -54,7 +66,9 @@ struct MiraStoryboardView: View {
                                 Text("Record these words separately.").font(.title3)
                             }
                         }
-                        Text("About \(shot.editedSeconds) seconds in your Reel · record for \(shot.recordingSeconds) seconds")
+                        Text("About \(shot.editedSeconds) seconds in your Reel.")
+                            .font(.title3)
+                        Text("Record for about \(shot.recordingSeconds) seconds.")
                             .font(.title3)
                         DisclosureGroup("Filming details") {
                             VStack(alignment: .leading, spacing: 12) {
@@ -202,12 +216,20 @@ struct MiraShootingView: View {
     @State private var cameraFinished = false
 
     var body: some View {
+        let currentProject = store.project(projectID)
+        let gateState: Int = if let currentProject, !currentProject.isApproved {
+            0
+        } else if let currentProject, !currentProject.canFilm {
+            1
+        } else {
+            2
+        }
         MiraPage {
-            if let project = store.project(projectID), !project.isApproved {
+            if let project = currentProject, !project.isApproved {
                 MiraApproveFirst(onWords: onWords)
-            } else if let project = store.project(projectID), !project.canFilm {
+            } else if let project = currentProject, !project.canFilm {
                 MiraUpdateShots(onWords: onWords)
-            } else if let project = store.project(projectID), let board = project.storyboard,
+            } else if let project = currentProject, let board = project.storyboard,
                 !board.shots.isEmpty
             {
                 let index = min(max(0, project.shotIndex), board.shots.count - 1)
@@ -267,7 +289,9 @@ struct MiraShootingView: View {
             } else {
                 Text("Make a shot list before filming.")
             }
-        }.navigationTitle("Filming").navigationBarTitleDisplayMode(.inline)
+        }
+        .id(gateState)
+        .navigationTitle("Filming").navigationBarTitleDisplayMode(.inline)
             .toolbarVisibility(MiraCameraCapture.showsCamera ? .hidden : .automatic, for: .tabBar)
             .onAppear {
                 store.startFilming(projectID, tab: tab)

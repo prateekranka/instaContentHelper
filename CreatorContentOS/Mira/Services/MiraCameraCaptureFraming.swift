@@ -1,6 +1,52 @@
 import CoreGraphics
+import CoreMotion
 import CoreVideo
+import Observation
 import Vision
+
+@MainActor @Observable
+final class MiraCameraTiltMonitor {
+    private(set) var currentPitchDegrees: Double?
+    private(set) var isAvailable = false
+
+    @ObservationIgnored private let motion = CMMotionManager()
+    private var running = false
+
+    func start() {
+        guard !running else { return }
+        isAvailable = motion.isDeviceMotionAvailable
+        guard isAvailable else { return }
+        running = true
+        motion.deviceMotionUpdateInterval = 1.0 / 15.0
+        motion.startDeviceMotionUpdates(to: .main) { [weak self] data, _ in
+            guard let self, let gravity = data?.gravity else { return }
+            // Portrait upright: gravity.y ~ -1, gravity.z ~ 0 -> 0 deg (eye-level)
+            // Flat-lay overhead pointing down: gravity.z ~ -1, gravity.y ~ 0 -> 90 deg
+            let radians = atan2(-gravity.z, -gravity.y)
+            let degrees = radians * 180.0 / .pi
+            self.currentPitchDegrees = min(max(-90, degrees), 90)
+        }
+    }
+
+    func stop() {
+        guard running else { return }
+        running = false
+        motion.stopDeviceMotionUpdates()
+        currentPitchDegrees = nil
+    }
+
+    func isAligned(to targetDegrees: Double, tolerance: Double = 8) -> Bool {
+        guard let currentPitchDegrees else { return false }
+        return abs(currentPitchDegrees - targetDegrees) <= tolerance
+    }
+
+    func guidanceTip(for targetDegrees: Double, tolerance: Double = 8) -> String? {
+        guard let currentPitchDegrees else { return nil }
+        let delta = targetDegrees - currentPitchDegrees
+        if abs(delta) <= tolerance { return "Angle locked" }
+        return delta > 0 ? "Tilt phone down" : "Tilt phone up"
+    }
+}
 
 enum MiraCameraCue: Equatable, Sendable {
     case findFrame

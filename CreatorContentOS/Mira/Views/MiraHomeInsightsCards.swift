@@ -5,26 +5,81 @@ struct MiraHomeProgressCard: View {
     let scope: MiraDailyNoteScope?
 
     var body: some View {
-        MiraFeedCard {
-            MiraSectionTitle(text: "How you're doing")
-            switch state {
-            case .loading(let owner, _) where owner == scope:
-                ProgressView("Checking your Instagram insights")
-            case .ready(let owner, let data) where owner == scope:
-                if let source = data.sourceLabel { Text(source).font(.caption) }
-                ForEach(data.metrics) { metric in
-                    VStack(alignment: .leading, spacing: 4) {
-                        LabeledContent(metric.label, value: metric.value ?? "Not enough data yet")
-                        if metric.value != nil {
-                            Text(metric.change ?? "Not enough data yet")
-                                .font(.caption).foregroundStyle(MiraTheme.secondaryInk)
+        switch state {
+        case .loading(let owner, _) where owner == scope:
+            HStack(spacing: 10) {
+                ProgressView()
+                Text("Checking Instagram insights")
+                    .font(.subheadline)
+                    .foregroundStyle(MiraTheme.secondaryInk)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(MiraTheme.surface.opacity(0.75), in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(MiraTheme.edge.opacity(0.45), lineWidth: 1))
+        case .ready(let owner, let data) where owner == scope:
+            let populated = data.metrics.filter { $0.value != nil }
+            if !populated.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("How you're doing")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(MiraTheme.secondaryInk)
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        if let source = data.sourceLabel {
+                            Text(source)
+                                .font(.caption)
+                                .foregroundStyle(MiraTheme.secondaryInk)
+                        }
+                    }
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(populated) { metric in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(metric.label)
+                                    .font(.caption)
+                                    .foregroundStyle(MiraTheme.secondaryInk)
+                                Text(metric.value ?? "")
+                                    .font(.headline.monospacedDigit())
+                                if let change = metric.change, !change.isEmpty {
+                                    Text(change)
+                                        .font(.caption2)
+                                        .foregroundStyle(MiraTheme.secondaryInk)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
                 }
-            default:
-                Text("Not enough data yet")
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(MiraTheme.surface.opacity(0.8), in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(MiraTheme.edge.opacity(0.45), lineWidth: 1))
+                .accessibilityIdentifier("mira.home.insightsSummary")
+            } else {
+                emptySummaryStrip
             }
+        default:
+            emptySummaryStrip
         }
+    }
+
+    private var emptySummaryStrip: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "chart.bar")
+                .font(.footnote)
+                .foregroundStyle(MiraTheme.secondaryInk)
+                .accessibilityHidden(true)
+            Text("Instagram stats will appear here once you have post history.")
+                .font(.footnote)
+                .foregroundStyle(MiraTheme.secondaryInk)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(MiraTheme.surface.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(MiraTheme.edge.opacity(0.35), lineWidth: 1))
+        .accessibilityIdentifier("mira.home.insightsEmpty")
     }
 }
 
@@ -32,7 +87,10 @@ struct MiraHomeWhatWorkedCards: View {
     let state: MiraHomeInsightsState
     let scope: MiraDailyNoteScope?
     let canPick: Bool
+    var brandPillars: [String] = []
     let onPost: (MiraInsightPost) -> Void
+    var onPillar: ((String) -> Void)? = nil
+    var onOpenBrand: (() -> Void)? = nil
 
     var body: some View {
         if case .ready(let owner, let data) = state, owner == scope, !data.posts.isEmpty {
@@ -56,7 +114,57 @@ struct MiraHomeWhatWorkedCards: View {
                         .accessibilityIdentifier("mira.home.whatWorked.action.\(index)")
                 }
             }
+        } else if !brandPillars.isEmpty, let onPillar {
+            MiraFeedCard {
+                Text("From your brand")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(MiraTheme.secondaryInk)
+                    .accessibilityAddTraits(.isHeader)
+                Text("Tap a pillar to spin up a fresh Reel angle.")
+                    .font(.subheadline)
+                    .foregroundStyle(MiraTheme.secondaryInk)
+                MiraChipFlow(spacing: 8) {
+                    ForEach(Array(brandPillars.prefix(4).enumerated()), id: \.offset) { index, pillar in
+                        Button {
+                            onPillar(pillar)
+                        } label: {
+                            Text(pillar)
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 14).frame(minHeight: 40)
+                                .foregroundStyle(MiraTheme.ink)
+                                .background(MiraTheme.field, in: Capsule())
+                                .overlay(Capsule().strokeBorder(MiraTheme.edge.opacity(0.8), lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!canPick)
+                        .accessibilityIdentifier("mira.home.brandPillar.\(index)")
+                    }
+                }
+            }
+            .accessibilityIdentifier("mira.home.brandHooks")
+        } else if let onOpenBrand {
+            MiraFeedCard {
+                Text("Make Mira sound like you")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                Text("Add your pillars and tone in My Brand so your home ideas match your style.")
+                    .font(.subheadline)
+                    .foregroundStyle(MiraTheme.secondaryInk)
+                Button("Open My Brand", action: onOpenBrand)
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                    .accessibilityIdentifier("mira.home.openBrand")
+            }
         }
+    }
+}
+
+struct MiraDailyNoteText: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .accessibilityIdentifier("mira.home.dailyNote.text")
     }
 }
 
@@ -75,7 +183,7 @@ struct MiraDailyNoteCard: View {
         case .ready(let owner, let note, let usesInstagram) where owner == scope && (!usesInstagram || allowsInstagram):
             MiraFeedCard {
                 MiraSectionTitle(text: "Mira noticed")
-                Text(note.noticed).accessibilityIdentifier("mira.home.dailyNote.text")
+                MiraDailyNoteText(text: note.noticed)
                 if note.canAct(in: work) {
                     Button(note.buttonText) { onAction(note.action) }
                         .buttonStyle(MiraPrimaryStyle())

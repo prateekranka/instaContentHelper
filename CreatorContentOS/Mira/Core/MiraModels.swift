@@ -99,6 +99,28 @@ enum MiraFrameType: String, Codable, Sendable {
         return .halfBody
     }
 }
+struct MiraFramingGuide: Codable, Equatable, Identifiable, Sendable {
+    enum Kind: String, Codable, Sendable {
+        case subject, prop, horizon
+    }
+
+    var id = UUID()
+    var label: String
+    var kind: Kind = .prop
+    var x: Double
+    var y: Double
+    var width: Double
+    var height: Double
+
+    var normalizedRect: CGRect {
+        let clampedX = min(max(0, x), 0.95)
+        let clampedY = min(max(0, y), 0.95)
+        let clampedW = min(max(0.05, width), 1.0 - clampedX)
+        let clampedH = min(max(0.05, height), 1.0 - clampedY)
+        return CGRect(x: clampedX, y: clampedY, width: clampedW, height: clampedH)
+    }
+}
+
 struct MiraShot: Codable, Equatable, Identifiable, Sendable {
     var id = UUID()
     var purpose: String
@@ -110,6 +132,8 @@ struct MiraShot: Codable, Equatable, Identifiable, Sendable {
     var distance = ""
     var framing = ""
     var frameType: MiraFrameType?
+    var framingGuides: [MiraFramingGuide]? = nil
+    var targetPitchDegrees: Double? = nil
     var pictureType: MiraFrameType { frameType ?? .forFraming(framing) }
     var action: String
     var words: String
@@ -122,11 +146,79 @@ struct MiraShot: Codable, Equatable, Identifiable, Sendable {
         copy.frameType = other.frameType
         return copy == other
     }
+
+    var resolvedTargetPitchDegrees: Double? {
+        if let targetPitchDegrees { return targetPitchDegrees }
+        let combined = "\(placement) \(framing)".lowercased()
+        if ["overhead", "top-down", "top down", "flat lay", "flat-lay", "from above", "bird"]
+            .contains(where: combined.contains) {
+            return 90
+        }
+        if ["45", "tabletop", "counter", "angled down", "tilted down", "desk"]
+            .contains(where: combined.contains) {
+            return 45
+        }
+        if ["eye level", "eye-level", "chest", "straight on", "upright", "shelf", "tripod"]
+            .contains(where: combined.contains) {
+            return 0
+        }
+        return pictureType == .closeUp ? 45 : 0
+    }
+
+    var targetPitchLabel: String? {
+        guard let pitch = resolvedTargetPitchDegrees else { return nil }
+        let rounded = Int(pitch.rounded())
+        if rounded >= 75 { return "\(rounded)° Overhead" }
+        if rounded >= 25 { return "\(rounded)° Tabletop" }
+        return "\(rounded)° Eye-level"
+    }
+
+    var resolvedFramingGuides: [MiraFramingGuide] {
+        if let framingGuides, !framingGuides.isEmpty { return framingGuides }
+        let propNames = Self.extractedProps(from: props)
+        guard !propNames.isEmpty else { return [] }
+        let isCloseUp = pictureType == .closeUp
+        let count = propNames.count
+        return propNames.enumerated().map { index, label in
+            let slotWidth: Double = count == 1 ? 0.44 : (count == 2 ? 0.36 : 0.27)
+            let gap: Double = 0.04
+            let totalWidth = Double(count) * slotWidth + Double(max(0, count - 1)) * gap
+            let startX = (1.0 - totalWidth) / 2.0
+            let x = startX + Double(index) * (slotWidth + gap)
+            let y: Double = isCloseUp ? (index % 2 == 0 ? 0.34 : 0.44) : 0.56
+            let height: Double = isCloseUp ? 0.24 : 0.18
+            return MiraFramingGuide(label: label, kind: .prop, x: x, y: y, width: slotWidth, height: height)
+        }
+    }
+
+    private static func extractedProps(from raw: String) -> [String] {
+        let ignored: Set<String> = [
+            "none", "no props", "nothing", "n/a", "na", "phone", "tripod", "phone only",
+            "just your phone", "camera", "ring light", "window light",
+        ]
+        let normalized = raw
+            .replacingOccurrences(of: " and ", with: ",", options: .caseInsensitive)
+            .replacingOccurrences(of: "&", with: ",")
+            .replacingOccurrences(of: ";", with: ",")
+            .replacingOccurrences(of: "·", with: ",")
+        var seen: Set<String> = []
+        return normalized
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { item in
+                let lower = item.lowercased()
+                guard !lower.isEmpty, lower.count <= 26, !ignored.contains(lower),
+                      !lower.hasPrefix("no "), !lower.hasPrefix("none") else { return false }
+                return seen.insert(lower).inserted
+            }
+            .prefix(3)
+            .map { $0.prefix(1).uppercased() + $0.dropFirst() }
+    }
 }
 extension MiraShot {
     private enum CodingKeys: String, CodingKey {
         case id, purpose, editedSeconds, recordingSeconds, location, props, placement, distance, framing,
-            frameType, action, words, voiceover, onScreenText, simplerAlternative
+            frameType, framingGuides, targetPitchDegrees, action, words, voiceover, onScreenText, simplerAlternative
     }
 
     init(from decoder: Decoder) throws {
@@ -141,6 +233,8 @@ extension MiraShot {
         distance = try values.decodeIfPresent(String.self, forKey: .distance) ?? ""
         framing = try values.decodeIfPresent(String.self, forKey: .framing) ?? ""
         frameType = try values.decodeIfPresent(MiraFrameType.self, forKey: .frameType)
+        framingGuides = try values.decodeIfPresent([MiraFramingGuide].self, forKey: .framingGuides)
+        targetPitchDegrees = try values.decodeIfPresent(Double.self, forKey: .targetPitchDegrees)
         action = try values.decode(String.self, forKey: .action)
         words = try values.decode(String.self, forKey: .words)
         voiceover = try values.decode(Bool.self, forKey: .voiceover)
@@ -160,6 +254,8 @@ extension MiraShot {
         try values.encodeIfPresent(distance.isEmpty ? nil : distance, forKey: .distance)
         try values.encodeIfPresent(framing.isEmpty ? nil : framing, forKey: .framing)
         try values.encodeIfPresent(frameType, forKey: .frameType)
+        try values.encodeIfPresent(framingGuides?.isEmpty == false ? framingGuides : nil, forKey: .framingGuides)
+        try values.encodeIfPresent(targetPitchDegrees, forKey: .targetPitchDegrees)
         try values.encode(action, forKey: .action)
         try values.encode(words, forKey: .words)
         try values.encode(voiceover, forKey: .voiceover)

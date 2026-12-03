@@ -27,8 +27,16 @@ struct MiraDeliveryView: View {
     @State private var openingWhatsApp = false
 
     var body: some View {
+        let currentProject = store.project(projectID)
+        let gateState: Int = if let currentProject, !currentProject.isApproved {
+            0
+        } else if let currentProject, !currentProject.canFilm {
+            1
+        } else {
+            2
+        }
         MiraPage {
-            if let project = store.project(projectID) {
+            if let project = currentProject {
                 if !project.isApproved {
                     MiraApproveFirst(onWords: onWords)
                 } else if !project.canFilm {
@@ -38,6 +46,7 @@ struct MiraDeliveryView: View {
                 }
             }
         }
+        .id(gateState)
         .miraBottomAction(whileEditing: true) {
             if let project = store.project(projectID), project.canFilm,
                let deal = store.deliveryDeal(for: project), deal.tracker.brandToldAt == nil {

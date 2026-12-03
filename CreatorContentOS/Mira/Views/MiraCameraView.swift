@@ -29,6 +29,12 @@ struct MiraCameraView: View {
     @State private var showPhotos = false
     @State private var replacingClipID: UUID?
     @State private var onScreen = false
+    @State private var overlayMode: MiraCameraOverlayMode = .blueprint
+    @State private var ghostOpacity: Double = 0.25
+    @State private var showMatchCut = false
+    @State private var previousFrame: UIImage?
+    @State private var tilt = MiraCameraTiltMonitor()
+    @State private var wasAngleAligned = false
 
     init(shot: MiraShot, index: Int, total: Int, language: MiraLanguage, projectID: UUID, boardID: UUID,
          store: MiraStore, media: MiraReelMedia, photoCopyFailed: Bool,
@@ -89,10 +95,19 @@ struct MiraCameraView: View {
         .task {
             onScreen = true
             guard !showPhotos else { return }
+            tilt.start()
+            async let lastFrame: Void = loadPreviousLastFrame()
             coach.voiceOn = voiceOn
             await coach.open(language: language, writingSystem: store.document.profile.writingSystem)
+            _ = await lastFrame
         }
         .onChange(of: voiceOn) { _, value in coach.voiceOn = value }
+        .onChange(of: isAngleAligned) { _, aligned in
+            if aligned && !wasAngleAligned && coach.stage == .preview {
+                UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+            }
+            wasAngleAligned = aligned
+        }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active: if !coach.helpOpen { coach.resume() }
@@ -104,6 +119,7 @@ struct MiraCameraView: View {
         .onChange(of: shot) { _, _ in onClose() }
         .onDisappear {
             onScreen = false
+            tilt.stop()
             coach.close()
         }
         .sheet(isPresented: Binding(get: { coach.helpOpen }, set: { coach.setHelp($0) })) {
@@ -164,21 +180,83 @@ struct MiraCameraView: View {
             }
     }
 
+    private var referencePictureURL: URL? {
+        guard let project = store.project(projectID),
+              case .ready(let url, _) = store.picture(in: project, boardID: boardID, shotID: shot.id) else {
+            return nil
+        }
+        return url
+    }
+
+    private var previousClipURL: URL? {
+        guard index > 0,
+              let project = store.project(projectID),
+              let board = project.storyboards.first(where: { $0.id == boardID }),
+              board.shots.indices.contains(index - 1),
+              let clipID = project.delivery?.plans[boardID]?.assignments[board.shots[index - 1].id],
+              let clip = project.delivery?.clips.first(where: { $0.id == clipID }) else { return nil }
+        return media.url(for: clip)
+    }
+
+    private var isAngleAligned: Bool {
+        guard let target = shot.resolvedTargetPitchDegrees else { return false }
+        return tilt.isAligned(to: target)
+    }
+
+    private func loadPreviousLastFrame() async {
+        guard let url = previousClipURL else {
+            previousFrame = nil
+            return
+        }
+        let asset = AVURLAsset(url: url)
+        guard let duration = try? await asset.load(.duration), duration.isNumeric, duration.seconds > 0 else {
+            previousFrame = nil
+            return
+        }
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        let time = CMTime(seconds: max(0, duration.seconds - 0.1), preferredTimescale: 600)
+        if let result = try? await generator.image(at: time) {
+            previousFrame = UIImage(cgImage: result.image)
+        }
+    }
+
     private var filming: some View {
         ZStack {
             GeometryReader { geometry in
                 ZStack {
                     preview
-                    guide(in: geometry.size)
+                    if showMatchCut, let previousFrame {
+                        Image(uiImage: previousFrame)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: geometry.size.width, height: geometry.size.height)
+                            .clipped()
+                            .opacity(0.14)
+                    }
+                    if overlayMode == .ghost {
+                        ghostOverlay(in: geometry.size)
+                    }
+                    if overlayMode == .blueprint {
+                        guide(in: geometry.size)
+                    }
                 }
                 .onGeometryChange(for: CGSize.self, of: { $0.size }) { coach.capture.setPreviewSize($0) }
             }
             .ignoresSafeArea()
             .accessibilityHidden(true)
 
-            VStack(spacing: 0) {
+            VStack(spacing: 8) {
                 header
-                Spacer(minLength: 12)
+                if coach.stage == .preview {
+                    angleLockBadge
+                    directorOverlayBar
+                }
+                if let displayedTip {
+                    promptText(displayedTip)
+                        .accessibilityIdentifier("mira.camera.tip")
+                }
+                Spacer(minLength: 12).frame(maxHeight: 80)
                 prompt
                 Spacer(minLength: 12)
                 if let error = coach.error {
@@ -204,22 +282,144 @@ struct MiraCameraView: View {
         }
     }
 
+    @ViewBuilder private func ghostOverlay(in size: CGSize) -> some View {
+        if let url = referencePictureURL {
+            AsyncImage(url: url) { phase in
+                if case .success(let image) = phase {
+                    image.resizable().scaledToFill()
+                        .frame(width: size.width, height: size.height)
+                        .clipped()
+                        .opacity(ghostOpacity)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var angleLockBadge: some View {
+        if let target = shot.resolvedTargetPitchDegrees, let label = shot.targetPitchLabel {
+            let aligned = tilt.isAligned(to: target)
+            let tip = tilt.guidanceTip(for: target)
+            HStack(spacing: 6) {
+                Image(systemName: aligned ? "checkmark.circle.fill" : "level")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(aligned ? .green : .white)
+                    .accessibilityHidden(true)
+                Text(label)
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                if let current = tilt.currentPitchDegrees {
+                    Text("· \(Int(current.rounded()))°")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(aligned ? .green : .white.opacity(0.85))
+                }
+                if let tip, !aligned {
+                    Text("· \(tip)")
+                        .font(.caption)
+                        .foregroundStyle(.yellow)
+                }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(.black.opacity(0.72), in: Capsule())
+            .overlay(Capsule().strokeBorder(aligned ? Color.green.opacity(0.8) : .white.opacity(0.22), lineWidth: 1))
+            .accessibilityIdentifier("mira.camera.angleLock")
+        }
+    }
+
+    private var directorOverlayBar: some View {
+        VStack(spacing: 8) {
+            if overlayMode == .ghost {
+                HStack(spacing: 10) {
+                    Text("Ghost \(Int((ghostOpacity * 100).rounded()))%")
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .frame(width: 72, alignment: .leading)
+                    if referencePictureURL != nil {
+                        Slider(value: $ghostOpacity, in: 0.0...0.40, step: 0.05)
+                            .tint(.white)
+                            .accessibilityLabel("Reference ghost opacity")
+                            .accessibilityIdentifier("mira.camera.ghostOpacity")
+                    } else {
+                        Text("No reference image yet")
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.75))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .background(.black.opacity(0.75), in: Capsule())
+            }
+            HStack(spacing: 6) {
+                ForEach(MiraCameraOverlayMode.allCases, id: \.self) { mode in
+                    let selected = overlayMode == mode
+                    Button {
+                        overlayMode = mode
+                    } label: {
+                        Text(mode.label)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(selected ? .black : .white)
+                            .padding(.horizontal, 12).frame(minHeight: 36)
+                            .background(selected ? .white : .black.opacity(0.68), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .accessibilityIdentifier("mira.camera.overlay.\(mode.rawValue)")
+                }
+                if previousFrame != nil {
+                    Button {
+                        showMatchCut.toggle()
+                    } label: {
+                        Label("Match cut", systemImage: "square.on.square")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(showMatchCut ? .black : .white)
+                            .padding(.horizontal, 12).frame(minHeight: 36)
+                            .background(showMatchCut ? .white : .black.opacity(0.68), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(showMatchCut ? .isSelected : [])
+                    .accessibilityIdentifier("mira.camera.matchCut")
+                }
+            }
+        }
+    }
+
     private func guide(in size: CGSize) -> some View {
         let rect = MiraCameraGuide.normalizedRect(for: shot.pictureType)
         let width = rect.width * size.width
         let height = rect.height * size.height
         let color: Color = coach.inFrame ? .green : .white
-        return Group {
-            if shot.pictureType == .face {
-                Ellipse().strokeBorder(color, lineWidth: 3)
-            } else {
-                RoundedRectangle(cornerRadius: min(width, height) * 0.1)
-                    .strokeBorder(color, style: StrokeStyle(lineWidth: 3, dash: coach.inFrame ? [] : [16, 8]))
+        let propGuides = shot.resolvedFramingGuides
+        return ZStack {
+            Group {
+                if shot.pictureType == .face {
+                    Ellipse().strokeBorder(color, lineWidth: 3)
+                } else {
+                    RoundedRectangle(cornerRadius: min(width, height) * 0.1)
+                        .strokeBorder(color, style: StrokeStyle(lineWidth: 3, dash: coach.inFrame ? [] : [16, 8]))
+                }
+            }
+            .shadow(color: .black, radius: 2)
+            .frame(width: width, height: height)
+            .position(x: rect.midX * size.width, y: rect.midY * size.height)
+
+            ForEach(propGuides) { item in
+                let box = item.normalizedRect
+                let boxW = box.width * size.width
+                let boxH = box.height * size.height
+                ZStack(alignment: .topLeading) {
+                    MiraCornerBrackets()
+                        .stroke(Color.white.opacity(0.92), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                    RoundedRectangle(cornerRadius: 10)
+                        .strokeBorder(Color.white.opacity(0.45), style: StrokeStyle(lineWidth: 1.25, dash: [6, 5]))
+                    Text(item.label)
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(.white.opacity(0.92), in: Capsule())
+                        .offset(x: 6, y: -12)
+                }
+                .shadow(color: .black.opacity(0.85), radius: 2)
+                .frame(width: boxW, height: boxH)
+                .position(x: box.midX * size.width, y: box.midY * size.height)
             }
         }
-        .shadow(color: .black, radius: 2)
-        .frame(width: width, height: height)
-        .position(x: rect.midX * size.width, y: rect.midY * size.height)
     }
 
     @ViewBuilder private var prompt: some View {
@@ -240,19 +440,18 @@ struct MiraCameraView: View {
             .background(.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 14))
     }
 
+    private var displayedTip: String? {
+        if !coach.tip.isEmpty && coach.stage != .recording && coach.stage != .finishing {
+            coach.tip
+        } else if coach.stage == .preview && shot.pictureType == .closeUp {
+            "Line up your shot, then tap Record."
+        } else {
+            nil
+        }
+    }
+
     private var controls: some View {
         VStack(spacing: 10) {
-            let displayedTip: String? = if !coach.tip.isEmpty && coach.stage != .recording && coach.stage != .finishing {
-                coach.tip
-            } else if coach.stage == .preview && shot.pictureType == .closeUp {
-                "Line up your shot, then tap Record."
-            } else {
-                nil
-            }
-            if let displayedTip {
-                promptText(displayedTip)
-                    .accessibilityIdentifier("mira.camera.tip")
-            }
             switch coach.stage {
             case .countdown(let number):
                 Text("\(number)").font(.system(size: 53, weight: .bold).monospacedDigit())
@@ -646,5 +845,43 @@ private struct MiraCameraPreview: UIViewRepresentable {
     final class PreviewSurface: UIView {
         override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
         var layerView: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
+    }
+}
+
+private enum MiraCameraOverlayMode: String, CaseIterable {
+    case blueprint, ghost, off
+
+    var label: String {
+        switch self {
+        case .blueprint: "Guides"
+        case .ghost: "Ghost"
+        case .off: "Off"
+        }
+    }
+}
+
+private struct MiraCornerBrackets: Shape {
+    var cornerLength: CGFloat = 16
+
+    func path(in rect: CGRect) -> Path {
+        let len = min(cornerLength, min(rect.width, rect.height) * 0.35)
+        var path = Path()
+        // Top-left
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY + len))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.minX + len, y: rect.minY))
+        // Top-right
+        path.move(to: CGPoint(x: rect.maxX - len, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + len))
+        // Bottom-right
+        path.move(to: CGPoint(x: rect.maxX, y: rect.maxY - len))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.maxX - len, y: rect.maxY))
+        // Bottom-left
+        path.move(to: CGPoint(x: rect.minX + len, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - len))
+        return path
     }
 }

@@ -25,14 +25,15 @@ struct MiraHomePickCard: View {
                             .id(board.id)
                     }
                 }
-                Button(state.nextAction.title, action: onMake)
-                    .buttonStyle(MiraPrimaryStyle())
-                    .accessibilityIdentifier("mira.pick.make")
-                Button("Try another idea", action: onAnother)
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
-                    .frame(maxWidth: .infinity)
-                    .accessibilityIdentifier("mira.pick.another")
+                VStack(spacing: 8) {
+                    Button(state.nextAction.title, action: onMake)
+                        .buttonStyle(MiraPrimaryStyle())
+                        .accessibilityIdentifier("mira.pick.make")
+                    Button("Try another idea", action: onAnother)
+                        .buttonStyle(.bordered)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .accessibilityIdentifier("mira.pick.another")
+                }
             case .failed(_, _, let previous, let message):
                 if let previous { idea(previous) }
                 Text(message).accessibilityIdentifier("mira.pick.error")

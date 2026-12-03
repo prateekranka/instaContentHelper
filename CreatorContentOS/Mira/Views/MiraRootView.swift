@@ -22,7 +22,7 @@ struct MiraRootView: View {
     var body: some View {
         libraryContent
         .tint(MiraTheme.accent)
-        .environment(\.miraPictureUnavailable, { id, boardID, shotID, url in
+        .environment(\.miraPictureUnavailable, MiraPictureUnavailableAction { id, boardID, shotID, url in
             guard let project = store.project(id), let generation = try? service(id) else { return }
             store.refreshPicture(in: project, boardID: boardID, shotID: shotID, url: url, service: generation)
         })
@@ -81,7 +81,8 @@ struct MiraRootView: View {
                 case .dealBrief:
                     MiraDealBriefView(store: store, needsConsent: dealConsentNeeded, onRead: readDealBrief,
                                       onReviewConsent: { services.setAIConsentSheetPresented(true) },
-                                      onConfirm: confirmDeal, onSaveAsReel: saveBriefAsReel)
+                                      onConfirm: confirmDeal, onSaveAsReel: saveBriefAsReel,
+                                      onClose: { sheet = nil })
                     .environment(\.miraTabBarClearance, 0)
                 case .reelLibrary(let tab):
                     MiraReelLibraryView(store: store, onOpen: { id in
@@ -98,8 +99,8 @@ struct MiraRootView: View {
                 case .renameReel(let id, let title):
                     MiraRenameReelView(title: title) { store.rename(id, to: $0) }
                 case .deal(let id):
-                    MiraDealDetailView(store: store, id: id)
-                        .toolbar { Button("Close") { sheet = nil } }
+                    MiraDealDetailView(store: store, id: id) { sheet = nil }
+                        .environment(\.miraTabBarClearance, 0)
                 case .brief(let id): MiraBriefView(store: store, projectID: id, onGenerate: generate)
                 case .manualIdea(let id): MiraManualIdeaView(store: store, projectID: id)
                 }
@@ -186,9 +187,10 @@ struct MiraRootView: View {
         return TabView(selection: selection) {
             NavigationStack(path: tabPath(.home)) {
                 home.navigationDestination(for: MiraRoute.self) { route in
+                    let hidesTabBar: Bool = if case .shooting = route { MiraCameraCapture.showsCamera } else { true }
                     destination(route, tab: .home)
-                        .toolbarVisibility(.hidden, for: .tabBar)
-                        .environment(\.miraTabBarClearance, 0)
+                        .toolbarVisibility(hidesTabBar ? .hidden : .visible, for: .tabBar)
+                        .environment(\.miraTabBarClearance, hidesTabBar ? 0 : 64)
                 }
             }.tabItem { Label("Home", systemImage: "house") }.tag(MiraMainTab.home)
             NavigationStack(path: tabPath(.myBrand)) {
@@ -204,7 +206,7 @@ struct MiraRootView: View {
                         .environment(\.miraTabBarClearance, 0)
                 }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    askBar("Ask Mira for a Reel idea", identifier: "mira.ask.brand", send: { startFromAsk($0) })
+                    askBar("Start a Reel from your brand…", identifier: "mira.ask.brand", send: { startFromAsk($0) })
                 }
                 .modifier(MiraInputScope())
             }.tabItem { Label("My Brand", systemImage: "person.crop.rectangle") }.tag(MiraMainTab.myBrand)
@@ -282,8 +284,31 @@ struct MiraRootView: View {
         sheet = .dealBrief
     }
 
+    private var homeBrandPillars: [String] {
+        if let pillars = store.document.brandDoc?.pillars, !pillars.isEmpty {
+            return pillars
+        }
+        return store.document.profile.themes
+            .split(whereSeparator: { $0 == "," || $0.isNewline })
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    private var mergedHeroDailyNote: MiraDailyNote? {
+        guard homeLoad.allowsNote,
+              case .ready(let owner, let note, let usesInstagram) = store.dailyNoteState,
+              owner == homeLoad.scope,
+              (!usesInstagram || allowsHomeInstagram),
+              note.action.type == .continueReel,
+              case .continuing(let reels, _) = store.homeFeed,
+              let first = reels.first,
+              note.action.id == first.id else { return nil }
+        return note
+    }
+
     private var home: some View {
-        MiraTodayHome(
+        let mergedNote = mergedHeroDailyNote
+        return MiraTodayHome(
             store: store, request: $todayRequest,
             blockedConsent: todayNeedsAIConsent && services.isLiveSupabaseRuntime ? services.aiConsent : nil,
             onMake: { makeToday(todayRequest) },
@@ -297,11 +322,17 @@ struct MiraRootView: View {
             checkingInstagram: e2EntryTask != nil,
             showsTodayForm: showsTodayForm,
             howYoureDoing: MiraHomeProgressCard(state: store.homeInsightsState, scope: homeLoad.scope),
-            whatWorked: MiraHomeWhatWorkedCards(state: store.homeInsightsState, scope: homeLoad.scope,
-                                               canPick: canPickFromHome, onPost: usePostPattern),
-            dailyNote: homeLoad.allowsNote ? MiraDailyNoteCard(
+            whatWorked: MiraHomeWhatWorkedCards(
+                state: store.homeInsightsState, scope: homeLoad.scope,
+                canPick: canPickFromHome, brandPillars: homeBrandPillars,
+                onPost: usePostPattern,
+                onPillar: { pillar in makeToday("A Reel about \(pillar)") },
+                onOpenBrand: { store.navigate(.selectTab(.myBrand)) }
+            ),
+            dailyNote: (homeLoad.allowsNote && mergedNote == nil) ? MiraDailyNoteCard(
                 state: store.dailyNoteState, scope: homeLoad.scope, work: store.dailyNoteWork,
-                allowsInstagram: allowsHomeInstagram, canPick: canPickFromHome, onAction: { openNoteAction($0) }) : nil
+                allowsInstagram: allowsHomeInstagram, canPick: canPickFromHome, onAction: { openNoteAction($0) }) : nil,
+            mergedDailyNote: mergedNote
         )
         .task(id: homeLoad) { await loadHomeInsights() }
         .toolbarVisibility(.hidden, for: .navigationBar)
@@ -316,6 +347,7 @@ struct MiraRootView: View {
 
     private var homePrompt: String {
         if case .ready = store.pickState { return "Ask for another idea" }
+        if case .continuing = store.homeFeed { return "Start a new Reel idea…" }
         return "What can you shoot for today's Reel?"
     }
 
@@ -536,10 +568,10 @@ struct MiraRootView: View {
         Task { await checkSharedBriefs(openDeals: false) }
     }
 
-    private func confirmDeal() {
-        guard let id = store.confirmDeal() else { return }
-        sheet = .deal(id)
+    private func confirmDeal() -> UUID? {
+        guard let id = store.confirmDeal() else { return nil }
         Task { await checkSharedBriefs(openDeals: false) }
+        return id
     }
 
     private var liveSession: PairedDeviceSession? {
@@ -756,7 +788,7 @@ struct MiraRootView: View {
                     if let project = store.project(id), project.canFilm, let board = project.storyboard, !board.shots.isEmpty {
                         let index = min(max(0, project.shotIndex), board.shots.count - 1)
                         let shot = board.shots[index]
-                        askBar("Ask Mira to change a shot", identifier: "mira.ask.shooting") { sheet = .ask(id, .reviseShot, shot.id, note: $0) }
+                        askBar("Adjust this shot or ask for a simpler angle", identifier: "mira.ask.shooting") { sheet = .ask(id, .reviseShot, shot.id, note: $0) }
                             .id(shot.id)
                     }
                 }
@@ -769,7 +801,7 @@ struct MiraRootView: View {
                 })
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     let state = store.project(id).map { store.wordsState($0) }
-                    askBar("Ask Mira to change the words", identifier: "mira.ask.words", enabled: state?.handle(.change) != nil
+                    askBar("Make the hook punchier, shorter…", identifier: "mira.ask.words", enabled: state?.handle(.change) != nil
                            || state?.handle(.note("")) != nil) { text in
                         store.sendWords(id, .change, service: { try service(id, requiresConsent: $0) })
                         store.sendWords(id, .note(text), service: { try service(id, requiresConsent: $0) })
@@ -792,7 +824,7 @@ struct MiraRootView: View {
                 }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     if store.project(id)?.delivery?.post == nil {
-                        askBar("Ask Mira to change the plan", identifier: "mira.ask.done") { sheet = .ask(id, .reviseStoryboard, nil, note: $0) }
+                        askBar("Tweak the edit plan or caption", identifier: "mira.ask.done") { sheet = .ask(id, .reviseStoryboard, nil, note: $0) }
                     }
                 }
                 .modifier(MiraInputScope())
@@ -800,8 +832,8 @@ struct MiraRootView: View {
     }
     private func editorAskBar(_ project: MiraProject, tab: MiraMainTab) -> some View {
         let section = store.editorScreen(project, tab: tab)
-        let placeholder = section == .shots ? "Ask Mira to change a shot"
-            : project.script == nil ? "Ask Mira about this Reel" : "Ask Mira to change the words"
+        let placeholder = section == .shots ? "Adjust shots, props, or angles…"
+            : project.script == nil ? "Ask Mira about this Reel" : "Make the hook punchier, shorter…"
         let identifier = switch section {
         case .shots: "mira.ask.shots"
         case .script: "mira.ask.script"
@@ -1068,6 +1100,7 @@ struct MiraTodayHome: View {
     var howYoureDoing: MiraHomeProgressCard?
     var whatWorked: MiraHomeWhatWorkedCards?
     var dailyNote: MiraDailyNoteCard?
+    var mergedDailyNote: MiraDailyNote? = nil
     @Environment(MiraDependencies.self) private var dependencies
     @Environment(\.scenePhase) private var scenePhase
     @State private var speech: (any MiraSpeechInputService)?
@@ -1119,8 +1152,6 @@ struct MiraTodayHome: View {
 
     private var homeList: some View {
         List {
-            if let howYoureDoing { homeRow { howYoureDoing } }
-            if let dailyNote { homeRow { dailyNote } }
             if store.pickState != .idle {
                 homeRow {
                     MiraHomePickCard(state: store.pickState, onMake: onMakePick, onAnother: onAnother)
@@ -1131,8 +1162,16 @@ struct MiraTodayHome: View {
             }
             homeRow { consentRecovery }
             workRows
+            if let dailyNote { homeRow { dailyNote } }
             homeRow { MiraHistoryRows(surface: .home) }
             if let whatWorked { homeRow { whatWorked } }
+            if let howYoureDoing { homeRow { howYoureDoing } }
+            Color.clear
+                .frame(height: 56)
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .accessibilityHidden(true)
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
@@ -1143,7 +1182,7 @@ struct MiraTodayHome: View {
     }
 
     private var todayForm: some View {
-        MiraFeedCard {
+        MiraHeroCard {
             MiraSectionTitle(text: "Nothing planned today\nWant an idea?")
                 .accessibilityIdentifier("mira.home.idea")
             ideaRequest
@@ -1158,13 +1197,21 @@ struct MiraTodayHome: View {
         case .deals(let deals):
             dealCards(deals)
         case .continuing(let reels, let deals):
-            homeRow {
-                Text("In progress").font(.headline).accessibilityAddTraits(.isHeader)
-                    .accessibilityIdentifier("mira.home.inProgress")
+            let visible = Array(reels.prefix(3))
+            if let hero = visible.first {
+                homeRow { continueCard(hero, isHero: true) }
+                    .miraReelActions(id: hero.id, archived: false, store: store, actions: reelActions)
             }
-            ForEach(reels.prefix(3)) { reel in
-                homeRow { continueCard(reel) }
-                    .miraReelActions(id: reel.id, archived: false, store: store, actions: reelActions)
+            if visible.count > 1 {
+                homeRow {
+                    Text("More in progress").font(.subheadline.weight(.semibold))
+                        .foregroundStyle(MiraTheme.secondaryInk)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                ForEach(visible.dropFirst()) { reel in
+                    homeRow { continueCard(reel, isHero: false) }
+                        .miraReelActions(id: reel.id, archived: false, store: store, actions: reelActions)
+                }
             }
             if reels.count > 3 {
                 homeRow {
@@ -1186,16 +1233,78 @@ struct MiraTodayHome: View {
             .listRowBackground(MiraTheme.paper)
     }
 
-    private func continueCard(_ reel: MiraContinueReel) -> some View {
+    private func stageIndex(for reel: MiraContinueReel) -> Int {
+        switch reel.completedSteps {
+        case 0: 0
+        case 1: 1
+        case 2: 2
+        case 3: 3
+        default: 4
+        }
+    }
+
+    private func continueCard(_ reel: MiraContinueReel, isHero: Bool) -> some View {
         let action = store.pickState == .idle ? reel.nextAction.title : "Continue \(reel.title)"
-        return MiraFeedCard {
+        let project = store.project(reel.id)
+        let board = project?.storyboard
+        let body = VStack(alignment: .leading, spacing: 16) {
+            if isHero {
+                HStack {
+                    Text("In progress")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(MiraTheme.paper)
+                        .padding(.horizontal, 10).padding(.vertical, 4)
+                        .background(MiraTheme.ink, in: Capsule())
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("mira.home.inProgress")
+                    Spacer()
+                    Text(reel.progress.title)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(MiraTheme.secondaryInk)
+                }
+                if let project, let board, !board.shots.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(Array(board.shots.prefix(3).enumerated()), id: \.element.id) { index, shot in
+                                MiraShotPicture(
+                                    shot: shot, number: index + 1, showSeconds: true,
+                                    picture: store.picture(in: project, boardID: board.id, shotID: shot.id),
+                                    source: (project.id, board.id)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             MiraSectionTitle(text: reel.title)
-            ProgressView(value: Double(reel.completedSteps), total: Double(MiraTaskStep.total))
+            MiraStudioStageBar(activeIndex: stageIndex(for: reel))
                 .accessibilityLabel("Reel progress")
                 .accessibilityValue("\(reel.completedSteps) of \(MiraTaskStep.total) steps complete")
+            if isHero, let note = mergedDailyNote, note.action.id == reel.id {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "sparkles")
+                        .font(.subheadline)
+                        .foregroundStyle(MiraTheme.ink)
+                        .accessibilityHidden(true)
+                    MiraDailyNoteText(text: note.noticed)
+                        .font(.subheadline)
+                        .foregroundStyle(MiraTheme.secondaryInk)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(MiraTheme.paper, in: RoundedRectangle(cornerRadius: 12))
+            }
             Button(action) { if !reelActions.isDeleting { onContinue(reel.id) } }
                 .buttonStyle(MiraPrimaryStyle())
+                .opacity(isHero ? 1 : 0.88)
                 .accessibilityIdentifier("mira.today.continue")
+        }
+        return Group {
+            if isHero {
+                MiraHeroCard { body }
+            } else {
+                MiraFeedCard { body }
+            }
         }
     }
 
