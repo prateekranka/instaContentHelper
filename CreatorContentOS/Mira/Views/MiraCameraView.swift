@@ -258,28 +258,36 @@ struct MiraCameraView: View {
             .ignoresSafeArea()
             .accessibilityHidden(true)
 
-            VStack(spacing: 8) {
-                header
-                if coach.stage == .preview {
-                    angleLockBadge
-                    directorOverlayBar
-                    guideAlignmentBadge
+            ZStack {
+                VStack(spacing: 10) {
+                    ZStack(alignment: .bottom) {
+                        if let displayedTip {
+                            promptText(displayedTip)
+                                .accessibilityIdentifier("mira.camera.tip")
+                        }
+                    }
+                    .frame(minHeight: 76, alignment: .bottom)
+                    prompt
+                    if let error = coach.error {
+                        Text(error).font(.headline).multilineTextAlignment(.center).padding(8)
+                            .background(.black, in: RoundedRectangle(cornerRadius: 12))
+                    }
                 }
-                if handsFreeOn && (coach.stage == .preview || coach.stage == .recording) {
-                    handsFreeStatusBadge
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                .padding(.top, 110)
+                .padding(.bottom, 128)
+
+                VStack(spacing: 8) {
+                    header
+                    if coach.stage == .preview {
+                        angleLockBadge
+                        directorOverlayBar
+                    } else if handsFreeOn && coach.stage == .recording {
+                        handsFreeStatusBadge
+                    }
+                    Spacer(minLength: 0)
+                    controls
                 }
-                if let displayedTip {
-                    promptText(displayedTip)
-                        .accessibilityIdentifier("mira.camera.tip")
-                }
-                Spacer(minLength: 12).frame(maxHeight: 80)
-                prompt
-                Spacer(minLength: 12)
-                if let error = coach.error {
-                    Text(error).font(.headline).multilineTextAlignment(.center).padding(8)
-                        .background(.black, in: RoundedRectangle(cornerRadius: 12))
-                }
-                controls
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 10)
@@ -342,6 +350,60 @@ struct MiraCameraView: View {
 
     private var directorOverlayBar: some View {
         VStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(MiraCameraOverlayMode.allCases, id: \.self) { mode in
+                        let selected = overlayMode == mode
+                        Button {
+                            overlayMode = mode
+                        } label: {
+                            Text(mode.label)
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                                .fixedSize()
+                                .foregroundStyle(selected ? .black : .white)
+                                .padding(.horizontal, 12).frame(minHeight: 36)
+                                .background(selected ? .white : .black.opacity(0.68), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        .accessibilityIdentifier("mira.camera.overlay.\(mode.rawValue)")
+                    }
+                    if previousFrame != nil {
+                        Button {
+                            showMatchCut.toggle()
+                        } label: {
+                            Label("Match cut", systemImage: "square.on.square")
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                                .fixedSize()
+                                .foregroundStyle(showMatchCut ? .black : .white)
+                                .padding(.horizontal, 12).frame(minHeight: 36)
+                                .background(showMatchCut ? .white : .black.opacity(0.68), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(showMatchCut ? .isSelected : [])
+                        .accessibilityIdentifier("mira.camera.matchCut")
+                    }
+                    Button {
+                        handsFreeOn.toggle()
+                    } label: {
+                        Label("Hands-free", systemImage: handsFreeOn ? "mic.fill" : "mic")
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                            .fixedSize()
+                            .foregroundStyle(handsFreeOn ? .black : .white)
+                            .padding(.horizontal, 12).frame(minHeight: 36)
+                            .background(handsFreeOn ? .white : .black.opacity(0.68), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(handsFreeOn ? .isSelected : [])
+                    .accessibilityIdentifier("mira.camera.handsFree")
+                }
+                .frame(minWidth: 0)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .defaultScrollAnchor(.center, for: .alignment)
             if overlayMode == .ghost {
                 HStack(spacing: 10) {
                     Text("Ghost \(Int((ghostOpacity * 100).rounded()))%")
@@ -361,49 +423,11 @@ struct MiraCameraView: View {
                 }
                 .padding(.horizontal, 14).padding(.vertical, 8)
                 .background(.black.opacity(0.75), in: Capsule())
+            } else {
+                guideAlignmentBadge
             }
-            HStack(spacing: 6) {
-                ForEach(MiraCameraOverlayMode.allCases, id: \.self) { mode in
-                    let selected = overlayMode == mode
-                    Button {
-                        overlayMode = mode
-                    } label: {
-                        Text(mode.label)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(selected ? .black : .white)
-                            .padding(.horizontal, 12).frame(minHeight: 36)
-                            .background(selected ? .white : .black.opacity(0.68), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                    .accessibilityIdentifier("mira.camera.overlay.\(mode.rawValue)")
-                }
-                if previousFrame != nil {
-                    Button {
-                        showMatchCut.toggle()
-                    } label: {
-                        Label("Match cut", systemImage: "square.on.square")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(showMatchCut ? .black : .white)
-                            .padding(.horizontal, 12).frame(minHeight: 36)
-                            .background(showMatchCut ? .white : .black.opacity(0.68), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(showMatchCut ? .isSelected : [])
-                    .accessibilityIdentifier("mira.camera.matchCut")
-                }
-                Button {
-                    handsFreeOn.toggle()
-                } label: {
-                    Label("Hands-free", systemImage: handsFreeOn ? "mic.fill" : "mic")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(handsFreeOn ? .black : .white)
-                        .padding(.horizontal, 12).frame(minHeight: 36)
-                        .background(handsFreeOn ? .white : .black.opacity(0.68), in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(handsFreeOn ? .isSelected : [])
-                .accessibilityIdentifier("mira.camera.handsFree")
+            if handsFreeOn {
+                handsFreeStatusBadge
             }
         }
     }
@@ -494,9 +518,11 @@ struct MiraCameraView: View {
                         Text(item.label)
                             .font(.caption2.weight(.bold))
                     }
+                    .fixedSize()
                     .foregroundStyle(aligned ? .white : .black)
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .background(aligned ? Color.green : Color.white.opacity(0.92), in: Capsule())
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: aligned)
                     .offset(x: 6, y: -12)
                 }
                 .shadow(color: .black.opacity(0.85), radius: 2)
@@ -556,6 +582,7 @@ struct MiraCameraView: View {
                     .accessibilityIdentifier("mira.camera.help")
             }
         }
+        .frame(maxWidth: .infinity, minHeight: 114, alignment: .top)
     }
 
     private var help: some View {

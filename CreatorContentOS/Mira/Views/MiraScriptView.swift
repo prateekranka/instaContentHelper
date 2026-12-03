@@ -92,7 +92,7 @@ struct MiraScriptView: View {
                     let scriptKey = "\(script.hook)\u{1F}\(script.spoken)"
                     HStack {
                         Text("\(script.language) · About \(script.durationSeconds) seconds")
-                            .font(.callout)
+                            .font(.callout.monospacedDigit())
                             .foregroundStyle(.secondary)
                         Spacer()
                         Text("\(activeBeats.count) \(activeBeats.count == 1 ? "beat" : "beats")")
