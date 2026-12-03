@@ -175,7 +175,7 @@ struct MiraReelMedia {
         let range: CMTimeRange
     }
 
-    @MainActor func render(_ recipe: MiraRenderRecipe) async throws -> MiraReelExport {
+    nonisolated func render(_ recipe: MiraRenderRecipe) async throws -> MiraReelExport {
         let composition = AVMutableComposition()
         guard let video = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
         else { throw MiraError.invalid("Mira could not set up the Reel.") }
@@ -243,35 +243,33 @@ struct MiraReelMedia {
                 }
             }
         }
-        let timedOverlays = Self.buildOverlays(recipe, overlays: overlays, captions: captions, totalDuration: cursor)
+        let timedOverlays = await Self.buildOverlays(recipe, overlays: overlays, captions: captions, totalDuration: cursor)
         let frameBounds = CGRect(origin: .zero, size: Self.frameSize)
         let cutsSnapshot = cutTransforms
-        let layout: AVMutableVideoComposition = try await withCheckedThrowingContinuation { continuation in
-            AVMutableVideoComposition.videoComposition(with: composition) { request in
-                let time = request.compositionTime
-                let background = CIImage(color: .black).cropped(to: frameBounds)
-                var output = request.sourceImage
-                if let cut = cutsSnapshot.first(where: { $0.range.containsTime(time) }) ?? cutsSnapshot.last {
-                    output = output.transformed(by: cut.transform)
-                }
-                output = output.composited(over: background).cropped(to: frameBounds)
-                for overlay in timedOverlays where overlay.range.containsTime(time) {
-                    output = overlay.image.composited(over: output)
-                }
-                request.finish(with: output.cropped(to: frameBounds), context: nil)
-            } completionHandler: { layout, error in
-                guard let layout else {
-                    continuation.resume(throwing: error ?? MiraError.invalid("Mira could not prepare the Reel for export."))
-                    return
-                }
-                continuation.resume(returning: layout)
+        composition.naturalSize = Self.frameSize
+        let base = try await AVVideoComposition(applyingFiltersTo: composition) { parameters in
+            let time = parameters.compositionTime
+            let background = CIImage(color: .black).cropped(to: frameBounds)
+            var output = parameters.sourceImage
+            if let cut = cutsSnapshot.first(where: { $0.range.containsTime(time) }) ?? cutsSnapshot.last {
+                output = output.transformed(by: cut.transform)
             }
+            output = output.composited(over: background).cropped(to: frameBounds)
+            for overlay in timedOverlays where overlay.range.containsTime(time) {
+                output = overlay.image.composited(over: output)
+            }
+            return AVCIImageFilteringResult(resultImage: output.cropped(to: frameBounds), ciContext: nil)
         }
-        layout.renderSize = Self.frameSize
-        layout.frameDuration = CMTime(value: 1, timescale: 30)
-        layout.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
-        layout.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
-        layout.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
+        var config = AVVideoComposition.Configuration()
+        config.customVideoCompositorClass = base.customVideoCompositorClass
+        config.instructions = base.instructions
+        config.renderSize = Self.frameSize
+        config.renderScale = 1
+        config.frameDuration = CMTime(value: 1, timescale: 30)
+        config.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
+        config.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
+        config.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
+        let layout = AVVideoComposition(configuration: config)
 
         let id = UUID()
         var output = directory.appendingPathComponent("\(id.uuidString).mp4")

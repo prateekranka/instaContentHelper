@@ -192,7 +192,7 @@ final class MiraCameraCapturePipeline: NSObject, @unchecked Sendable {
 
     static func orient(_ connection: AVCaptureConnection?, mirrored: Bool = true) {
         guard let connection else { return }
-        if connection.isVideoOrientationSupported { connection.videoOrientation = .portrait }
+        if connection.isVideoRotationAngleSupported(90) { connection.videoRotationAngle = 90 }
         if connection.isVideoMirroringSupported {
             connection.automaticallyAdjustsVideoMirroring = false
             connection.isVideoMirrored = mirrored
