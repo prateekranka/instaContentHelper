@@ -651,7 +651,6 @@ struct MiraCameraView: View {
                 VStack(spacing: 12) {
                     MiraCameraTakePreview(url: take.url)
                         .id(take.id)
-                        .frame(height: 290)
                     Text("Take \(takeNumber(take))")
                         .font(.title.bold())
                         .accessibilityIdentifier("mira.camera.selectedTake")
@@ -937,16 +936,23 @@ private struct MiraCameraTakePreview: View {
     @State private var player: AVPlayer?
 
     var body: some View {
-        VideoPlayer(player: player)
-            .clipShape(.rect(cornerRadius: 16))
-            .task {
-                let audio = AVAudioSession.sharedInstance()
-                try? audio.setCategory(.playback, mode: .moviePlayback)
-                try? audio.setActive(true)
-                player = AVPlayer(url: url)
-            }
-            .onDisappear { player?.pause() }
-            .accessibilityLabel("Play this take")
+        VStack(spacing: 8) {
+            VideoPlayer(player: player)
+                .frame(height: 260)
+                .clipShape(.rect(cornerRadius: 16))
+                .accessibilityLabel("Play this take")
+            MiraAVPlayerScrubber(
+                player: player,
+                accessibilityID: "mira.camera.take.scrubber"
+            )
+        }
+        .task {
+            let audio = AVAudioSession.sharedInstance()
+            try? audio.setCategory(.playback, mode: .moviePlayback)
+            try? audio.setActive(true)
+            player = AVPlayer(url: url)
+        }
+        .onDisappear { player?.pause() }
     }
 }
 

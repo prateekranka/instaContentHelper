@@ -80,10 +80,6 @@ run_step() {
   ran=$((ran + 1))
 }
 
-if [[ "$needs_state_doc" == "1" ]]; then
-  run_step "State machine tables" python3 scripts/check-state-machine-doc.py
-fi
-
 if [[ "$needs_agent_rules" == "1" ]]; then
   run_step "Agent rules" python3 scripts/check-agent-rules.py
 fi

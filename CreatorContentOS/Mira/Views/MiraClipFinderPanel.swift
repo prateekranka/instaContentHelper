@@ -423,9 +423,17 @@ private struct MiraClipFinderPreview: View {
     var body: some View {
         Group {
             if let player {
-                VideoPlayer(player: player)
-                    .frame(height: 240)
-                    .accessibilityIdentifier("mira.clips.preview")
+                VStack(spacing: 8) {
+                    VideoPlayer(player: player)
+                        .frame(height: 240)
+                        .clipShape(.rect(cornerRadius: 12))
+                        .accessibilityIdentifier("mira.clips.preview")
+                    MiraAVPlayerScrubber(
+                        player: player,
+                        fallbackDuration: Double(seconds),
+                        accessibilityID: "mira.clips.preview.scrubber"
+                    )
+                }
             } else if unavailable {
                 Text("Mira can’t open this video. Choose another one.")
             } else {

@@ -364,7 +364,8 @@ struct MiraProfileView: View {
 }
 struct MiraManualIdeaView: View {
     var store: MiraStore
-    var projectID: UUID
+    var projectID: UUID?
+    var onSaved: ((UUID) -> Void)? = nil
     @State private var title = ""
     @State private var hook = ""
     @State private var visual = ""
@@ -376,17 +377,24 @@ struct MiraManualIdeaView: View {
             MiraField(title: "What viewers see", text: $visual)
         }.miraBottomAction {
             Button("Use my idea") {
-                store.update(projectID, screen: .script) { p in
+                let id = projectID ?? store.newProject()
+                let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                let trimmedHook = hook.trimmingCharacters(in: .whitespacesAndNewlines)
+                let trimmedVisual = visual.trimmingCharacters(in: .whitespacesAndNewlines)
+                store.update(id, screen: .script) { p in
                     let idea = MiraIdea(
-                        title: title, hook: hook, visual: visual, fit: "Your own idea",
+                        title: trimmedTitle, hook: trimmedHook, visual: trimmedVisual,
+                        fit: "Your own idea",
                         filmingMinutes: p.constraints.filmingMinutes, setup: p.constraints.location)
                     p.ideas.append(idea)
                     p.select(idea)
                 }
                 dismiss()
+                onSaved?(id)
             }.buttonStyle(MiraPrimaryStyle()).disabled(
-                title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hook.isEmpty
-                    || visual.isEmpty)
+                title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || hook.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || visual.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }.navigationTitle("Your own idea").toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
         }

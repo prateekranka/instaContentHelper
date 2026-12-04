@@ -156,14 +156,15 @@ struct MiraGhostReelPreview: View {
         Button { showingPlayer = true } label: {
             MiraGhostReelLoop(reel: reel, images: images, reduceMotion: reduceMotion,
                               active: scenePhase == .active && !showingPlayer)
-                .frame(height: 162)
+                .frame(height: 184)
                 .frame(maxWidth: .infinity)
-                .background(.black)
+                .background(Color(white: 0.08))
                 .overlay(alignment: .topTrailing) {
-                    Image(systemName: "play.circle.fill").font(.largeTitle)
-                        .foregroundStyle(.white, .black.opacity(0.7)).padding(12)
+                    Image(systemName: "play.circle.fill").font(.title)
+                        .foregroundStyle(.white, .black.opacity(0.75)).padding(10)
                 }
                 .clipShape(.rect(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.white.opacity(0.08), lineWidth: 1))
                 .accessibilityHidden(true)
         }
         .buttonStyle(.plain)
@@ -271,7 +272,8 @@ private struct MiraGhostReelLoop: View {
             let elapsed = active ? max(clock.date.timeIntervalSince(start), 0) : 0
             let position = elapsed.truncatingRemainder(dividingBy: reel.duration)
             if let frame = reel.frame(at: position) {
-                MiraGhostReelFrame(slot: frame.slot, images: images, hook: position < 2.5 ? reel.hook : "",
+                MiraGhostReelFrame(slot: frame.slot, totalSlots: reel.slots.count, images: images,
+                                   hook: position < 2.5 ? reel.hook : "",
                                    offset: frame.offset, reduceMotion: reduceMotion,
                                    fullScreen: false, showsStatus: false, playing: false)
             }
@@ -294,6 +296,20 @@ private struct MiraGhostReelPlayer: View {
     @State private var position = 0.0
     @State private var playbackPass = UUID()
     @State private var start: Date? = Date()
+    @State private var isScrubbing = false
+    @State private var wasPlayingBeforeScrub = false
+    @State private var seekVersion = 0
+
+    private var timelineSegments: [MiraTimelineSegment] {
+        reel.slots.map { slot in
+            MiraTimelineSegment(
+                id: slot.number,
+                label: "Shot \(slot.number)",
+                duration: slot.seconds,
+                isFilmed: slot.clip.flatMap { preparedClips[$0] } != nil
+            )
+        }
+    }
 
     var body: some View {
         VStack(spacing: 12) {
@@ -308,26 +324,39 @@ private struct MiraGhostReelPlayer: View {
                 }
                 .accessibilityIdentifier("mira.ghost.player.close")
             }
-            GeometryReader { geometry in
-                let width = min(geometry.size.width, geometry.size.height * 9 / 16)
-                TimelineView(.animation(minimumInterval: 1 / 30, paused: start == nil)) { clock in
-                    let elapsed = elapsed(at: clock.date)
-                    if let frame = reel.frame(at: elapsed) {
-                        MiraGhostReelFrame(slot: frame.slot, images: images,
-                                           hook: elapsed < 2.5 ? reel.hook : "", offset: frame.offset,
-                                           reduceMotion: reduceMotion, fullScreen: true,
-                                           showsStatus: showsStatus, playing: start != nil,
-                                           preparedClip: frame.slot.clip.flatMap { preparedClips[$0] }, clipFailed: clipFailed)
-                            .id(frame.slot.id)
-                            .onChange(of: elapsed >= reel.duration, initial: true) { _, ended in
-                                if ended && start != nil { pause(at: clock.date) }
+            TimelineView(.animation(minimumInterval: 1 / 30, paused: start == nil || isScrubbing)) { clock in
+                let currentElapsed = elapsed(at: clock.date)
+                VStack(spacing: 12) {
+                    GeometryReader { geometry in
+                        let width = min(geometry.size.width, geometry.size.height * 9 / 16)
+                        Group {
+                            if let frame = reel.frame(at: currentElapsed) {
+                                MiraGhostReelFrame(slot: frame.slot, totalSlots: reel.slots.count, images: images,
+                                                   hook: currentElapsed < 2.5 ? reel.hook : "", offset: frame.offset,
+                                                   reduceMotion: reduceMotion, fullScreen: true,
+                                                   showsStatus: showsStatus, playing: start != nil && !isScrubbing,
+                                                   seekVersion: seekVersion,
+                                                   preparedClip: frame.slot.clip.flatMap { preparedClips[$0] },
+                                                   clipFailed: clipFailed)
+                                    .id(frame.slot.id)
+                                    .onChange(of: currentElapsed >= reel.duration, initial: true) { _, ended in
+                                        if ended && start != nil && !isScrubbing { pause(at: clock.date) }
+                                    }
                             }
+                        }
+                        .id(playbackPass)
+                        .frame(width: width, height: width * 16 / 9)
+                        .clipShape(.rect(cornerRadius: 14))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
+                    MiraTimelineScrubber(
+                        position: currentElapsed,
+                        duration: reel.duration,
+                        segments: timelineSegments,
+                        accessibilityID: "mira.ghost.player.scrubber",
+                        onScrub: handleScrub
+                    )
                 }
-                .id(playbackPass)
-                .frame(width: width, height: width * 16 / 9)
-                .clipShape(.rect(cornerRadius: 14))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             Button(action: toggle) {
                 Label(start != nil ? "Pause" : position >= reel.duration ? "Play again" : "Play",
@@ -354,12 +383,35 @@ private struct MiraGhostReelPlayer: View {
     }
 
     private func elapsed(at date: Date) -> Double {
-        min(reel.duration, position + (start.map { max(0, date.timeIntervalSince($0)) } ?? 0))
+        min(reel.duration, max(0, position + (start.map { max(0, date.timeIntervalSince($0)) } ?? 0)))
     }
 
     private func pause(at date: Date) {
         position = elapsed(at: date)
         start = nil
+    }
+
+    private func handleScrub(_ target: Double, _ dragging: Bool) {
+        let clamped = min(max(0, target), reel.duration)
+        if dragging {
+            if !isScrubbing {
+                wasPlayingBeforeScrub = start != nil
+                isScrubbing = true
+                start = nil
+            }
+            position = clamped
+            seekVersion &+= 1
+        } else {
+            position = clamped
+            seekVersion &+= 1
+            isScrubbing = false
+            if wasPlayingBeforeScrub && clamped < reel.duration {
+                start = Date()
+            } else {
+                start = nil
+            }
+            wasPlayingBeforeScrub = false
+        }
     }
 
     private func toggle() {
@@ -376,6 +428,7 @@ private struct MiraGhostReelPlayer: View {
 
 private struct MiraGhostReelFrame: View {
     let slot: MiraGhostReel.Slot
+    let totalSlots: Int
     let images: [URL: CGImage]
     let hook: String
     let offset: Double
@@ -383,32 +436,41 @@ private struct MiraGhostReelFrame: View {
     let fullScreen: Bool
     let showsStatus: Bool
     let playing: Bool
+    var seekVersion: Int = 0
     var preparedClip: MiraGhostReelPreparedClip?
     var clipFailed: (MiraGhostReel.ClipSource) -> Void = { _ in }
     @State private var displayedClip: MiraGhostReel.ClipSource?
 
     var body: some View {
         let videoVisible = displayedClip != nil && displayedClip == slot.clip && preparedClip != nil
+        let hasAIPicture = slot.picture.flatMap { images[$0] } != nil
         let progress = min(1, offset / slot.seconds)
-        let pictureLabel = slot.picture.flatMap { images[$0] } == nil ? "Drawn frame" : "AI picture"
+        let pictureLabel = hasAIPicture ? "AI picture" : "Drawn frame"
         let scope = fullScreen ? "player" : "home"
         let fade = reduceMotion ? max(0.15, min(1, offset / 0.22, (slot.seconds - offset) / 0.22)) : 1
         ZStack {
-            GeometryReader { geometry in
-                MiraGhostReelStill(slot: slot, images: images)
-                    .frame(width: geometry.size.width, height: geometry.size.height)
-                    .scaleEffect(reduceMotion ? 1 : 1 + 0.055 * progress)
-                    .offset(x: reduceMotion ? 0 : 5 * progress * (slot.number.isMultiple(of: 2) ? -1 : 1))
-                    .opacity(fade)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("\(pictureLabel) for shot \(slot.number)")
-                    .accessibilityAddTraits(.isImage)
-                    .accessibilityIdentifier("mira.ghost.\(scope).frame.\(slot.number)")
-                    .accessibilityHidden(videoVisible)
+            Group {
+                if hasAIPicture {
+                    GeometryReader { geometry in
+                        MiraGhostReelStill(slot: slot, images: images)
+                            .frame(width: geometry.size.width, height: geometry.size.height)
+                            .scaleEffect(reduceMotion ? 1 : 1 + 0.055 * progress)
+                            .offset(x: reduceMotion ? 0 : 5 * progress * (slot.number.isMultiple(of: 2) ? -1 : 1))
+                            .opacity(fade)
+                    }
+                } else {
+                    MiraGhostReelStoryboardSlate(slot: slot, totalSlots: totalSlots, fullScreen: fullScreen)
+                        .opacity(fade)
+                }
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(pictureLabel) for shot \(slot.number)")
+            .accessibilityAddTraits(.isImage)
+            .accessibilityIdentifier("mira.ghost.\(scope).frame.\(slot.number)")
+            .accessibilityHidden(videoVisible)
             if let clip = slot.clip, let preparedClip {
                 MiraGhostReelVideo(source: clip, prepared: preparedClip, seconds: slot.seconds,
-                                   offset: offset, playing: playing,
+                                   offset: offset, playing: playing, seekVersion: seekVersion,
                                    displayChanged: { displayedClip = $0 ? clip : nil },
                                    failed: { clipFailed(clip) })
                     .opacity(videoVisible ? 1 : 0)
@@ -418,7 +480,12 @@ private struct MiraGhostReelFrame: View {
                     .accessibilityIdentifier("mira.ghost.\(scope).clip.\(slot.number)")
                     .accessibilityHidden(!videoVisible)
             }
-            if showsStatus && preparedClip == nil { Color.black.opacity(0.22).accessibilityHidden(true) }
+            LinearGradient(
+                colors: [.clear, .black.opacity(fullScreen ? 0.72 : 0.55)],
+                startPoint: .center, endPoint: .bottom
+            )
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
             VStack(spacing: 8) {
                 if showsStatus && preparedClip == nil {
                     Text("Shot \(slot.number) — not filmed yet")
@@ -428,23 +495,105 @@ private struct MiraGhostReelFrame: View {
                 }
                 Spacer(minLength: 0)
                 if !hook.isEmpty {
-                    Text(hook).font(fullScreen ? .largeTitle.bold() : .title3.bold())
+                    Text(hook)
+                        .font(fullScreen ? .title.bold() : .subheadline.bold())
+                        .lineLimit(fullScreen ? 4 : 2)
                         .accessibilityIdentifier("mira.ghost.\(scope).hook")
-                        .padding(8)
-                        .background(.black.opacity(0.8), in: .rect(cornerRadius: 8))
+                        .padding(.horizontal, fullScreen ? 14 : 10)
+                        .padding(.vertical, fullScreen ? 10 : 6)
+                        .background(.black.opacity(0.82), in: .rect(cornerRadius: 10))
                 }
                 if !slot.shot.onScreenText.isEmpty && slot.shot.onScreenText != hook {
-                    Text(slot.shot.onScreenText).font(fullScreen ? .title3.bold() : .callout.bold())
+                    Text(slot.shot.onScreenText)
+                        .font(fullScreen ? .title3.bold() : .caption.bold())
+                        .lineLimit(fullScreen ? 3 : 2)
                         .accessibilityIdentifier("mira.ghost.\(scope).words")
-                        .padding(6)
-                        .background(.black.opacity(0.8), in: .rect(cornerRadius: 8))
+                        .padding(.horizontal, fullScreen ? 12 : 8)
+                        .padding(.vertical, fullScreen ? 8 : 5)
+                        .background(.black.opacity(0.82), in: .rect(cornerRadius: 8))
                 }
             }
             .multilineTextAlignment(.center)
             .foregroundStyle(.white)
-            .padding(fullScreen ? 14 : 8)
+            .padding(fullScreen ? 16 : 10)
         }
         .clipped()
+    }
+}
+
+private struct MiraGhostReelStoryboardSlate: View {
+    let slot: MiraGhostReel.Slot
+    let totalSlots: Int
+    let fullScreen: Bool
+
+    private var summary: String {
+        let purpose = slot.shot.purpose.trimmingCharacters(in: .whitespacesAndNewlines)
+        let action = slot.shot.action.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !action.isEmpty ? action : purpose
+    }
+
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [Color(white: 0.14), Color(white: 0.06)],
+                startPoint: .topLeading, endPoint: .bottomTrailing
+            )
+            if fullScreen {
+                VStack(spacing: 18) {
+                    HStack(spacing: 8) {
+                        Text("Shot \(slot.number) of \(totalSlots)")
+                            .font(.caption.weight(.bold).monospacedDigit())
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .background(.white.opacity(0.14), in: Capsule())
+                        Text("\(slot.shot.pictureType.label.capitalized) · \(slot.shot.editedSeconds)s")
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.8))
+                    }
+                    MiraShotPicture(shot: slot.shot, number: slot.number).drawing
+                        .frame(width: 96, height: 144)
+                        .clipShape(.rect(cornerRadius: 12))
+                        .shadow(color: .black.opacity(0.45), radius: 10, y: 4)
+                    if !summary.isEmpty {
+                        Text(summary)
+                            .font(.headline)
+                            .foregroundStyle(.white.opacity(0.9))
+                            .multilineTextAlignment(.center)
+                            .lineLimit(3)
+                            .padding(.horizontal, 24)
+                    }
+                    Spacer(minLength: 96)
+                }
+                .padding(.top, 52)
+            } else {
+                HStack(alignment: .center, spacing: 14) {
+                    MiraShotPicture(shot: slot.shot, number: slot.number).drawing
+                        .frame(width: 68, height: 102)
+                        .clipShape(.rect(cornerRadius: 10))
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Shot \(slot.number) of \(totalSlots) · \(slot.shot.editedSeconds)s")
+                            .font(.caption.weight(.bold).monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.78))
+                        Text(slot.shot.pictureType.label.capitalized)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(.white.opacity(0.16), in: Capsule())
+                        if !summary.isEmpty {
+                            Text(summary)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.white.opacity(0.92))
+                                .lineLimit(2)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.trailing, 38)
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 12)
+                .padding(.bottom, 44)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+        }
     }
 }
 
@@ -472,6 +621,7 @@ private struct MiraGhostReelVideo: UIViewRepresentable {
     let seconds: Double
     let offset: Double
     let playing: Bool
+    let seekVersion: Int
     let displayChanged: (Bool) -> Void
     let failed: () -> Void
 
@@ -482,15 +632,16 @@ private struct MiraGhostReelVideo: UIViewRepresentable {
     }
 
     func updateUIView(_ view: Surface, context: Context) {
+        let range = prepared.range
+        let duration = min(seconds, range.duration.seconds)
         if view.source != source {
             view.clear()
             let item = AVPlayerItem(asset: prepared.asset)
-            let range = prepared.range
-            let duration = min(seconds, range.duration.seconds)
             item.forwardPlaybackEndTime = range.start + CMTime(seconds: duration, preferredTimescale: 600)
             let player = AVPlayer(playerItem: item)
             player.actionAtItemEnd = .pause
             view.source = source
+            view.seekVersion = seekVersion
             view.displayObservation = view.playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) {
                 [weak view] _, _ in
                 Task { @MainActor in
@@ -514,8 +665,12 @@ private struct MiraGhostReelVideo: UIViewRepresentable {
                 }
             }
             view.playerLayer.player = player
-            let position = range.start + CMTime(seconds: min(offset, duration), preferredTimescale: 600)
+            let position = range.start + CMTime(seconds: min(max(0, offset), duration), preferredTimescale: 600)
             player.seek(to: position, toleranceBefore: .zero, toleranceAfter: .zero)
+        } else if view.seekVersion != seekVersion {
+            view.seekVersion = seekVersion
+            let position = range.start + CMTime(seconds: min(max(0, offset), duration), preferredTimescale: 600)
+            view.playerLayer.player?.seek(to: position, toleranceBefore: .zero, toleranceAfter: .zero)
         }
         if view.playing != playing {
             if playing { view.playerLayer.player?.play() } else { view.playerLayer.player?.pause() }
@@ -532,6 +687,7 @@ private struct MiraGhostReelVideo: UIViewRepresentable {
         var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
         var source: MiraGhostReel.ClipSource?
         var playing: Bool?
+        var seekVersion = 0
         var displayObservation: NSKeyValueObservation?
         var statusObservation: NSKeyValueObservation?
         var failureObservation: NSObjectProtocol?
@@ -539,6 +695,7 @@ private struct MiraGhostReelVideo: UIViewRepresentable {
         func clear() {
             source = nil
             playing = nil
+            seekVersion = 0
             displayObservation = nil
             statusObservation = nil
             if let failureObservation {
@@ -547,6 +704,273 @@ private struct MiraGhostReelVideo: UIViewRepresentable {
             }
             playerLayer.player?.pause()
             playerLayer.player = nil
+        }
+    }
+}
+
+struct MiraTimelineSegment: Identifiable, Equatable {
+    let id: Int
+    let label: String
+    let duration: Double
+    var isFilmed: Bool = false
+}
+
+struct MiraTimelineScrubber: View {
+    let position: Double
+    let duration: Double
+    var segments: [MiraTimelineSegment] = []
+    let accessibilityID: String
+    let onScrub: (Double, Bool) -> Void
+    @State private var lastHapticSegment: Int?
+
+    private var safeDuration: Double { max(duration, 0.1) }
+    private var clampedPosition: Double { min(max(0, position), safeDuration) }
+    private var progress: Double { clampedPosition / safeDuration }
+
+    private var activeSegmentIndex: Int? {
+        guard !segments.isEmpty else { return nil }
+        var cursor = 0.0
+        for (index, segment) in segments.enumerated() {
+            cursor += max(0.1, segment.duration)
+            if clampedPosition < cursor || index == segments.count - 1 {
+                return index
+            }
+        }
+        return segments.count - 1
+    }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            HStack {
+                if let index = activeSegmentIndex, segments.count > 1 {
+                    HStack(spacing: 6) {
+                        Text("Shot \(index + 1) of \(segments.count)")
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(.white)
+                        if segments[index].isFilmed {
+                            Text("Filmed")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.green)
+                        }
+                    }
+                } else {
+                    Text("Timeline")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.8))
+                }
+                Spacer()
+                Text("\(Self.formatTime(clampedPosition)) / \(Self.formatTime(safeDuration))")
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+            GeometryReader { geometry in
+                let width = max(geometry.size.width, 1)
+                let thumbX = min(max(8, width * progress), width - 8)
+                ZStack(alignment: .leading) {
+                    if segments.count > 1 {
+                        segmentedTrack(width: width)
+                    } else {
+                        singleTrack(width: width)
+                    }
+                    Circle()
+                        .fill(.white)
+                        .frame(width: 16, height: 16)
+                        .shadow(color: .black.opacity(0.5), radius: 3, y: 1)
+                        .position(x: thumbX, y: geometry.size.height / 2)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            let fraction = min(max(0, value.location.x / width), 1)
+                            let target = fraction * safeDuration
+                            triggerSegmentHaptic(for: target)
+                            onScrub(target, true)
+                        }
+                        .onEnded { value in
+                            let fraction = min(max(0, value.location.x / width), 1)
+                            let target = fraction * safeDuration
+                            lastHapticSegment = nil
+                            onScrub(target, false)
+                        }
+                )
+            }
+            .frame(height: 36)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color(white: 0.12), in: RoundedRectangle(cornerRadius: 12))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(segments.count > 1 ? "Reel timeline" : "Video timeline")
+        .accessibilityValue(accessibilitySummary)
+        .accessibilityAdjustableAction { direction in
+            let step = max(1, safeDuration / 10)
+            switch direction {
+            case .increment: onScrub(min(safeDuration, clampedPosition + step), false)
+            case .decrement: onScrub(max(0, clampedPosition - step), false)
+            @unknown default: break
+            }
+        }
+        .accessibilityIdentifier(accessibilityID)
+    }
+
+    private func singleTrack(width: CGFloat) -> some View {
+        ZStack(alignment: .leading) {
+            Capsule()
+                .fill(.white.opacity(0.24))
+                .frame(height: 6)
+            Capsule()
+                .fill(.white)
+                .frame(width: max(6, width * progress), height: 6)
+        }
+    }
+
+    private func segmentedTrack(width: CGFloat) -> some View {
+        let total = max(segments.reduce(0) { $0 + max(0.1, $1.duration) }, 0.1)
+        let gap: CGFloat = 3
+        let usableWidth = max(1, width - gap * CGFloat(max(0, segments.count - 1)))
+        let starts = segmentStarts
+        return HStack(spacing: gap) {
+            ForEach(Array(segments.enumerated()), id: \.element.id) { index, segment in
+                let segDur = max(0.1, segment.duration)
+                let segWidth = max(14, usableWidth * CGFloat(segDur / total))
+                let segStart = starts[index]
+                let fillFraction = min(max(0, (clampedPosition - segStart) / segDur), 1)
+                let isActive = activeSegmentIndex == index
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 5)
+                        .fill(segment.isFilmed ? Color.green.opacity(0.28) : Color.white.opacity(0.22))
+                    RoundedRectangle(cornerRadius: 5)
+                        .fill(segment.isFilmed ? Color.green.opacity(0.85) : Color.white)
+                        .frame(width: segWidth * fillFraction)
+                    Text("\(index + 1)")
+                        .font(.caption2.weight(.bold).monospacedDigit())
+                        .foregroundStyle(fillFraction > 0.5 ? .black : .white)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                }
+                .frame(width: segWidth, height: isActive ? 18 : 14)
+                .clipShape(.rect(cornerRadius: 5))
+            }
+        }
+    }
+
+    private var segmentStarts: [Double] {
+        var result: [Double] = []
+        var cursor = 0.0
+        for segment in segments {
+            result.append(cursor)
+            cursor += max(0.1, segment.duration)
+        }
+        return result
+    }
+
+    private func triggerSegmentHaptic(for target: Double) {
+        guard segments.count > 1 else { return }
+        var cursor = 0.0
+        var current = segments.count - 1
+        for (index, segment) in segments.enumerated() {
+            cursor += max(0.1, segment.duration)
+            if target < cursor {
+                current = index
+                break
+            }
+        }
+        if lastHapticSegment != current {
+            lastHapticSegment = current
+            UISelectionFeedbackGenerator().selectionChanged()
+        }
+    }
+
+    private var accessibilitySummary: String {
+        let time = "\(Self.formatTime(clampedPosition)) of \(Self.formatTime(safeDuration))"
+        if let index = activeSegmentIndex, segments.count > 1 {
+            return "Shot \(index + 1) of \(segments.count), \(time)"
+        }
+        return time
+    }
+
+    static func formatTime(_ seconds: Double) -> String {
+        let total = max(0, Int(seconds.rounded(.down)))
+        let mins = total / 60
+        let secs = total % 60
+        return String(format: "%d:%02d", mins, secs)
+    }
+}
+
+struct MiraAVPlayerScrubber: View {
+    let player: AVPlayer?
+    var segments: [MiraTimelineSegment] = []
+    var fallbackDuration: Double = 0
+    let accessibilityID: String
+    @State private var currentTime = 0.0
+    @State private var duration = 0.0
+    @State private var isScrubbing = false
+    @State private var wasPlayingBeforeScrub = false
+
+    private var effectiveDuration: Double {
+        if duration > 0.05 { return duration }
+        let segSum = segments.reduce(0) { $0 + max(0, $1.duration) }
+        if segSum > 0.05 { return segSum }
+        return max(fallbackDuration, 0.1)
+    }
+
+    var body: some View {
+        MiraTimelineScrubber(
+            position: currentTime,
+            duration: effectiveDuration,
+            segments: segments,
+            accessibilityID: accessibilityID,
+            onScrub: handleScrub
+        )
+        .task(id: player.map(ObjectIdentifier.init)) {
+            guard let player else {
+                currentTime = 0
+                duration = 0
+                return
+            }
+            if let asset = player.currentItem?.asset,
+               let loaded = try? await asset.load(.duration),
+               loaded.isNumeric, loaded.seconds.isFinite, loaded.seconds > 0 {
+                duration = loaded.seconds
+            }
+            while !Task.isCancelled {
+                if !isScrubbing {
+                    let time = player.currentTime()
+                    if time.isNumeric, time.seconds.isFinite {
+                        currentTime = max(0, time.seconds)
+                    }
+                    if let itemDuration = player.currentItem?.duration,
+                       itemDuration.isNumeric, itemDuration.seconds.isFinite, itemDuration.seconds > 0 {
+                        duration = itemDuration.seconds
+                    }
+                }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
+    }
+
+    private func handleScrub(_ target: Double, _ dragging: Bool) {
+        guard let player else { return }
+        let clamped = min(max(0, target), effectiveDuration)
+        let cmTime = CMTime(seconds: clamped, preferredTimescale: 600)
+        if dragging {
+            if !isScrubbing {
+                wasPlayingBeforeScrub = player.timeControlStatus == .playing
+                isScrubbing = true
+                player.pause()
+            }
+            currentTime = clamped
+            player.seek(to: cmTime, toleranceBefore: .zero, toleranceAfter: .zero)
+        } else {
+            currentTime = clamped
+            isScrubbing = false
+            let resume = wasPlayingBeforeScrub && clamped < effectiveDuration - 0.05
+            wasPlayingBeforeScrub = false
+            Task { @MainActor in
+                _ = await player.seek(to: cmTime, toleranceBefore: .zero, toleranceAfter: .zero)
+                if resume { player.play() }
+            }
         }
     }
 }

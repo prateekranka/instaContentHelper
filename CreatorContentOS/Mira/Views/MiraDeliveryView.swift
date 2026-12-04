@@ -74,7 +74,7 @@ struct MiraDeliveryView: View {
             copied = false
         }
         .fullScreenCover(item: $preview) { export in
-            MiraReelPreview(url: media.url(for: export))
+            MiraReelPreview(url: media.url(for: export), cuts: export.recipe.cuts)
         }
         .sheet(item: $sharedFile) { export in
             MiraReelShareSheet(url: media.url(for: export))
@@ -593,8 +593,20 @@ private func deliveryButton(_ control: some View, prominent: Bool) -> some View 
 
 private struct MiraReelPreview: View {
     let url: URL
+    let cuts: [MiraRenderRecipe.Cut]
     @Environment(\.dismiss) private var dismiss
     @State private var player: AVPlayer?
+
+    private var segments: [MiraTimelineSegment] {
+        cuts.enumerated().map { index, cut in
+            MiraTimelineSegment(
+                id: index + 1,
+                label: "Shot \(index + 1)",
+                duration: Double(max(1, cut.seconds)),
+                isFilmed: true
+            )
+        }
+    }
 
     var body: some View {
         VStack(spacing: 12) {
@@ -606,6 +618,13 @@ private struct MiraReelPreview: View {
             .padding(.horizontal)
             VideoPlayer(player: player)
                 .accessibilityIdentifier("mira.delivery.player")
+            MiraAVPlayerScrubber(
+                player: player,
+                segments: segments,
+                accessibilityID: "mira.delivery.player.scrubber"
+            )
+            .padding(.horizontal)
+            .padding(.bottom, 8)
         }
         .background(.black)
         .foregroundStyle(.white)

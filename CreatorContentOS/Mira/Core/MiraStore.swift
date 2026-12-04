@@ -1130,12 +1130,42 @@ extension MiraStore {
                 let result = try await completeE2Job(job, service: service) { response in
                     self.sendPick(.progress(job.id, response.step))
                 }
-                sendPick(.received(result))
+                if sendPick(.received(result)) {
+                    pollPickPictures(job.id, service: service)
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 let failure = e2Failure(error, job: job)
                 sendPick(.failed(failure.job, failure.message))
             }
+        }
+    }
+
+    private func pollPickPictures(_ jobID: UUID, service: any MiraGenerationService) {
+        guard pictureTasks[jobID] == nil else { return }
+        pictureTasks[jobID] = Task {
+            defer { pictureTasks[jobID] = nil }
+            let clock = ContinuousClock()
+            let deadline = clock.now.advanced(by: .seconds(300))
+            var misses = 0
+            repeat {
+                do {
+                    guard let response = try await service.pictureStatus(jobID) else { return }
+                    if response.job.id == jobID, response.job.state == .succeeded, let pictures = response.pictures {
+                        misses = 0
+                        _ = sendPick(.pictures(jobID, pictures))
+                        _ = transitionRequest(jobID, from: pictureRequest(jobID), .picturesReceived(pictures))
+                        let stillPending = pictures.contains { $0.status == .pending }
+                        if !stillPending { return }
+                    } else {
+                        misses += 1
+                    }
+                } catch {
+                    misses += 1
+                }
+                guard misses < 3 else { return }
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            } while clock.now < deadline
         }
     }
 

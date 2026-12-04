@@ -282,7 +282,7 @@ enum MiraSheet: Identifiable {
     case renameReel(UUID, String)
     case deal(UUID)
     case brief(UUID)
-    case manualIdea(UUID)
+    case manualIdea(UUID?)
     var id: String {
         switch self {
         case .compareIdeas(let id): "compare-ideas-\(id)"
@@ -297,7 +297,7 @@ enum MiraSheet: Identifiable {
         case .renameReel(let id, _): "rename-reel-\(id)"
         case .deal(let id): "deal-\(id)"
         case .brief(let id): "brief-\(id)"
-        case .manualIdea(let id): "idea-\(id)"
+        case .manualIdea(let id): "idea-\(id?.uuidString ?? "new")"
         }
     }
 }

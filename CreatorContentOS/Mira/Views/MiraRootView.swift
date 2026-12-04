@@ -102,7 +102,10 @@ struct MiraRootView: View {
                     MiraDealDetailView(store: store, id: id) { sheet = nil }
                         .environment(\.miraTabBarClearance, 0)
                 case .brief(let id): MiraBriefView(store: store, projectID: id, onGenerate: generate)
-                case .manualIdea(let id): MiraManualIdeaView(store: store, projectID: id)
+                case .manualIdea(let id):
+                    MiraManualIdeaView(store: store, projectID: id) { savedID in
+                        if id == nil { open(savedID, tab: .home) }
+                    }
                 }
             }
             .tint(MiraTheme.accent)
@@ -319,6 +322,7 @@ struct MiraRootView: View {
             onDelete: delete,
             onMakePick: { store.makePick() },
             onAnother: { beginE2(.pick("")) },
+            onOwnIdea: { sheet = .manualIdea(nil) },
             checkingInstagram: e2EntryTask != nil,
             showsTodayForm: showsTodayForm,
             howYoureDoing: MiraHomeProgressCard(state: store.homeInsightsState, scope: homeLoad.scope),
@@ -1094,6 +1098,7 @@ struct MiraTodayHome: View {
     var onDelete: @MainActor ([UUID]) async -> Void = { _ in }
     var onMakePick: () -> Void = {}
     var onAnother: () -> Void = {}
+    var onOwnIdea: () -> Void = {}
     var checkingInstagram = false
     var showsTodayForm = false
     var legacyEntry = false
@@ -1160,6 +1165,7 @@ struct MiraTodayHome: View {
             } else if showsTodayForm {
                 homeRow { todayForm }
             }
+            homeRow { ownIdeaDoor }
             homeRow { consentRecovery }
             workRows
             if let dailyNote { homeRow { dailyNote } }
@@ -1188,6 +1194,41 @@ struct MiraTodayHome: View {
             ideaRequest
             MiraInlineAction { makeButton }
         }
+    }
+
+    private var ownIdeaDoor: some View {
+        Button(action: onOwnIdea) {
+            HStack(spacing: 12) {
+                Image(systemName: "lightbulb")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(MiraTheme.accent)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("I already have an idea")
+                        .font(.headline)
+                    Text("Enter your title, hook and visual to start scripting")
+                        .font(.footnote)
+                        .foregroundStyle(MiraTheme.secondaryInk)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(MiraTheme.secondaryInk)
+                    .accessibilityHidden(true)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minHeight: 44)
+            .background(MiraTheme.surface, in: RoundedRectangle(cornerRadius: 16))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16)
+                    .strokeBorder(MiraTheme.edge.opacity(0.65), lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 16))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(MiraTheme.ink)
+        .accessibilityIdentifier("mira.home.ownIdea")
     }
 
     @ViewBuilder private var workRows: some View {

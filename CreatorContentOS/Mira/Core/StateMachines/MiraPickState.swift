@@ -11,6 +11,7 @@ enum MiraPickEvent {
     case start(MiraPickContext, MiraJob)
     case progress(UUID, MiraGenerationStep?)
     case received(MiraJobResponse)
+    case pictures(UUID, [MiraShotPictureReply])
     case failed(MiraJob, String)
     case make
     case reset
@@ -65,6 +66,8 @@ enum MiraPickState: Equatable {
         case (.working(let context, let job, _, _), .received(let response))
             where job.id == response.job.id && response.job.state == .succeeded:
             return .ready(context, response.job, pictures: response.pictures ?? [])
+        case (.ready(let context, let job, _), .pictures(let id, let replies)) where job.id == id:
+            return .ready(context, job, pictures: replies)
         case (.working(let context, let job, let previous, _), .failed(let reply, let message)) where job.id == reply.id:
             return .failed(context, reply, previous: previous, message: message)
         default:

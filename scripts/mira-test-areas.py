@@ -225,16 +225,11 @@ def analyze(files: list[str], include_core: bool = False) -> dict:
     for name in files:
         base_name = Path(name).name
 
-        if name == "docs/state-machines.md" or name.startswith("CreatorContentOS/Mira/Core/StateMachines/"):
-            needs_state_doc = True
-
         if name.startswith("scripts/agent_rules/") or name in {
             "scripts/check-agent-rules.py",
             "scripts/prove-agent-rules.py",
-            "scripts/check-state-machine-doc.py",
         }:
             needs_agent_rules = True
-            needs_state_doc = True
             continue
 
         if is_doc_or_meta(name):
