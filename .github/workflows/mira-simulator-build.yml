@@ -38,7 +38,7 @@ jobs:
           xcodebuild -project CreatorContentOS.xcodeproj -scheme CreatorContentOS \
             -configuration Debug -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath work/DerivedData -resultBundlePath work/simulator-build/Build.xcresult \
-            CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=NO ARCHS='arm64 x86_64' build \
+            CODE_SIGNING_ALLOWED=NO ARCHS=arm64 build \
             > work/simulator-build/build.log 2>&1
       - name: Package simulator app
         run: |
