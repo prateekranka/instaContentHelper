@@ -2,9 +2,18 @@ name: Mira simulator build
 on:
   push:
     branches: [main, codex/remove-legacy-pocket]
+    paths: &app
+      - 'CreatorContentOS/**'
+      - 'CreatorContentOS.xcodeproj/**'
+      - 'MiraShareExtension/**'
+      - 'scripts/require-live-release-bootstrap.sh'
+      - '.github/workflows/mira-simulator-build.yml'
   pull_request:
-    paths: ['CreatorContentOS/**', 'CreatorContentOS.xcodeproj/**', '.github/workflows/mira-simulator-build.yml']
+    paths: *app
   workflow_dispatch:
+concurrency:
+  group: mira-simulator-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
